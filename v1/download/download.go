@@ -68,6 +68,7 @@ type Downloader struct {
 	lazyLoadingMode    bool
 	bundleName         string
 	bundleParserOpts   ast.ParserOptions
+	compiledRules      bool
 }
 
 type supersededETag struct {
@@ -141,6 +142,13 @@ func (d *Downloader) WithLazyLoadingMode(yes bool) *Downloader {
 // WithBundleName specifies the name of the downloaded bundle.
 func (d *Downloader) WithBundleName(bundleName string) *Downloader {
 	d.bundleName = bundleName
+	return d
+}
+
+// WithCompiledRules makes the downloader use compiled rule sets of bundles, if
+// yes, see bundle.Reader.WithCompiledRules. Experimental.
+func (d *Downloader) WithCompiledRules(yes bool) *Downloader {
+	d.compiledRules = yes
 	return d
 }
 
@@ -396,6 +404,7 @@ func (d *Downloader) download(ctx context.Context, m metrics.Metrics) (*download
 			if d.sizeLimitBytes != nil {
 				reader = reader.WithSizeLimitBytes(*d.sizeLimitBytes)
 			}
+			reader = reader.WithCompiledRules(d.compiledRules)
 
 			if d.logger.GetLevel() >= logging.Debug {
 				expectedBundleContentType := []string{
