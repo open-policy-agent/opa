@@ -126,7 +126,7 @@ _core_specs := [
 	{"pattern": ["bundle", "polling"], "keys": _polling_keys},
 	{"pattern": ["bundles", "*"], "keys": {
 		"service", "resource", "signing", "persist", "size_limit_bytes",
-		"trigger", "polling",
+		"trigger", "polling", "compiled_rules",
 	}},
 	{"pattern": ["bundles", "*", "polling"], "keys": _polling_keys},
 	{"pattern": ["server"], "keys": {"metrics", "encoding", "decoding", "logger_plugin"}},

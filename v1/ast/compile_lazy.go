@@ -43,6 +43,13 @@ func (c *Compiler) WithLazyRuleSet(set *LazyRuleSet) *Compiler {
 	return c
 }
 
+// WithLazyRuleSets sets the rule sets the compiler keeps out of memory, in place
+// of those added before. Experimental.
+func (c *Compiler) WithLazyRuleSets(sets []*LazyRuleSet) *Compiler {
+	c.lazySets = slices.Clone(sets)
+	return c
+}
+
 // LazyRuleSets returns the compiler's lazy rule sets. Experimental.
 func (c *Compiler) LazyRuleSets() []*LazyRuleSet {
 	return c.lazySets
