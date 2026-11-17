@@ -936,7 +936,7 @@ func (r *Reader) Read() (Bundle, error) {
 			r.metrics.Counter(metricCompiledRuleSets).Add(uint64(len(compiled.Sets)))
 			r.metrics.Counter(metricCompiledRules).Add(uint64(rules))
 		} else {
-			bundle.compiled = &compiledState{unused: errors.New("compiled rules: they don't hold exactly the rules of the bundle's policies")}
+			bundle.compiled = &compiledState{unused: compiledrules.ErrIncomplete}
 			err = parseModules(modules, popts, bundle, parseModule)
 		}
 	}
