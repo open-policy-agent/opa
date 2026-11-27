@@ -147,6 +147,43 @@ func TestCompileRules(t *testing.T) {
 	}
 }
 
+// Calls to functions outside the bundle's roots are another bundle's, which the
+// summary records; inside its roots, an undefined function is an error.
+func TestCompileRulesCallingOtherBundles(t *testing.T) {
+	bundleCalling := func(fn string) *Bundle {
+		var src strings.Builder
+		src.WriteString("package gen\n\n")
+		for i := range 5 {
+			fmt.Fprintf(&src, "allow if %s(input.x, \"v%d\")\n\nvalue := %s(input.y) if input.y\n\n", fn, i, fn)
+		}
+		return &Bundle{
+			Data:     map[string]any{},
+			Manifest: Manifest{Generated: true, Roots: &[]string{"gen"}},
+			Modules:  []ModuleFile{{Path: "/gen/a.rego", URL: "/gen/a.rego", Raw: []byte(src.String())}},
+		}
+	}
+
+	b := bundleCalling("data.helpers.match")
+	b.Modules[0].Raw = []byte(strings.ReplaceAll(string(b.Modules[0].Raw), "value := data.helpers.match(input.y) if input.y\n\n", ""))
+	if err := b.compileRules(compileRulesOptions{minRules: 3}); err != nil {
+		t.Fatal(err)
+	}
+	_, sets, err := compiledrules.Read(b.CompiledRules, moduleSources(b.Modules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sets) != 1 {
+		t.Fatalf("expected one rule set, got %d", len(sets))
+	}
+	if ext := sets[0].Summary.External; len(ext) != 1 || !ext[0].Ref.Equal(ast.MustParseRef("data.helpers.match")) || ext[0].Arity != 2 {
+		t.Fatalf("expected the rule set to call data.helpers.match with arity 2, got %v", ext)
+	}
+
+	if err := bundleCalling("data.gen.match").compileRules(compileRulesOptions{minRules: 3}); err == nil || !strings.Contains(err.Error(), "undefined function data.gen.match") {
+		t.Fatalf("expected an undefined function inside the bundle's roots, got %v", err)
+	}
+}
+
 func TestReadCompiledRules(t *testing.T) {
 	write := func(t *testing.T, b *Bundle) *bytes.Buffer {
 		t.Helper()
