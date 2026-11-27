@@ -14,7 +14,8 @@
 //	files      count, then per file its name and the length of its source
 //	sets       count, then per rule set:
 //	  summary  length, then path, head, the type as JSON, the dependencies,
-//	           the base documents read and the built-in functions called
+//	           the base documents read, the built-in functions called and the
+//	           external functions called, each its reference and arity
 //	  located  one byte, 1 if the rules have locations
 //	  offsets  rule count n, then n+1 offsets into rules, as uint32 little endian
 //	  rules    length, then the rules: rule i is offsets[i] to offsets[i+1]
@@ -498,6 +499,11 @@ func (e *encoder) summary(s *ast.RuleSetSummary) []byte {
 	for _, b := range s.Builtins {
 		e.str(b)
 	}
+	e.uvarint(len(s.External))
+	for _, ext := range s.External {
+		e.terms(ext.Ref)
+		e.uvarint(ext.Arity)
+	}
 	return e.buf
 }
 
@@ -846,6 +852,10 @@ func (d *decoder) summary() (*ast.RuleSetSummary, error) {
 	n := d.count()
 	for range n {
 		s.Builtins = append(s.Builtins, d.str())
+	}
+	n = d.count()
+	for range n {
+		s.External = append(s.External, ast.ExternalFunction{Ref: d.ref(), Arity: d.uvarint()})
 	}
 	return s, d.err
 }

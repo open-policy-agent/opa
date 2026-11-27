@@ -34,6 +34,17 @@ type RuleSetSummary struct {
 	Deps     []Ref
 	DataRefs []Ref
 	Builtins []string
+	// External are the functions they call that are defined outside the
+	// modules compiled, see Compiler.WithExternalFunctionCalls: a compiler using
+	// the rule set must define each with the same arity.
+	External []ExternalFunction
+}
+
+// ExternalFunction is a function a rule set calls that is defined outside the
+// modules it was compiled from, with the arity it is called with. Experimental.
+type ExternalFunction struct {
+	Ref   Ref
+	Arity int
 }
 
 // WithLazyRuleSet adds a rule set the compiler keeps out of memory. No module may
@@ -84,6 +95,7 @@ func (c *Compiler) Summarize(path Ref) (*RuleSetSummary, error) {
 	}
 
 	deps, data, builtins := map[string]Ref{}, map[string]Ref{}, map[string]struct{}{}
+	external := map[string]ExternalFunction{}
 	addBuiltin := func(op Ref) {
 		if name := op.String(); c.builtins[name] != nil {
 			builtins[name] = struct{}{}
@@ -119,6 +131,9 @@ func (c *Compiler) Summarize(path Ref) (*RuleSetSummary, error) {
 			WalkExprs(rule, func(e *Expr) bool {
 				if e.IsCall() {
 					addBuiltin(e.Operator())
+					if op := e.Operator(); c.isExternalCall(op) {
+						external[op.String()] = ExternalFunction{Ref: op, Arity: c.GetArity(op)}
+					}
 				}
 				return false
 			})
@@ -137,6 +152,10 @@ func (c *Compiler) Summarize(path Ref) (*RuleSetSummary, error) {
 		s.Builtins = append(s.Builtins, name)
 	}
 	slices.Sort(s.Builtins)
+	for _, ext := range external {
+		s.External = append(s.External, ext)
+	}
+	slices.SortFunc(s.External, func(a, b ExternalFunction) int { return a.Ref.Compare(b.Ref) })
 	return s, nil
 }
 

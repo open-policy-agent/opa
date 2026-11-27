@@ -65,6 +65,80 @@ func TestCompilerSummarize(t *testing.T) {
 	}
 }
 
+// Functions outside data.p are defined elsewhere, with their arity taken from
+// the calls; safety is checked as usual.
+func TestCompilerExternalFunctionCalls(t *testing.T) {
+	for _, tc := range []struct {
+		note   string
+		module string
+		arity  int // of data.ext.f, if it compiles
+		err    string
+	}{
+		{
+			note:   "statement",
+			module: "allow if {\n\tdata.ext.f(input.a, \"x\")\n\tz > 1\n\tz = input.w\n}",
+			arity:  2,
+		},
+		{
+			note:   "value",
+			module: "allow if {\n\tx := data.ext.f(input.a)\n\tx == 1\n}",
+			arity:  1,
+		},
+		{
+			note:   "output var, arity from a value call",
+			module: "a if data.ext.f(input.a) == 1\n\nb if {\n\tdata.ext.f(input.a, x)\n\tx == 2\n}",
+			arity:  1,
+		},
+		{
+			note:   "fewest operands",
+			module: "a if data.ext.f(input.a)\n\nb if data.ext.f(input.a, input.b)",
+			arity:  1,
+		},
+		{
+			note:   "statement with fewer operands than a value call",
+			module: "a if data.ext.f(input.a)\n\nb if data.ext.f(input.a, input.b) == 1",
+			err:    "function data.ext.f has arity 2, got 1 argument",
+		},
+		{
+			note:   "unsafe operand",
+			module: "allow if data.ext.f(q)",
+			err:    "var q is unsafe",
+		},
+		{
+			note:   "inside data.p",
+			module: "allow if data.p.f(input.a)",
+			err:    "undefined function data.p.f",
+		},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			c := NewCompiler().WithExternalFunctionCalls(func(ref Ref) bool { return !ref.HasPrefix(MustParseRef("data.p")) })
+			c.Compile(map[string]*Module{"test.rego": MustParseModule("package p\n\n" + tc.module + "\n")})
+			if tc.err != "" {
+				if !c.Failed() || !strings.Contains(c.Errors.Error(), tc.err) {
+					t.Fatalf("expected error %q, got %v", tc.err, c.Errors)
+				}
+				return
+			}
+			if c.Failed() {
+				t.Fatal(c.Errors)
+			}
+			if arity := c.GetArity(MustParseRef("data.ext.f")); arity != tc.arity {
+				t.Errorf("expected arity %d, got %d", tc.arity, arity)
+			}
+		})
+	}
+
+	// Rules are reordered for safety as without external calls.
+	c := NewCompiler().WithExternalFunctionCalls(func(Ref) bool { return true })
+	c.Compile(map[string]*Module{"test.rego": MustParseModule("package p\n\nallow if {\n\tdata.ext.f(input.a)\n\tz > 1\n\tz = input.w\n}\n")})
+	if c.Failed() {
+		t.Fatal(c.Errors)
+	}
+	if body := c.Modules["test.rego"].Rules[0].Body; !strings.Contains(body.String(), "z = input.w; gt(z, 1)") {
+		t.Errorf("expected z bound before it is compared, got %v", body)
+	}
+}
+
 func TestCompilerLazyRuleSet(t *testing.T) {
 	full, set := lazyTestSet(t)
 	c := NewCompiler().WithLazyRuleSet(set)
