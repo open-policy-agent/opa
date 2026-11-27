@@ -28,7 +28,8 @@ type compileRulesOptions struct {
 // keeps them out of memory when it activates b, others ignore them. The rules
 // keep their locations unless b is generated, with the file names a Writer
 // gives modules by default. It parses b's modules from their Raw source, as a
-// reader does, and sets their Parsed to that. Capabilities are those to compile
+// reader does, compiles those parses in place, and sets their Parsed to the
+// compiled rules. Capabilities are those to compile
 // with, nil for the current ones. Which rule sets it compiles, and why it leaves
 // large ones out, goes to debugOut if not nil. Experimental.
 func (b *Bundle) CompileRules(capabilities *ast.Capabilities, debugOut io.Writer) error {
@@ -81,6 +82,7 @@ func (b *Bundle) compileRules(opts compileRulesOptions) error {
 	c := ast.NewCompiler().
 		WithCapabilities(opts.capabilities).
 		WithEnablePrintStatements(true).
+		WithCompileInPlace(true).
 		WithEvalMode(ast.EvalModeIR)
 	if c.Compile(modules); c.Failed() {
 		return c.Errors
