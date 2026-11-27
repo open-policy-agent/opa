@@ -9049,6 +9049,90 @@ func TestPluginCompiledRulesConfig(t *testing.T) {
 	}
 }
 
+// Compiled rules may call functions of other bundles, which activation checks
+// it has with the arity the rules call them with.
+func TestPluginCompiledRulesCallingOtherBundles(t *testing.T) {
+	t.Parallel()
+	var src strings.Builder
+	src.WriteString("package gen\n\n")
+	for i := range 20 {
+		fmt.Fprintf(&src, "allow if data.helpers.match(input.x, \"v%d\")\n", i)
+	}
+	b := bundle.Bundle{
+		Data:     map[string]any{},
+		Manifest: bundle.Manifest{Revision: "r", Roots: &[]string{"gen"}},
+		Modules:  []bundle.ModuleFile{{Path: "/gen/a.rego", URL: "/gen/a.rego", Raw: []byte(src.String())}},
+	}
+	if err := b.CompileRules(nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	read := func(t *testing.T, name string, b bundle.Bundle) *bundle.Bundle {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := bundle.Write(&buf, b); err != nil {
+			t.Fatal(err)
+		}
+		read, err := bundle.NewCustomReader(bundle.NewTarballLoaderWithBaseURL(&buf, "")).WithBundleName(name).WithCompiledRules(true).Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &read
+	}
+
+	for _, tc := range []struct {
+		note    string
+		helpers string // the helpers bundle's module, none if empty
+		err     string
+	}{
+		{note: "defined", helpers: "package helpers\n\nmatch(a, b) if a == b\n"},
+		{note: "undefined", err: "compiled rules of data.gen.allow call data.helpers.match, which is undefined"},
+		{note: "other arity", helpers: "package helpers\n\nmatch(a) := a\n", err: "compiled rules of data.gen.allow call data.helpers.match with arity 2, which has arity 1"},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			ctx := t.Context()
+			manager, err := plugins.New(nil, "test-instance-id", inmemtst.New())
+			if err != nil {
+				t.Fatal(err)
+			}
+			plugin := newStartedTestPlugin(t, manager, "gen", "helpers")
+			if tc.helpers != "" {
+				helpers := read(t, "helpers", bundle.Bundle{
+					Data:     map[string]any{},
+					Manifest: bundle.Manifest{Revision: "h", Roots: &[]string{"helpers"}},
+					Modules:  []bundle.ModuleFile{{Path: "/helpers/h.rego", URL: "/helpers/h.rego", Raw: []byte(tc.helpers)}},
+				})
+				if err := plugin.oneShot(ctx, "helpers", download.Update{Bundle: helpers, Metrics: metrics.New()}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			err = plugin.oneShot(ctx, "gen", download.Update{Bundle: read(t, "gen", b), Metrics: metrics.New()})
+			if tc.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.err) {
+					t.Fatalf("expected error %q, got %v", tc.err, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := manager.GetCompiler()
+			if len(c.LazyRuleSets()) != 1 {
+				t.Fatalf("expected the compiled rule set used, got %d", len(c.LazyRuleSets()))
+			}
+			for x, exp := range map[string]bool{"v3": true, "v99": false} {
+				rs, err := rego.New(rego.Compiler(c), rego.Store(manager.Store), rego.Query("data.gen.allow"),
+					rego.Input(map[string]any{"x": x})).Eval(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := len(rs) == 1 && rs[0].Expressions[0].Value == true; got != exp {
+					t.Errorf("input %v: expected allow=%v, got %v", x, exp, rs)
+				}
+			}
+		})
+	}
+}
+
 func testPluginCompiledRules(t *testing.T, generated bool) {
 	plugin := newStartedTestPlugin(t, getTestManager(), "gen", "other")
 

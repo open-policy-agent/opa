@@ -29,9 +29,11 @@ type compileRulesOptions struct {
 // keep their locations unless b is generated, with the file names a Writer
 // gives modules by default. It parses b's modules from their Raw source, as a
 // reader does, compiles those parses in place, and sets their Parsed to the
-// compiled rules. Capabilities are those to compile
-// with, nil for the current ones. Which rule sets it compiles, and why it leaves
-// large ones out, goes to debugOut if not nil. Experimental.
+// compiled rules. Calls to functions outside b's roots are calls into other
+// bundles, which an OPA activating b checks it has with the arity called.
+// Capabilities are those to compile with, nil for the current ones. Which rule
+// sets it compiles, and why it leaves large ones out, goes to debugOut if not
+// nil. Experimental.
 func (b *Bundle) CompileRules(capabilities *ast.Capabilities, debugOut io.Writer) error {
 	opts := compileRulesOptions{capabilities: capabilities, debug: debug.Discard(), minRules: 10}
 	if debugOut != nil {
@@ -78,12 +80,14 @@ func (b *Bundle) compileRules(opts compileRulesOptions) error {
 	}
 
 	// With print statements, so that an OPA keeping them can use the rules too.
-	// Nothing evaluates with this compiler, so it builds no indices.
+	// Nothing evaluates with this compiler, so it builds no indices. Functions
+	// outside the bundle's roots are another bundle's, defined at activation.
 	c := ast.NewCompiler().
 		WithCapabilities(opts.capabilities).
 		WithEnablePrintStatements(true).
 		WithCompileInPlace(true).
-		WithEvalMode(ast.EvalModeIR)
+		WithEvalMode(ast.EvalModeIR).
+		WithExternalFunctionCalls(outsideRoots(b.Manifest))
 	if c.Compile(modules); c.Failed() {
 		return c.Errors
 	}
@@ -168,4 +172,26 @@ func moduleSources(modules []ModuleFile) compiledrules.Sources {
 		src[mf.Path] = mf.Raw
 	}
 	return func(file string) []byte { return src[file] }
+}
+
+// outsideRoots reports whether a data reference is outside the roots of the
+// bundle with manifest m, so that another bundle may define it.
+func outsideRoots(m Manifest) func(ast.Ref) bool {
+	var roots []string
+	if m.Roots != nil {
+		roots = *m.Roots
+	} else {
+		roots = []string{""}
+	}
+	return func(ref ast.Ref) bool {
+		segments := make([]string, 0, len(ref)-1)
+		for _, t := range ref[1:] {
+			str, ok := t.Value.(ast.String)
+			if !ok {
+				return false
+			}
+			segments = append(segments, string(str))
+		}
+		return !rootPathsContainSegments(roots, segments)
+	}
 }
