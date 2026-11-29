@@ -344,19 +344,28 @@ func (db *Store) Truncate(ctx context.Context, txn storage.Transaction, params s
 				}
 			}
 		} else {
-			if len(update.Path) > 0 {
+			if len(update.Path) > 0 && (params.RootOverwrite || len(params.BasePaths) == 0 || underBasePaths(update.Path, params.BasePaths)) {
 				if err := truncateData(update.Path, update.Value); err != nil {
 					return wrapError(err)
 				}
 			} else {
+				// The file sits above or outside the base paths: write only
+				// the parts of it that fall under them.
 				for _, root := range params.BasePaths {
-					newPath, ok := storage.ParsePathEscaped("/" + root)
+					newPath, ok := storage.ParsePath("/" + root)
 					if !ok {
-						return fmt.Errorf("storage path invalid: %v", newPath)
+						return fmt.Errorf("storage path invalid: %v", root)
 					}
 
-					value, ok, err := lookup(newPath, update.Value)
+					if !newPath.HasPrefix(update.Path) {
+						continue
+					}
+
+					value, ok, err := lookup(newPath[len(update.Path):], update.Value)
 					if err != nil {
+						if len(update.Path) > 0 {
+							continue // not an object, so nothing under this root
+						}
 						return err
 					}
 
@@ -1047,6 +1056,13 @@ func lookup(path storage.Path, data []byte) (any, bool, error) {
 
 	value, ok := obj[path[len(path)-1]]
 	return value, ok, nil
+}
+
+func underBasePaths(path storage.Path, roots []string) bool {
+	return slices.ContainsFunc(roots, func(root string) bool {
+		p, ok := storage.ParsePath("/" + root)
+		return ok && path.HasPrefix(p)
+	})
 }
 
 func overwriteRoot(roots []string) bool {
