@@ -1,1 +1,11 @@
 # Exception Format is <test name>: <reason>
+"withkeyword/array index: input array from previous with": "The planner does not support array index with targets yet (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: provided input": "The planner does not support array index with targets yet (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: provided input unchanged outside with": "The planner does not support array index with targets yet (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: object nested in array": "The planner does not support array index with targets yet (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: nested arrays": "The planner does not support array index with targets yet (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: rule reading input": "The planner does not support array index with targets yet (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: data array from previous with": "The planner does not support array index with targets yet (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: out of bounds": "The planner rejects array index with targets at plan time (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: negative index": "The planner rejects array index with targets at plan time (see https://github.com/open-policy-agent/opa/issues/9593)."
+"withkeyword/array index: no known array": "The planner rejects array index with targets at plan time (see https://github.com/open-policy-agent/opa/issues/9593)."
