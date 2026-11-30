@@ -163,4 +163,7 @@ _core_specs := [
 	{"pattern": ["keys", "*"], "keys": {"key", "private_key", "algorithm", "scope"}},
 ]
 
-_polling_keys := {"min_delay_seconds", "max_delay_seconds", "long_polling_timeout_seconds"}
+_polling_keys := {
+	"min_delay_seconds", "max_delay_seconds", "long_polling_timeout_seconds",
+	"superseded_etag_ttl_seconds",
+}

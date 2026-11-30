@@ -88,6 +88,14 @@ test_no_warnings[tc.note] if {
 			},
 		},
 		{
+			"note": "polling with superseded_etag_ttl_seconds",
+			"config": {
+				"discovery": {"polling": {"superseded_etag_ttl_seconds": 5}},
+				"bundle": {"polling": {"superseded_etag_ttl_seconds": 5}},
+				"bundles": {"a": {"polling": {"superseded_etag_ttl_seconds": 5}}},
+			},
+		},
+		{
 			"note": "distributed_tracing with exclude_paths",
 			"config": {"distributed_tracing": {
 				"type": "http",
