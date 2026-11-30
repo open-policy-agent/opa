@@ -431,6 +431,8 @@ func main() {
 
 If your storage needs resource cleanup (close connections, flush buffers, etc.), implement the [`storage.Closer`](https://pkg.go.dev/github.com/open-policy-agent/opa/v1/storage#Closer) interface. The `Close()` method will be called during graceful shutdown
 
+If your storage can tell whether a path exists without reading the value stored there, implement the [`storage.Exister`](https://pkg.go.dev/github.com/open-policy-agent/opa/v1/storage#Exister) interface. OPA uses it to check the parents of delta bundle patches, and falls back to `Read()` for stores that don't implement it. `Exists()` should return `false` and a `nil` error when nothing is stored at the path.
+
 ## Setting the OPA Runtime Version
 
 The OPA runtime version is set statically at build-time. The following global variables

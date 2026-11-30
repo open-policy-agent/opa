@@ -54,6 +54,13 @@ type NonEmptyer interface {
 	NonEmpty(context.Context, Transaction) func([]string) (bool, error)
 }
 
+// Exister allows a store implementation to answer whether a path exists
+// without reading, and possibly copying, the value stored there. Exists
+// should return false and a nil error when no value exists at the path.
+type Exister interface {
+	Exists(context.Context, Transaction, Path) (bool, error)
+}
+
 // Closer is an optional interface that storage implementations can implement
 // to perform cleanup operations when the store is being shut down.
 // If a Store implements this interface, Close will be called during

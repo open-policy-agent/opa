@@ -107,6 +107,27 @@ func Txn(ctx context.Context, store Store, params TransactionParams, f func(Tran
 	return store.Commit(ctx, txn)
 }
 
+// Exists reports whether a value exists at path. Stores implementing Exister
+// can answer this without reading the value; otherwise a Read is used. A
+// NotFound error from either is reported as false with a nil error.
+func Exists(ctx context.Context, store Store, txn Transaction, path Path) (bool, error) {
+	var exists bool
+	var err error
+	if e, ok := store.(Exister); ok {
+		exists, err = e.Exists(ctx, txn, path)
+	} else {
+		_, err = store.Read(ctx, txn, path)
+		exists = err == nil
+	}
+	if err != nil {
+		if IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return exists, nil
+}
+
 // NonEmpty returns a function that tests if a path is non-empty. A
 // path is non-empty if a Read on the path returns a value or a Read
 // on any of the path prefixes returns a non-object value.

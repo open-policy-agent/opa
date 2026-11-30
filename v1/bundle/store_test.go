@@ -3663,14 +3663,26 @@ func TestDeltaBundleLifecycle(t *testing.T) {
 	tests := []struct {
 		note    string
 		readAst bool
+		// inmem uses the store directly instead of the mock wrapper, which
+		// hides the store's optional interfaces such as storage.Exister.
+		inmem bool
 	}{
 		{note: "read raw", readAst: false},
 		{note: "read ast", readAst: true},
+		{note: "inmem read raw", readAst: false, inmem: true},
+		{note: "inmem read ast", readAst: true, inmem: true},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.note, func(t *testing.T) {
-			mockStore := mock.New(inmem.OptReturnASTValuesOnRead(tc.readAst))
+			var store storage.Store
+			var mockStore *mock.Store
+			if tc.inmem {
+				store = inmem.NewWithOpts(inmem.OptReturnASTValuesOnRead(tc.readAst))
+			} else {
+				mockStore = mock.New(inmem.OptReturnASTValuesOnRead(tc.readAst))
+				store = mockStore
+			}
 			compiler := ast.NewCompiler()
 
 			bundles := map[string]*Bundle{
@@ -3690,10 +3702,10 @@ func TestDeltaBundleLifecycle(t *testing.T) {
 				},
 			}
 
-			mustActivate(t, mockStore, &ActivateOpts{Compiler: compiler, Bundles: bundles})
+			mustActivate(t, store, &ActivateOpts{Compiler: compiler, Bundles: bundles})
 
 			// Ensure the snapshot bundles were activated
-			verifyReadBundleNames(t, mockStore, nil, util.Keys(bundles)...)
+			verifyReadBundleNames(t, store, nil, util.Keys(bundles)...)
 			verifyBundleModulesCompiled(t, compiler, bundles)
 
 			// create a delta bundle and activate it
@@ -3736,13 +3748,13 @@ func TestDeltaBundleLifecycle(t *testing.T) {
 				},
 			}
 
-			mustActivate(t, mockStore, &ActivateOpts{Compiler: compiler, Bundles: deltaBundles})
+			mustActivate(t, store, &ActivateOpts{Compiler: compiler, Bundles: deltaBundles})
 
 			// check the modules from the snapshot bundles are on the compiler
 			verifyBundleModulesCompiled(t, compiler, bundles)
 
 			// Ensure the patches were applied
-			actual := mustRead(t, mockStore, nil, storage.RootPath)
+			actual := mustRead(t, store, nil, storage.RootPath)
 			expectedRaw := `{
 				"a": {
 					"b": "bar",
@@ -3789,7 +3801,9 @@ func TestDeltaBundleLifecycle(t *testing.T) {
 				}
 			}`
 			assertEqual(t, tc.readAst, expectedRaw, actual)
-			mockStore.AssertValid(t)
+			if mockStore != nil {
+				mockStore.AssertValid(t)
+			}
 		})
 	}
 }

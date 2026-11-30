@@ -332,6 +332,19 @@ func (db *store) Read(_ context.Context, txn storage.Transaction, path storage.P
 	return underlying.Read(path)
 }
 
+var _ storage.Exister = (*store)(nil)
+
+// Exists implements storage.Exister. Unlike Read, it does not deep-copy nodes
+// that have a pending write underneath them.
+func (db *store) Exists(_ context.Context, txn storage.Transaction, path storage.Path) (bool, error) {
+	underlying, err := db.underlying(txn)
+	if err != nil {
+		return false, err
+	}
+	exists, _, err := underlying.isObject(path)
+	return exists, err
+}
+
 var _ storage.NonEmptyer = (*store)(nil)
 
 // NonEmpty implements storage.NonEmptyer. It answers the same question as
