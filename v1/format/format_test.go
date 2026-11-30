@@ -2281,3 +2281,84 @@ func BenchmarkFormatLargePolicySource(b *testing.B) {
 		}
 	}
 }
+
+func TestIssue9639(t *testing.T) {
+	tests := []struct {
+		note        string
+		src         string
+		expected    string
+		regoVersion ast.RegoVersion
+	}{
+		{
+			note: "rego.v2 dynamic ref head with if true",
+			src: `package p
+
+import rego.v2
+
+r1 := 1
+r2[r1] if true
+`,
+			expected: `package p
+
+import rego.v2
+
+r1 := 1
+r2[r1] if true
+`,
+			regoVersion: ast.RegoV2,
+		},
+		{
+			note: "rego.v1 dynamic ref head with if true",
+			src: `package p
+
+import rego.v1
+
+r1 := 1
+r2[r1] if true
+`,
+			expected: `package p
+
+import rego.v1
+
+r1 := 1
+r2[r1] if true
+`,
+			regoVersion: ast.RegoV1,
+		},
+		{
+			note: "rego.v2 dynamic ref head with if input.x",
+			src: `package p
+
+import rego.v2
+
+r1 := 1
+r2[r1] if input.x
+`,
+			expected: `package p
+
+import rego.v2
+
+r1 := 1
+r2[r1] if input.x
+`,
+			regoVersion: ast.RegoV2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			formatted, err := Source("p.rego", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("Source failed: %v", err)
+			}
+
+			if string(formatted) != tc.expected {
+				t.Fatalf("Expected:\n%s\nGot:\n%s", tc.expected, string(formatted))
+			}
+
+			if _, err := ast.ParseModuleWithOpts("p.rego", string(formatted), ast.ParserOptions{RegoVersion: tc.regoVersion}); err != nil {
+				t.Fatalf("Failed to parse formatted output as %v: %v", tc.regoVersion, err)
+			}
+		})
+	}
+}

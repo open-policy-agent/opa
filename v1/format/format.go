@@ -782,7 +782,11 @@ func (w *writer) writeRule(rule *ast.Rule, isElse bool, comments []*ast.Comment)
 	// `foo = {"a": "b"} { true }` in the AST. We want to preserve that notation
 	// in the formatted code instead of expanding the bodies into rules, so we
 	// pretend that the rule has no body in this case.
-	isExpandedConst := rule.Body.Equal(expandedConst) && rule.Else == nil
+	//
+	// Rules with dynamic ref-heads and generated true values (e.g. `p[x] if true`)
+	// are not lone constants; stripping their body produces invalid Rego syntax.
+	isExpandedConst := rule.Body.Equal(expandedConst) && rule.Else == nil &&
+		!(rule.Head.Key != nil && rule.Head.Value != nil && rule.Head.Location == rule.Head.Value.Location)
 	w.writeCommentOnFinalLine = isExpandedConst
 
 	var err error
