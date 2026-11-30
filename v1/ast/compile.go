@@ -6672,8 +6672,8 @@ func (l *localVarGenerator) recordSubject(local Var, value *Term) {
 // this: only RewriteTestRulesForTracing and CheckRecursion run between that
 // stage and CheckTypes, and neither rewrites hoisted terms, so nothing can
 // mutate value before the mapping is read. Copying here instead would allocate
-// on every hoisted ref of every compile, for a map only read when a type error
-// is rendered.
+// on every hoisted ref of every compile, for a map only read when an error is
+// rendered.
 func (l *localVarGenerator) recordSubjectNoCopy(local Var, value *Term) {
 	l.putSubject(local, value.Value)
 }

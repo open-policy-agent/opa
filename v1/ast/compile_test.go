@@ -2832,6 +2832,14 @@ func TestCompilerCheckRuleConflictsDotsInRuleHeads(t *testing.T) {
 			err: "rego_type_error: conflicting rules data.pkg.p[input.x] found",
 		},
 		{
+			note: "single-value with other rule overlap, non-var term in ref",
+			modules: modules(
+				`package pkg
+				p := 1
+				p.q[input.x] := 2`),
+			err: "rego_type_error: rule data.pkg.p conflicts with:\n  rule data.pkg.p.q[input.x] at mod0.rego:3",
+		},
+		{
 			note: "single-value with other rule overlap, unknown key",
 			modules: modules(
 				`package pkg
