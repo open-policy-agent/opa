@@ -2824,6 +2824,22 @@ func TestCompilerCheckRuleConflictsDotsInRuleHeads(t *testing.T) {
 			err: "rego_type_error: rule data.pkg.p.q.r conflicts with:\n  rule data.pkg.p.q.r.s at mod0.rego:3\n  rule data.pkg.p.q.r.t at mod0.rego:4",
 		},
 		{
+			note: "non-var term in ref",
+			modules: modules(
+				`package pkg
+				default p := "foo"
+				p[input.x] := "bar"`),
+			err: "rego_type_error: conflicting rules data.pkg.p[input.x] found",
+		},
+		{
+			note: "single-value with other rule overlap, non-var term in ref",
+			modules: modules(
+				`package pkg
+				p := 1
+				p.q[input.x] := 2`),
+			err: "rego_type_error: rule data.pkg.p conflicts with:\n  rule data.pkg.p.q[input.x] at mod0.rego:3",
+		},
+		{
 			note: "single-value with other rule overlap, unknown key",
 			modules: modules(
 				`package pkg
@@ -11811,6 +11827,26 @@ func TestCompilerCheckRecursionDynamicCauseSkipsStaticEdge(t *testing.T) {
 	expected := []string{
 		`rego_recursion_error: rule data.p.a may be recursive: data.p.a -> data.q.b -> data.p.a (data.p[input.z] in data.q.b refers to data.p.a if input.z is "a")`,
 		`rego_recursion_error: rule data.q.b may be recursive: data.q.b -> data.p.a -> data.q.b (data.p[input.z] refers to data.p.a if input.z is "a")`,
+	}
+
+	result := compilerErrsToStringSlice(c.Errors)
+	if !slices.Equal(result, expected) {
+		t.Errorf("Expected %v but got: %v", expected, result)
+	}
+}
+
+func TestCompilerCheckRecursionNonVarTermInRuleHeadRef(t *testing.T) {
+	c := NewCompiler()
+	c.Modules = map[string]*Module{
+		"p": module(`package p
+		r1 if data.p.r2
+		r2[r1] if true`),
+	}
+	compileStages(c, StageCheckRecursion)
+
+	expected := []string{
+		`rego_recursion_error: rule data.p.r1 is recursive: data.p.r1 -> data.p.r2[data.p.r1] -> data.p.r1`,
+		`rego_recursion_error: rule data.p.r2[data.p.r1] is recursive: data.p.r2[data.p.r1] -> data.p.r1 -> data.p.r2[data.p.r1]`,
 	}
 
 	result := compilerErrsToStringSlice(c.Errors)

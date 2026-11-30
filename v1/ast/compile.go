@@ -1362,7 +1362,7 @@ func (c *Compiler) checkSelfPath(gt *GraphTraversal, loc *Location, eq func(a, b
 		return
 	}
 
-	rw := rewriteVarsInRef(c.RewrittenVars)
+	rw := rewriteRefErrVars(c.localvargen.subjects, c.RewrittenVars)
 
 	msg := "rule %v is recursive: %v"
 	var cause string
@@ -1722,7 +1722,7 @@ func astNodeToString(rw varRewriter, x any) string {
 
 // checkRuleConflicts ensures that rules definitions are not in conflict.
 func (c *Compiler) checkRuleConflicts() {
-	rw := rewriteVarsInRef(c.RewrittenVars)
+	rw := rewriteRefErrVars(c.localvargen.subjects, c.RewrittenVars)
 
 	c.RuleTree.DepthFirst(func(node *TreeNode) bool {
 		if len(node.Values) == 0 {
@@ -1740,14 +1740,14 @@ func (c *Compiler) checkRuleConflicts() {
 		var hasMultiValueSet bool
 		var hasMultiValueObject bool
 		arities := make(map[int]struct{}, len(rules))
-		name := ""
+		// Only rendered on error, so a compile without conflicts pays nothing for it.
+		name := func() string { return rw(rules[len(rules)-1].Ref()).String() }
 		var conflicts []ruleRef
 		defaultRules := make([]*Rule, 0)
 
 		for _, rule := range rules {
 			r := rule
 			ref := r.Ref()
-			name = rw(ref.CopyNonGround()).String() // varRewriter operates in-place
 			kind := r.Head.RuleKind()
 			kinds[kind] = struct{}{}
 			arities[len(r.Head.Args)] = struct{}{}
@@ -1827,13 +1827,13 @@ func (c *Compiler) checkRuleConflicts() {
 
 		switch {
 		case conflicts != nil:
-			return !c.err(NewError(TypeErr, rules[0].Loc(), "rule %v conflicts with%v", name, formatConflict(conflicts, rw)))
+			return !c.err(NewError(TypeErr, rules[0].Loc(), "rule %v conflicts with%v", name(), formatConflict(conflicts, rw)))
 
 		case (len(kinds) > 1 && mixedKindsOverlap(rules)) || len(arities) > 1 || (completeRules >= 1 && partialRules >= 1) || (hasMultiValueSet && hasMultiValueObject):
-			return !c.err(NewError(TypeErr, rules[0].Loc(), "conflicting rules %v found", name))
+			return !c.err(NewError(TypeErr, rules[0].Loc(), "conflicting rules %v found", name()))
 
 		case len(defaultRules) > 1:
-			buf := append(append(append(make([]byte, 0, 64), "multiple default rules "...), name...), " found at "...)
+			buf := append(append(append(make([]byte, 0, 64), "multiple default rules "...), name()...), " found at "...)
 			buf, _ = defaultRules[0].Loc().AppendText(buf)
 
 			for _, next := range defaultRules[1:] {
@@ -2816,6 +2816,7 @@ func (c *Compiler) rewriteRuleHeadRefs() {
 				// because that's what the RuleTree knows how to deal with.
 				if _, ok := ref[i].Value.(Var); !ok && !IsScalar(ref[i].Value) {
 					expr := f.Generate(ref[i])
+					c.localvargen.recordSubject(expr.Operand(0).Value.(Var), ref[i])
 					if i == len(ref)-1 && rule.Head.Key.Equal(ref[i]) {
 						rule.Head.Key = expr.Operand(0)
 					}
@@ -6675,8 +6676,8 @@ type localVarGenerator struct {
 	next    int
 
 	// subjects maps a generated local back to the original term it replaced,
-	// so type errors can render the original expression (e.g. [1, 2][i]
-	// instead of __local0__[i]). Populated lazily.
+	// so errors can render the original expression (e.g. [1, 2][i] instead of
+	// __local0__[i], or p[input.x] instead of p[__local0__]). Populated lazily.
 	subjects map[Var]Value
 }
 
@@ -6694,8 +6695,8 @@ func (l *localVarGenerator) recordSubject(local Var, value *Term) {
 // this: only RewriteTestRulesForTracing and CheckRecursion run between that
 // stage and CheckTypes, and neither rewrites hoisted terms, so nothing can
 // mutate value before the mapping is read. Copying here instead would allocate
-// on every hoisted ref of every compile, for a map only read when a type error
-// is rendered.
+// on every hoisted ref of every compile, for a map only read when an error is
+// rendered.
 func (l *localVarGenerator) recordSubjectNoCopy(local Var, value *Term) {
 	l.putSubject(local, value.Value)
 }
@@ -8872,7 +8873,7 @@ func mergeRefSubjects(dst, src map[Var]Value) map[Var]Value {
 	return dst
 }
 
-// rewriteRefErrVars returns a varRewriter for rendering refs in type errors.
+// rewriteRefErrVars returns a varRewriter for rendering refs in errors.
 // Beyond the var-to-var mappings of rewriteVarsInRef, it substitutes generated
 // locals recorded in localVarGenerator.subjects with the original term (so
 // errors show [1, 2][i] rather than __local0__[i]). It operates on a copy.
