@@ -274,6 +274,14 @@ and defines these rules in its package:
 | `errors`    | Optional. A set of messages; if non-empty, they are returned as an error. |
 | `warnings`  | Optional. A set of messages, returned for the plugin to log.              |
 
+`processed` is how the configuration reaches your config struct, so it must be
+defined even if the policy only validates. If there are no defaults to inject,
+pass the configuration through unchanged:
+
+```rego
+processed := input.config
+```
+
 The module can import `data.opa.config.util` for the helpers OPA's own validation
 policies use (`value`, `absent`, `not_object` and `not_positive_number`).
 
