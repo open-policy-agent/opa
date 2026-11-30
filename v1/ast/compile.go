@@ -641,9 +641,10 @@ func (c *Compiler) WithKeepModules(y bool) *Compiler {
 }
 
 // WithCompileInPlace lets Compile mutate the modules it is given, instead of
-// copying them: the caller must not use them afterwards, and WithKeepModules
-// cannot retain their unprocessed form. For callers that parse only to
-// compile, this halves what compiling holds.
+// copying them: the caller must not use them afterwards. Since the unprocessed
+// modules cannot be retained, combining this with WithKeepModules fails
+// compilation. For callers that parse only to compile, this halves what
+// compiling holds.
 func (c *Compiler) WithCompileInPlace(y bool) *Compiler {
 	c.compileInPlace = y
 	return c
@@ -705,6 +706,14 @@ func (c *Compiler) Compile(modules map[string]*Module) {
 }
 
 func (c *Compiler) compileModules(modules map[string]*Module) {
+
+	if c.compileInPlace && c.keepModules {
+		// In-place compiling mutates the given modules, so their unprocessed
+		// form cannot be retained.
+		c.err(newErrorString(CompileErr, nil, "WithCompileInPlace and WithKeepModules cannot be combined"))
+		return
+	}
+
 	c.Modules = make(map[string]*Module, len(modules))
 	c.sorted = util.KeysSorted(modules)
 

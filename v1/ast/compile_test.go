@@ -18540,3 +18540,15 @@ func TestCompilerWithCompileInPlace(t *testing.T) {
 		t.Error("expected compiling in place to give the module compiling a copy gives")
 	}
 }
+
+func TestCompilerCompileInPlaceKeepModulesConflict(t *testing.T) {
+	c := NewCompiler().WithCompileInPlace(true).WithKeepModules(true)
+	c.Compile(map[string]*Module{"test.rego": MustParseModule("package test")})
+	if !c.Failed() {
+		t.Fatal("expected compilation to fail")
+	}
+	exp := "WithCompileInPlace and WithKeepModules cannot be combined"
+	if len(c.Errors) != 1 || c.Errors[0].Message != exp {
+		t.Fatalf("expected error %q, got %v", exp, c.Errors)
+	}
+}
