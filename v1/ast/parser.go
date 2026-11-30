@@ -421,6 +421,10 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 	for p.s.tok != tokens.EOF {
 		var s *state
 
+		// A statement parsed is never parsed again: drop its term cache
+		// entries, so the cache holds a statement's terms, not a module's.
+		p.cache.m = nil
+
 		// Reported here rather than in parseRules: `package := 1` and `import := 1`
 		// are consumed by the statement parsers below, which fail pointing at the
 		// assign token instead of the keyword.
