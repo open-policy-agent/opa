@@ -3542,6 +3542,186 @@ func TestCheckWithModifiers(t *testing.T) {
 	}
 }
 
+func TestCheckWithTargetsAgainstSchemas(t *testing.T) {
+	tests := []struct {
+		note   string
+		module string
+		err    string
+		row    int
+	}{
+		{
+			note: "undefined input target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+test_r if {
+	r with input.foo as {}
+}`,
+			err: "rego_type_error: undefined ref: input.foo",
+			row: 9,
+		},
+		{
+			note: "undefined nested input target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object, properties: {a: {type: string}}, additionalProperties: false}}}
+package p
+
+r if input.params.a == "x"
+
+test_r if {
+	r with input.params.b as "x"
+}`,
+			err: "rego_type_error: undefined ref: input.params.b",
+			row: 9,
+		},
+		{
+			note: "defined input target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+test_r if {
+	r with input.params as {}
+}`,
+		},
+		{
+			note: "target below an open object",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params.x == 1
+
+test_r if {
+	r with input.params.x as 1
+}`,
+		},
+		{
+			note: "whole input replaced",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+test_r if {
+	r with input as {"foo": 1}
+}`,
+		},
+		{
+			note: "schema overridden for the rule",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+# METADATA
+# schemas:
+#   - input: {type: object}
+test_r if {
+	r with input.foo as {}
+}`,
+		},
+		{
+			note: "no schema",
+			module: `package p
+
+r if input.params == {}
+
+test_r if {
+	r with input.foo as {}
+}`,
+		},
+		{
+			note: "undefined data target",
+			module: `# METADATA
+# schemas:
+#   - data.cfg: {type: object, properties: {a: {type: string}}, additionalProperties: false}
+package p
+
+r if data.cfg.a == "x"
+
+test_r if {
+	r with data.cfg.b as "x"
+}`,
+			err: "rego_type_error: undefined ref: data.cfg.b",
+			row: 9,
+		},
+		{
+			note: "built-in function target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if time.now_ns() > 0
+
+test_r if {
+	r with time.now_ns as 1
+}`,
+		},
+		{
+			note: "function rule target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+f(x) := x
+
+r if f(input.params) == {}
+
+test_r if {
+	r with data.p.f as {}
+}`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			module, err := ParseModuleWithOpts("policy.rego", tc.module, ParserOptions{ProcessAnnotation: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			c := NewCompiler().WithUseTypeCheckAnnotations(true)
+			c.Compile(map[string]*Module{"policy.rego": module})
+
+			if tc.err == "" {
+				if c.Failed() {
+					t.Fatalf("expected no error, got %v", c.Errors)
+				}
+				return
+			}
+
+			if !c.Failed() {
+				t.Fatal("expected error, got none")
+			}
+			if len(c.Errors) != 1 {
+				t.Fatalf("expected one error, got %v", c.Errors)
+			}
+			if !strings.Contains(c.Errors.Error(), tc.err) {
+				t.Fatalf("expected error:\n\n%s\n\ngot:\n\n%s", tc.err, c.Errors.Error())
+			}
+			if row := c.Errors[0].Location.Row; row != tc.row {
+				t.Fatalf("expected error on row %d, got %d", tc.row, row)
+			}
+		})
+	}
+}
+
 func TestTypeCheckerEnvResolvesBuiltins(t *testing.T) {
 	env := newTypeChecker().Env(BuiltinMap)
 	for _, bi := range BuiltinMap {

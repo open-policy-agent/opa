@@ -186,6 +186,8 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 			exprEnv, exprVis, exprGV := env, vis, gv
 
 			if len(expr.With) > 0 {
+				errors = append(errors, tc.checkWithTargets(env, expr)...)
+
 				if withEnv := tc.withEnv(env, expr); withEnv != env {
 					exprEnv = withEnv
 					exprVis = newRefChecker(withEnv, tc.varRewriter)
@@ -616,6 +618,30 @@ func checkExprEq(env *TypeEnv, expr *Expr) *Error {
 	}
 
 	return nil
+}
+
+// checkWithTargets checks the input and data documents replaced by the with
+// modifiers of expr like any other ref, so that a target that does not exist
+// in the schema of the document is reported. Function targets are skipped,
+// their replacement is checked by checkExprWith.
+func (tc *typeChecker) checkWithTargets(env *TypeEnv, expr *Expr) Errors {
+	var errs Errors
+	for _, w := range expr.With {
+		target, ok := w.Target.Value.(Ref)
+		if !ok || !RootDocumentNames.Contains(target[0]) {
+			continue
+		}
+		if _, ok := env.GetByRef(target).(*types.Function); ok {
+			continue
+		}
+		// Only the ground prefix is checked, to not bind the types of any
+		// variables in the target.
+		rc := newRefChecker(env, tc.varRewriter)
+		if err := rc.checkRef(env, env.tree, target.GroundPrefix(), 0); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return errs
 }
 
 // withEnv returns the TypeEnv to check expr against, where the documents its
