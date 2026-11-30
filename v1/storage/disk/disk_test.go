@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -658,6 +659,117 @@ func mustNotBlock(t *testing.T, f func() error) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("store is still locked")
 	}
+}
+
+func TestCommitTriggerPanicReleasesLocks(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s, err := New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(ctx)
+
+	var armed atomic.Bool
+	err = storage.Txn(ctx, s, storage.WriteParams, func(txn storage.Transaction) error {
+		_, err := s.Register(ctx, txn, storage.TriggerConfig{
+			OnCommit: func(context.Context, storage.Transaction, storage.TriggerEvent) {
+				if armed.Load() {
+					panic("trigger")
+				}
+			},
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := storage.MustParsePath("/foo")
+	txn := storage.NewTransactionOrDie(ctx, s, storage.WriteParams)
+	if err := s.Write(ctx, txn, storage.AddOp, path, "committed"); err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("expected the trigger panic to propagate")
+			}
+		}()
+		s.Commit(ctx, txn)
+	}()
+	armed.Store(false)
+
+	mustNotBlock(t, func() error {
+		act, err := storage.ReadOne(ctx, s, path)
+		if err != nil || act != "committed" {
+			return fmt.Errorf("expected committed, got %v (err: %v)", act, err)
+		}
+		return storage.WriteOne(ctx, s, storage.AddOp, path, "next")
+	})
+}
+
+func TestCommitTriggerPanicAfterTruncateDropsBackup(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	s, err := New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(ctx)
+
+	var armed atomic.Bool
+	err = storage.Txn(ctx, s, storage.WriteParams, func(txn storage.Transaction) error {
+		_, err := s.Register(ctx, txn, storage.TriggerConfig{
+			OnCommit: func(context.Context, storage.Transaction, storage.TriggerEvent) {
+				if armed.Load() {
+					panic("trigger")
+				}
+			},
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	path := storage.MustParsePath("/foo")
+	if err := storage.WriteOne(ctx, s, storage.AddOp, path, "old"); err != nil {
+		t.Fatal(err)
+	}
+
+	txn := storage.NewTransactionOrDie(ctx, s, storage.WriteParams)
+	params := storage.WriteParams
+	params.BasePaths = []string{""}
+	it := &sliceIterator{{Path: path, Value: []byte(`"new"`)}}
+	if err := s.Truncate(ctx, txn, params, it); err != nil {
+		t.Fatal(err)
+	}
+	armed.Store(true)
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("expected the trigger panic to propagate")
+			}
+		}()
+		s.Commit(ctx, txn)
+	}()
+	armed.Store(false)
+
+	mustNotBlock(t, func() error {
+		// A leftover backup would be restored by the next aborted write.
+		txn := storage.NewTransactionOrDie(ctx, s, storage.WriteParams)
+		s.Abort(ctx, txn)
+
+		act, err := storage.ReadOne(ctx, s, path)
+		if err != nil || act != "new" {
+			return fmt.Errorf("expected new, got %v (err: %v)", act, err)
+		}
+		return nil
+	})
 }
 
 type sliceIterator []*storage.Update
