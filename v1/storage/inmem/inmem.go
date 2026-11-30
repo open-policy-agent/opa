@@ -214,7 +214,7 @@ func (db *store) Truncate(ctx context.Context, txn storage.Transaction, params s
 	for _, root := range params.BasePaths {
 		newPath, ok := storage.ParsePath("/" + root)
 		if !ok {
-			return fmt.Errorf("storage path invalid: %v", newPath)
+			return fmt.Errorf("storage path invalid: %v", root)
 		}
 
 		if value, ok := lookup(newPath, mergedData); ok {
