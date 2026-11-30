@@ -486,6 +486,9 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 				for i := range rules {
 					stmts = append(stmts, rules[i])
 				}
+				if p.po.DropLocations {
+					dropRuleLocations(rules)
+				}
 				continue
 			} else if len(p.s.errors) > 0 {
 				break
