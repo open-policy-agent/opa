@@ -87,6 +87,14 @@ test_no_warnings[tc.note] if {
 				"keys": {"my_key": {"key": "abc", "algorithm": "HS256"}},
 			},
 		},
+		{
+			"note": "distributed_tracing with exclude_paths",
+			"config": {"distributed_tracing": {
+				"type": "http",
+				"address": "localhost:4318",
+				"exclude_paths": ["/health**"],
+			}},
+		},
 	]
 
 	config.warnings == set() with input as _input(tc.config)
