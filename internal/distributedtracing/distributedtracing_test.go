@@ -5,10 +5,13 @@
 package distributedtracing
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/open-policy-agent/opa/v1/config"
 )
 
 func TestInitNoTypeReturnsAllNil(t *testing.T) {
@@ -80,6 +83,32 @@ func TestExcludePathsFilter(t *testing.T) {
 			filter := excludePathsFilter(c.excludePaths)
 			if got := filter(httptest.NewRequest(http.MethodGet, tc.path, nil)); got != tc.traced {
 				t.Errorf("filter(%q) = %v, expected %v", tc.path, got, tc.traced)
+			}
+		})
+	}
+}
+
+func TestConfigFieldsRecognizedByConfigValidation(t *testing.T) {
+	for _, spec := range config.SpecsFromStruct[distributedTracingConfig]("distributed_tracing") {
+		t.Run(strings.Join(spec.Pattern, "."), func(t *testing.T) {
+			section := map[string]any{}
+			for _, k := range spec.Keys {
+				section[k] = true
+			}
+			var cfg any = section
+			for i := len(spec.Pattern) - 1; i >= 0; i-- {
+				cfg = map[string]any{spec.Pattern[i]: cfg}
+			}
+			raw, err := json.Marshal(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			conf, err := config.ParseConfig(raw, "id")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(conf.Warnings) != 0 {
+				t.Errorf("fields of the Go type are missing from validate.rego: %v", conf.Warnings)
 			}
 		})
 	}
