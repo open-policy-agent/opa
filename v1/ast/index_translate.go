@@ -433,7 +433,7 @@ func (t *translator) globMatch(expr *Expr, env *translateEnv) cond {
 		Key: delim,
 		MapValue: func(v Value) Value {
 			if s, ok := v.(String); ok {
-				return stringSliceToArray(splitStringEscaped(string(s), delim))
+				return stringSliceToArray(splitString(string(s), delim))
 			}
 			return v
 		},
