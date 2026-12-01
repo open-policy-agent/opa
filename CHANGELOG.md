@@ -20,6 +20,21 @@ For more details, see the [Security Advisory](https://github.com/open-policy-age
 
 Reported by @alech, authored by @srenatus.
 
+### Security Fix: `json.is_valid` could corrupt the memory of Wasm modules ([GHSA-7f3v-xhx9-r8wj](https://github.com/open-policy-agent/opa/security/advisories/GHSA-7f3v-xhx9-r8wj))
+
+In policies compiled to Wasm, `json.is_valid` on a string that parses to a JSON boolean, such as `"true"`, freed
+the interned boolean value. That corrupts the module's memory, and hosts that keep a module's memory between
+evaluations, like `opa run` with a Wasm bundle or the Node.js and Java SDKs, then return wrong or undefined
+results for later, unrelated requests. The host's own memory is not affected.
+
+The fix is in the Wasm compiler: Wasm modules compiled by OPA `>= 0.37.0` through `1.23.2` from policies that
+call `json.is_valid` on user-controlled input are affected, whichever host runs them, and must be recompiled.
+Rego evaluation and IR-based evaluators are not affected.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-7f3v-xhx9-r8wj).
+
+Reported by [Orb Security](https://orb.security), authored by @srenatus.
+
 ## 1.23.2
 
 This release addresses a security issue in OPA, and is otherwise the same code as v1.23.1.

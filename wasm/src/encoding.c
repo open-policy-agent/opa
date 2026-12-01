@@ -335,6 +335,6 @@ opa_value *opa_json_is_valid(opa_value *a)
 		return opa_boolean(false);
 	}
 
-	opa_free(r);
+	opa_value_free(r);
 	return opa_boolean(true);
 }
