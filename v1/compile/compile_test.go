@@ -2634,6 +2634,44 @@ func TestCompilerWasmTargetLazyCompile(t *testing.T) {
 	}
 }
 
+func TestCompilerWasmTargetOptimizeDynamicBuiltin(t *testing.T) {
+	files := map[string]string{
+		"policy.rego": `package authz
+		import rego.v1
+
+		default allow := false
+
+		allow if {
+			"Group:1001" in graph.reachable(data.membership, {input.user})
+			"ResourceGroup:1001" in graph.reachable(data.membership, {input.resource})
+		}`,
+	}
+
+	for _, level := range []int{1, 2} {
+		t.Run(fmt.Sprintf("optimization_level_%d", level), func(t *testing.T) {
+			test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+				compiler := New().
+					WithRegoVersion(ast.RegoV1).
+					WithFS(fsys).
+					WithPaths(root).
+					WithTarget(TargetWasm).
+					WithEntrypoints("authz/allow").
+					WithOptimizationLevel(level).
+					WithCapabilities(wasmABIVersions(ast.WasmABIVersion{Version: 1}))
+				if err := compiler.Build(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+				if len(compiler.policy.Static.Files) == 0 {
+					t.Fatal("expected source file locations in compiled policy")
+				}
+				if len(compiler.bundle.WasmModules) != 1 {
+					t.Fatalf("expected 1 Wasm module, got %d", len(compiler.bundle.WasmModules))
+				}
+			})
+		})
+	}
+}
+
 func ensureEntrypointRemoved(t *testing.T, b *bundle.Bundle, e string) {
 	t.Helper()
 	r, err := ref.ParseDataPath(e)

@@ -596,7 +596,7 @@ func (c *Compiler) writeInternedOPAValues(buf *bytes.Buffer) error {
 func (c *Compiler) writeFileAddrs(buf *bytes.Buffer) {
 	// NOTE(sr): All files that have been consulted in planning are recorded,
 	// regardless of their potential in generating runtime errors.
-	c.fileAddrs = make([]uint32, len(c.policy.Static.Files))
+	c.fileAddrs = make([]uint32, len(c.policy.Static.Files)+1)
 
 	for i, file := range c.policy.Static.Files {
 		addr := uint32(buf.Len()) + uint32(c.stringOffset)
@@ -604,6 +604,10 @@ func (c *Compiler) writeFileAddrs(buf *bytes.Buffer) {
 		buf.WriteByte(0)
 		c.fileAddrs[i] = addr
 	}
+
+	// Keep an empty filename for statements without source locations.
+	c.fileAddrs[len(c.policy.Static.Files)] = uint32(buf.Len()) + uint32(c.stringOffset)
+	buf.WriteByte(0)
 }
 
 func (c *Compiler) writeExternalFuncNames(buf *bytes.Buffer) {
@@ -1714,6 +1718,9 @@ func (c *Compiler) opaBoolAddr(b ir.Bool) int32 {
 }
 
 func (c *Compiler) fileAddr(code int) int32 {
+	if code < 0 || code >= len(c.fileAddrs)-1 {
+		code = len(c.fileAddrs) - 1
+	}
 	return int32(c.fileAddrs[code])
 }
 
