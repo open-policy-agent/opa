@@ -2738,7 +2738,7 @@ func TestRegoPartialResultRecursiveRefs(t *testing.T) {
 }
 
 func TestSkipPartialNamespaceOption(t *testing.T) {
-	r := New(Query("data.test.p"), Module("example.rego", `
+	r := New(Query("data.test.p = x"), Module("example.rego", `
 		package test
 		import rego.v1
 
@@ -2752,7 +2752,7 @@ func TestSkipPartialNamespaceOption(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(pq.Queries) != 1 || !pq.Queries[0].Equal(ast.MustParseBody("data.test.p")) {
+	if len(pq.Queries) != 1 || !pq.Queries[0].Equal(ast.MustParseBody("data.test.p = x")) {
 		t.Fatal("expected exactly one query and for reference to not have been rewritten but got:", pq.Queries)
 	}
 
@@ -2801,7 +2801,7 @@ func TestShallowInliningOption(t *testing.T) {
 }
 
 func TestRegoPartialResultSortedRules(t *testing.T) {
-	r := New(Query("data.test.p"),
+	r := New(Query("data.test.p = x"),
 		SetRegoVersion(ast.RegoV1),
 		Module("example.rego", `
 			package test

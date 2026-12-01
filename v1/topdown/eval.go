@@ -553,7 +553,17 @@ func (e *eval) evalStep(iter evalIterator, advance bool) (err error) {
 			c.bareFn = c.runBare
 		}
 
+		// A bare term must not be false, which makes a default value of false
+		// on the referenced rule inconsequential, see evalVirtualComplete.
+		if e.partial() {
+			e.inliningControl.PushDisable(c.rterm.Value, true)
+		}
+
 		err = e.unify(terms, c.rterm, c.bareFn)
+
+		if e.partial() {
+			e.inliningControl.PopDisable()
+		}
 
 		stepContPool.Put(c)
 	case *ast.Every:

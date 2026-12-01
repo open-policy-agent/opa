@@ -7733,3 +7733,34 @@ func srv(f func(http.ResponseWriter, *http.Request) error) *httptest.Server {
 		}
 	}))
 }
+
+func TestTopDownPartialEvalBareTermDefaultFalseWithoutTracer(t *testing.T) {
+	t.Parallel()
+
+	c := ast.MustCompileModules(map[string]string{
+		"test.rego": `package test
+			default p := false
+			p if q
+			default q := false
+			q if input == 7
+		`,
+	})
+
+	// No tracer is set: the table driven tests always set one, and the
+	// traced and untraced evaluation paths must agree.
+	queries, support, err := NewQuery(ast.MustParseBody("data.test.p")).
+		WithCompiler(c).
+		WithUnknowns([]*ast.Term{ast.MustParseTerm("input")}).
+		PartialRun(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(support) != 0 {
+		t.Fatalf("expected no support rules, got: %v", support)
+	}
+
+	if len(queries) != 1 || !queries[0].Equal(ast.MustParseBody("input = 7")) {
+		t.Fatalf("expected single query `input = 7`, got: %v", queries)
+	}
+}
