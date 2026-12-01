@@ -2652,6 +2652,12 @@ func validateUnknowns(unknowns []*ast.Term) error {
 		switch v := u.Value.(type) {
 		case ast.Var:
 		case ast.Ref:
+			if len(v) == 0 {
+				return fmt.Errorf("illegal unknown %v: empty ref", u)
+			}
+			if _, ok := v[0].Value.(ast.Var); !ok {
+				return fmt.Errorf("illegal unknown %v: ref must start with a variable", u)
+			}
 			if !v.IsGround() {
 				return fmt.Errorf("illegal unknown %v: refs containing wildcards or variables are not supported", u)
 			}

@@ -1816,6 +1816,16 @@ p if input.x[0].a == 1`
 			unknowns: []string{`"x"`},
 			expErr:   `illegal unknown "x": expected var or ref`,
 		},
+		{
+			note:     "ref starting with array",
+			unknowns: []string{"[1][0]"},
+			expErr:   "illegal unknown [1][0]: ref must start with a variable",
+		},
+		{
+			note:     "ref starting with object",
+			unknowns: []string{`{"a":1}.a`},
+			expErr:   `illegal unknown {"a": 1}.a: ref must start with a variable`,
+		},
 	}
 
 	for _, tc := range tests {
@@ -1845,6 +1855,20 @@ p if input.x[0].a == 1`
 		}
 		if !strings.Contains(err.Error(), "illegal unknown input.x[_]") {
 			t.Fatalf("expected illegal unknown error, got: %v", err)
+		}
+	})
+
+	t.Run("empty ref rejected", func(t *testing.T) {
+		_, err := New(
+			Query("data.test.p = true"),
+			Module("test.rego", module),
+			ParsedUnknowns([]*ast.Term{ast.NewTerm(ast.Ref{})}),
+		).Partial(t.Context())
+		if err == nil {
+			t.Fatal("expected error for empty ref unknown, got nil")
+		}
+		if !strings.Contains(err.Error(), "empty ref") {
+			t.Fatalf("expected empty ref error, got: %v", err)
 		}
 	})
 
