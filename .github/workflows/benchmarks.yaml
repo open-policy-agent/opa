@@ -87,7 +87,7 @@ jobs:
         env:
           BEFORE_SHA: ${{ github.event.before }}
         run: git fetch --depth=1 origin "$BEFORE_SHA"
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .go-version
       - name: Install tools

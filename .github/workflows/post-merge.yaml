@@ -103,7 +103,7 @@ jobs:
       - name: Git Describe
         run: git describe --tags
 
-      - uses: jdx/mise-action@v5.2.4
+      - uses: jdx/mise-action@v5.3.0
         with:
           install: true
           cache: false
@@ -112,7 +112,7 @@ jobs:
             zig = "0.16.0"
 
       - name: Install Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .go-version
           cache: false
@@ -155,7 +155,7 @@ jobs:
         run: git describe --tags
 
       - name: Install Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .go-version
           cache: false
