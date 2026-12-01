@@ -108,7 +108,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
@@ -178,7 +178,7 @@ jobs:
           path: results
           persist-credentials: true
 
-      - uses: actions/setup-go@v7.0.0
+      - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: opa/.go-version
           cache-dependency-path: opa/go.sum
@@ -231,12 +231,12 @@ jobs:
           ref: benchmarks
           persist-credentials: true
       - name: Setup Java
-        uses: actions/setup-java@v6.1.0
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: 'temurin'
           java-version: '21'
       - name: Setup Clojure
-        uses: jdx/mise-action@v5.2.4
+        uses: jdx/mise-action@v5.3.0
         with:
           install: true
           cache: true
