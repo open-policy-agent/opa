@@ -332,32 +332,17 @@ func (db *store) Read(_ context.Context, txn storage.Transaction, path storage.P
 	return underlying.Read(path)
 }
 
-var _ storage.Exister = (*store)(nil)
+var _ storage.Stater = (*store)(nil)
 
-// Exists implements storage.Exister. Unlike Read, it does not deep-copy nodes
-// that have a pending write underneath them.
-func (db *store) Exists(_ context.Context, txn storage.Transaction, path storage.Path) (bool, error) {
+// Stat implements storage.Stater, which storage.Exists and storage.NonEmpty
+// use. Unlike Read, it does not deep-copy nodes that have a pending write
+// underneath them.
+func (db *store) Stat(_ context.Context, txn storage.Transaction, path storage.Path) (bool, bool, error) {
 	underlying, err := db.underlying(txn)
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	exists, _, err := underlying.isObject(path)
-	return exists, err
-}
-
-var _ storage.NonEmptyer = (*store)(nil)
-
-// NonEmpty implements storage.NonEmptyer. It answers the same question as
-// storage.NonEmpty without reading values back through transaction.Read, which
-// deep-copies any node that has a pending write underneath it.
-func (db *store) NonEmpty(_ context.Context, txn storage.Transaction) func([]string) (bool, error) {
-	return func(path []string) (bool, error) {
-		underlying, err := db.underlying(txn)
-		if err != nil {
-			return false, err
-		}
-		return underlying.nonEmpty(path)
-	}
+	return underlying.isObject(path)
 }
 
 func (db *store) Write(_ context.Context, txn storage.Transaction, op storage.PatchOp, path storage.Path, value any) error {

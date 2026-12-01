@@ -1728,11 +1728,12 @@ func assertNonEmpty(t *testing.T, ctx context.Context, db storage.Store, txn sto
 	}
 }
 
-func TestInMemoryExists(t *testing.T) {
+func TestInMemoryStat(t *testing.T) {
 	ctx := t.Context()
 	data := map[string]any{
 		"obj":    map[string]any{"a": map[string]any{"b": json.Number("1")}},
 		"arr":    []any{map[string]any{"k": json.Number("1")}},
+		"byid":   map[string]any{"0": map[string]any{"k": json.Number("1")}},
 		"scalar": "s",
 	}
 
@@ -1755,6 +1756,8 @@ func TestInMemoryExists(t *testing.T) {
 		{path: "/arr/0/k2", base: false, pending: true},
 		{path: "/arr/1", base: false, pending: false},
 		{path: "/arr/x", base: false, pending: false},
+		{path: "/byid", base: true, pending: true},
+		{path: "/byid/0/k2", base: false, pending: true},
 		{path: "/scalar", base: true, pending: true},
 		{path: "/scalar/x", base: false, pending: false},
 		{path: "/missing/x", base: false, pending: false},
@@ -1779,9 +1782,22 @@ func TestInMemoryExists(t *testing.T) {
 					if got != want {
 						t.Errorf("Exists(%v) = %v, want %v", tc.path, got, want)
 					}
-					// Exists must agree with Read.
-					if _, err := db.Read(ctx, txn, path); (err == nil) != got {
-						t.Errorf("Exists(%v) = %v, but Read returned error %v", tc.path, got, err)
+					// Stat must agree with Read.
+					exists, isObject, err := db.(storage.Stater).Stat(ctx, txn, path)
+					if err != nil {
+						t.Fatalf("Stat(%v): %v", tc.path, err)
+					}
+					val, err := db.Read(ctx, txn, path)
+					if (err == nil) != exists {
+						t.Errorf("Stat(%v) exists = %v, but Read returned error %v", tc.path, exists, err)
+					}
+					var readObject bool
+					switch val.(type) {
+					case map[string]any, ast.Object:
+						readObject = true
+					}
+					if isObject != readObject {
+						t.Errorf("Stat(%v) isObject = %v, but Read returned %T", tc.path, isObject, val)
 					}
 				}
 			}
@@ -1808,6 +1824,7 @@ func TestInMemoryExists(t *testing.T) {
 					{storage.AddOp, "/obj/new/deep", "v"},
 					{storage.RemoveOp, "/obj/a/b", nil},
 					{storage.AddOp, "/arr/0/k2", json.Number("2")},
+					{storage.AddOp, "/byid/0/k2", json.Number("2")},
 				}
 				for _, w := range writes {
 					if err := db.Write(ctx, txn, w.op, storage.MustParsePath(w.path), w.value); err != nil {

@@ -48,27 +48,42 @@ func TestNonEmpty(t *testing.T) {
 			path:    "a/b/c",
 			exp:     true,
 		},
+		{
+			content: `{"a": ["x"]}`,
+			path:    "a/b/c",
+			exp:     true,
+		},
 	}
 
 	ctx := t.Context()
 
-	for _, tc := range cases {
-		t.Run(tc.content, func(t *testing.T) {
-			store := inmem.NewFromReader(bytes.NewBufferString(tc.content))
-			err := storage.Txn(ctx, store, storage.TransactionParams{}, func(txn storage.Transaction) error {
-				nonEmpty, err := storage.NonEmpty(ctx, store, txn)(strings.Split(tc.path, "/"))
+	// inmem implements storage.Stater; readOnly hides it so that NonEmpty
+	// falls back to Read.
+	for _, wrap := range []struct {
+		note  string
+		store func(storage.Store) storage.Store
+	}{
+		{note: "stat", store: func(s storage.Store) storage.Store { return s }},
+		{note: "read", store: func(s storage.Store) storage.Store { return readOnly{s} }},
+	} {
+		for _, tc := range cases {
+			t.Run(wrap.note+"/"+tc.content, func(t *testing.T) {
+				store := wrap.store(inmem.NewFromReader(bytes.NewBufferString(tc.content)))
+				err := storage.Txn(ctx, store, storage.TransactionParams{}, func(txn storage.Transaction) error {
+					nonEmpty, err := storage.NonEmpty(ctx, store, txn)(strings.Split(tc.path, "/"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if nonEmpty != tc.exp {
+						t.Errorf("Expected %v for %v on %v but got %v", tc.exp, tc.path, tc.content, nonEmpty)
+					}
+					return nil
+				})
 				if err != nil {
-					t.Fatal(err)
+					t.Error(err)
 				}
-				if nonEmpty != tc.exp {
-					t.Errorf("Expected %v for %v on %v but got %v", tc.exp, tc.path, tc.content, nonEmpty)
-				}
-				return nil
 			})
-			if err != nil {
-				t.Error(err)
-			}
-		})
+		}
 	}
 
 }
@@ -104,16 +119,16 @@ func TestNonEmptyer(t *testing.T) {
 	}
 }
 
-// exister answers Exists itself. Its embedded Store is nil, so any fallback to
+// stater answers Stat itself. Its embedded Store is nil, so any fallback to
 // Read panics.
-type exister struct {
+type stater struct {
 	storage.Store
-	exists bool
-	err    error
+	exists, isObject bool
+	err              error
 }
 
-func (e *exister) Exists(context.Context, storage.Transaction, storage.Path) (bool, error) {
-	return e.exists, e.err
+func (s *stater) Stat(context.Context, storage.Transaction, storage.Path) (bool, bool, error) {
+	return s.exists, s.isObject, s.err
 }
 
 // readOnly hides the optional interfaces of the store it wraps.
@@ -125,17 +140,18 @@ func TestExists(t *testing.T) {
 	ctx := t.Context()
 	internalErr := &storage.Error{Code: storage.InternalErr, Message: "boom"}
 
-	t.Run("exister", func(t *testing.T) {
+	t.Run("stater", func(t *testing.T) {
 		cases := []struct {
 			note    string
-			store   *exister
+			store   *stater
 			exp     bool
 			wantErr error
 		}{
-			{note: "exists", store: &exister{exists: true}, exp: true},
-			{note: "missing", store: &exister{exists: false}},
-			{note: "not found error", store: &exister{exists: true, err: &storage.Error{Code: storage.NotFoundErr}}},
-			{note: "other error", store: &exister{exists: true, err: internalErr}, wantErr: internalErr},
+			{note: "exists", store: &stater{exists: true}, exp: true},
+			{note: "exists object", store: &stater{exists: true, isObject: true}, exp: true},
+			{note: "missing", store: &stater{exists: false}},
+			{note: "not found error", store: &stater{exists: true, err: &storage.Error{Code: storage.NotFoundErr}}},
+			{note: "other error", store: &stater{exists: true, err: internalErr}, wantErr: internalErr},
 		}
 		for _, tc := range cases {
 			t.Run(tc.note, func(t *testing.T) {
@@ -145,6 +161,16 @@ func TestExists(t *testing.T) {
 				}
 				if exists != tc.exp {
 					t.Errorf("expected %v, got %v", tc.exp, exists)
+				}
+
+				// A single-segment path has no prefix to check, so NonEmpty
+				// answers the same as Exists.
+				nonEmpty, err := storage.NonEmpty(ctx, tc.store, nil)([]string{"a"})
+				if !errors.Is(err, tc.wantErr) {
+					t.Fatalf("NonEmpty: expected error %v, got %v", tc.wantErr, err)
+				}
+				if nonEmpty != tc.exp {
+					t.Errorf("NonEmpty: expected %v, got %v", tc.exp, nonEmpty)
 				}
 			})
 		}

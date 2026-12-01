@@ -54,11 +54,13 @@ type NonEmptyer interface {
 	NonEmpty(context.Context, Transaction) func([]string) (bool, error)
 }
 
-// Exister allows a store implementation to answer whether a path exists
-// without reading, and possibly copying, the value stored there. Exists
-// should return false and a nil error when no value exists at the path.
-type Exister interface {
-	Exists(context.Context, Transaction, Path) (bool, error)
+// Stater allows a store implementation to describe the value at a path
+// without reading, and possibly copying, it. Stat reports whether a value
+// exists at the path and whether that value is an object. It should return
+// false, false and a nil error when no value exists at the path.
+// storage.Exists and storage.NonEmpty use it when available.
+type Stater interface {
+	Stat(context.Context, Transaction, Path) (exists, isObject bool, err error)
 }
 
 // Closer is an optional interface that storage implementations can implement

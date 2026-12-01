@@ -3664,7 +3664,7 @@ func TestDeltaBundleLifecycle(t *testing.T) {
 		note    string
 		readAst bool
 		// inmem uses the store directly instead of the mock wrapper, which
-		// hides the store's optional interfaces such as storage.Exister.
+		// hides the store's optional interfaces such as storage.Stater.
 		inmem bool
 	}{
 		{note: "read raw", readAst: false},
