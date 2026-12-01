@@ -192,7 +192,7 @@ func TestBaseDocEqIndexing(t *testing.T) {
 		input.x = 3
 		input.y = 4
 	}
-		
+
 
 	scalars if {
 		input.x = 0
@@ -331,6 +331,21 @@ func TestBaseDocEqIndexing(t *testing.T) {
 	glob_match_disjoint_mappers if {
 		input.x = x
 		glob.match("bar/*", ["/"], x)
+	}
+
+	glob_match_escaped_value if {
+		input.x = x
+		glob.match("*.exe", ["/", "."], x)
+	}
+
+	glob_match_escaped_pattern if {
+		input.x = x
+		glob.match("*.evil\\.com", [], x)
+	}
+
+	glob_match_escaped_wildcard if {
+		input.x = x
+		glob.match("a.\\*", ["."], x)
 	}
 	`)
 
@@ -734,6 +749,40 @@ func TestBaseDocEqIndexing(t *testing.T) {
 			ruleset:    "glob_match",
 			input:      `{"x": [0]}`,
 			expectedRS: []string{},
+		},
+		{
+			// A backslash in the value escapes nothing: "setup\.exe" splits
+			// into ["setup\", "exe"], and the rule matches.
+			note:    "glob.match - value with an escaped delimiter",
+			ruleset: "glob_match_escaped_value",
+			input:   `{"x": "setup\\.exe"}`,
+			expectedRS: []string{
+				`glob_match_escaped_value if { input.x = x; glob.match("*.exe", ["/", "."], x) }`,
+			},
+		},
+		{
+			note:       "glob.match - value with a backslash, no match",
+			ruleset:    "glob_match_escaped_value",
+			input:      `{"x": "setup\\.png"}`,
+			expectedRS: []string{},
+		},
+		{
+			// The escaped delimiter hides a segment boundary the value split cannot
+			// see, so the pattern is not used for indexing and the rule is always returned.
+			note:    "glob.match - pattern with an escaped delimiter",
+			ruleset: "glob_match_escaped_pattern",
+			input:   `{"x": "www.evil.com"}`,
+			expectedRS: []string{
+				`glob_match_escaped_pattern if { input.x = x; glob.match("*.evil\\.com", [], x) }`,
+			},
+		},
+		{
+			note:    "glob.match - pattern with an escaped wildcard",
+			ruleset: "glob_match_escaped_wildcard",
+			input:   `{"x": "a.*"}`,
+			expectedRS: []string{
+				`glob_match_escaped_wildcard if { input.x = x; glob.match("a.\\*", ["."], x) }`,
+			},
 		},
 		{
 			note: "glob.match: do not index captured output",
@@ -2348,7 +2397,7 @@ func collected(tr *trieTraversalResult) []int32 {
 	return ids
 }
 
-func TestSplitStringEscaped(t *testing.T) {
+func TestSplitString(t *testing.T) {
 	tests := []struct {
 		input  string
 		delims string
@@ -2367,7 +2416,7 @@ func TestSplitStringEscaped(t *testing.T) {
 		{
 			input:  `foo\:bar`,
 			delims: ":",
-			exp:    []string{`foo\:bar`},
+			exp:    []string{`foo\`, "bar"},
 		},
 		{
 			input:  "foo::bar",
@@ -2383,7 +2432,7 @@ func TestSplitStringEscaped(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.input, func(t *testing.T) {
-			result := splitStringEscaped(tc.input, tc.delims)
+			result := splitString(tc.input, tc.delims)
 			if len(result) != len(tc.exp) {
 				t.Fatalf("Expected %v but got %v", tc.exp, result)
 			}
