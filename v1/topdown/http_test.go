@@ -1452,6 +1452,62 @@ func TestHTTPSendInterQueryCaching(t *testing.T) {
 	}
 }
 
+func TestHTTPSendInterQueryCachingSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	body := strings.Repeat("x", 2000)
+
+	tests := []struct {
+		note             string
+		maxSizeBytes     int
+		expectedReqCount int
+	}{
+		{note: "response exceeds limit", maxSizeBytes: 1000, expectedReqCount: 3},
+		{note: "response within limit", maxSizeBytes: 10000, expectedReqCount: 1},
+	}
+
+	for _, mode := range []string{"serialized", "deserialized"} {
+		for _, tc := range tests {
+			t.Run(mode+"/"+tc.note, func(t *testing.T) {
+				t.Parallel()
+
+				var requests int
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					requests++
+					_, _ = w.Write([]byte(body))
+				}))
+				defer ts.Close()
+
+				config, err := iCache.ParseCachingConfig(fmt.Appendf(nil, `{"inter_query_builtin_cache": {"max_size_bytes": %d}}`, tc.maxSizeBytes))
+				if err != nil {
+					t.Fatal(err)
+				}
+				interQueryCache := iCache.NewInterQueryCache(config)
+
+				qStr := fmt.Sprintf(`http.send({"method": "get", "url": %q, "force_cache": true, "force_cache_duration_seconds": 300, "caching_mode": %q}, x)`, ts.URL, mode)
+				store := inmem.New()
+
+				for range 3 {
+					txn := storage.NewTransactionOrDie(t.Context(), store)
+					q := NewQuery(ast.MustParseBody(qStr)).
+						WithCompiler(ast.NewCompiler()).
+						WithInterQueryBuiltinCache(interQueryCache).
+						WithStore(store).
+						WithTransaction(txn)
+					if _, err := q.Run(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					store.Abort(t.Context(), txn)
+				}
+
+				if requests != tc.expectedReqCount {
+					t.Fatalf("Expected to get %d requests, got %d", tc.expectedReqCount, requests)
+				}
+			})
+		}
+	}
+}
+
 func TestHTTPSendInterQueryForceCaching(t *testing.T) {
 	t.Parallel()
 
@@ -1925,7 +1981,7 @@ func TestHTTPSendInterQueryCachingNewResp(t *testing.T) {
 }
 
 func newQuery(qStr string, t0 time.Time) *Query {
-	config, _ := iCache.ParseCachingConfig([]byte(`{"inter_query_builtin_cache": {"max_size_bytes": 500, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`))
+	config, _ := iCache.ParseCachingConfig([]byte(`{"inter_query_builtin_cache": {"max_size_bytes": 1000, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`))
 	interQueryCache := iCache.NewInterQueryCacheWithContext(context.Background(), config)
 	ctx := context.Background()
 	store := inmem.New()

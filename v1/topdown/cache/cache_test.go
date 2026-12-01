@@ -482,7 +482,8 @@ func TestInterValueCache_NamedCaches(t *testing.T) {
 func TestInsert(t *testing.T) {
 	t.Parallel()
 
-	in := `{"inter_query_builtin_cache": {"max_size_bytes": 20},}` // 20 byte limit for test purposes
+	// 32 byte limit for test purposes; entry sizes include the key, e.g. 5 bytes for "foo"
+	in := `{"inter_query_builtin_cache": {"max_size_bytes": 32},}`
 
 	config, err := ParseCachingConfig([]byte(in))
 	if err != nil {
@@ -565,6 +566,62 @@ func TestInsert(t *testing.T) {
 
 	if dropped != 0 {
 		t.Fatal("Expected dropped to be zero")
+	}
+}
+
+func TestInsertCountsKeySize(t *testing.T) {
+	t.Parallel()
+
+	config, err := ParseCachingConfig([]byte(`{"inter_query_builtin_cache": {"max_size_bytes": 20}}`))
+	if err != nil {
+		t.Fatalf("Unexpected error %v", err)
+	}
+	c, ok := NewInterQueryCache(config).(*cache)
+	if !ok {
+		t.Fatal("Unexpected error converting InterQueryCache to cache struct")
+	}
+
+	// "foo" takes 5 bytes as a key, so a 16 byte value no longer fits
+	if dropped := c.Insert(ast.String("foo"), newInterQueryCacheValue(ast.String("bar"), 16)); dropped != 1 {
+		t.Fatalf("Expected dropped to be one, got %d", dropped)
+	}
+
+	c.Insert(ast.String("foo"), newInterQueryCacheValue(ast.String("bar"), 5))
+	if c.usage != 10 {
+		t.Fatalf("Expected usage to be 10, got %d", c.usage)
+	}
+
+	// a zero sized value still takes up space through its 14 byte key
+	if dropped := c.Insert(ast.String("long_key_foo"), newInterQueryCacheValue(ast.String("bar"), 0)); dropped != 1 {
+		t.Fatalf("Expected dropped to be one, got %d", dropped)
+	}
+	if c.usage != 14 {
+		t.Fatalf("Expected usage to be 14, got %d", c.usage)
+	}
+
+	c.Delete(ast.String("long_key_foo"))
+	if c.usage != 0 {
+		t.Fatalf("Expected usage to be 0, got %d", c.usage)
+	}
+	verifyCacheList(t, c)
+}
+
+func TestDeleteUsesInsertedSize(t *testing.T) {
+	t.Parallel()
+
+	c, ok := NewInterQueryCache(nil).(*cache)
+	if !ok {
+		t.Fatal("Unexpected error converting InterQueryCache to cache struct")
+	}
+
+	v := newInterQueryCacheValue(ast.String("bar"), 10)
+	c.Insert(ast.String("foo"), v)
+
+	// the value's size changing after insert must not skew usage
+	v.size = 20
+	c.Delete(ast.String("foo"))
+	if c.usage != 0 {
+		t.Fatalf("Expected usage to be 0, got %d", c.usage)
 	}
 }
 
@@ -663,7 +720,8 @@ func TestInterQueryValueCache(t *testing.T) {
 func TestConcurrentInsert(t *testing.T) {
 	t.Parallel()
 
-	in := `{"inter_query_builtin_cache": {"max_size_bytes": 20},}` // 20 byte limit for test purposes
+	// 40 byte limit for test purposes; the three entries below take 37 bytes, keys included
+	in := `{"inter_query_builtin_cache": {"max_size_bytes": 40},}`
 
 	config, err := ParseCachingConfig([]byte(in))
 	if err != nil {
@@ -784,10 +842,10 @@ func TestDelete(t *testing.T) {
 func TestInsertWithExpiryAndEviction(t *testing.T) {
 	t.Parallel()
 
-	// 50 byte max size
+	// 90 byte max size
 	// 1s stale cleanup period
-	// 80% threshold to for FIFO eviction (eviction after 40 bytes)
-	in := `{"inter_query_builtin_cache": {"max_size_bytes": 50, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`
+	// 80% threshold to for FIFO eviction (eviction after 72 bytes)
+	in := `{"inter_query_builtin_cache": {"max_size_bytes": 90, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`
 
 	config, err := ParseCachingConfig([]byte(in))
 	if err != nil {
@@ -833,10 +891,10 @@ func TestInsertWithExpiryAndEviction(t *testing.T) {
 func TestInsertHighTTLWithStaleEntryCleanup(t *testing.T) {
 	t.Parallel()
 
-	// 40 byte max size
+	// 80 byte max size
 	// 1s stale cleanup period
-	// 100% threshold to for FIFO eviction (eviction after 40 bytes)
-	in := `{"inter_query_builtin_cache": {"max_size_bytes": 40, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 100},}`
+	// 100% threshold to for FIFO eviction (eviction after 80 bytes)
+	in := `{"inter_query_builtin_cache": {"max_size_bytes": 80, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 100},}`
 
 	config, err := ParseCachingConfig([]byte(in))
 	if err != nil {
@@ -879,10 +937,10 @@ func TestInsertHighTTLWithStaleEntryCleanup(t *testing.T) {
 func TestInsertHighTTLWithoutStaleEntryCleanup(t *testing.T) {
 	t.Parallel()
 
-	// 40 byte max size
+	// 80 byte max size
 	// 0s stale cleanup period -> no cleanup
-	// 100% threshold to for FIFO eviction (eviction after 40 bytes)
-	in := `{"inter_query_builtin_cache": {"max_size_bytes": 40, "stale_entry_eviction_period_seconds": 0, "forced_eviction_threshold_percentage": 100},}`
+	// 100% threshold to for FIFO eviction (eviction after 80 bytes)
+	in := `{"inter_query_builtin_cache": {"max_size_bytes": 80, "stale_entry_eviction_period_seconds": 0, "forced_eviction_threshold_percentage": 100},}`
 
 	config, err := ParseCachingConfig([]byte(in))
 	if err != nil {
@@ -922,10 +980,10 @@ func TestInsertHighTTLWithoutStaleEntryCleanup(t *testing.T) {
 func TestZeroExpiryTime(t *testing.T) {
 	t.Parallel()
 
-	// 20 byte max size
+	// 30 byte max size
 	// 1s stale cleanup period
-	// 100% threshold to for FIFO eviction (eviction after 40 bytes)
-	in := `{"inter_query_builtin_cache": {"max_size_bytes": 20, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 100},}`
+	// 100% threshold to for FIFO eviction (eviction after 30 bytes)
+	in := `{"inter_query_builtin_cache": {"max_size_bytes": 30, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 100},}`
 
 	config, err := ParseCachingConfig([]byte(in))
 	if err != nil {

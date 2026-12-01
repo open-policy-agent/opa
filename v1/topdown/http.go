@@ -1156,8 +1156,15 @@ func (c *interQueryCacheData) toCacheValue() (*interQueryCacheValue, error) {
 	return &interQueryCacheValue{Data: b}, nil
 }
 
-func (*interQueryCacheData) SizeInBytes() int64 {
-	return 0
+func (c *interQueryCacheData) SizeInBytes() int64 {
+	size := len(c.RespBody) + len(c.Status)
+	for name, values := range c.Headers {
+		size += len(name)
+		for _, v := range values {
+			size += len(v)
+		}
+	}
+	return int64(size)
 }
 
 func (c *interQueryCacheData) Clone() (cache.InterQueryCacheValue, error) {
