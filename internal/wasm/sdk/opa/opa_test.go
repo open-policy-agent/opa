@@ -13,6 +13,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/open-policy-agent/opa/internal/wasm/sdk/opa"
 	wasm_util "github.com/open-policy-agent/opa/internal/wasm/util"
@@ -431,6 +432,78 @@ func TestNamedEntrypoint(t *testing.T) {
 	actual = ast.MustParseTerm(string(b.Result))
 	if !actual.Equal(exp) {
 		t.Fatalf("Expected result for 'test/b' to be %s, got: %s", exp, actual)
+	}
+}
+
+// json.is_valid on input that parses to a boolean used to free an interned
+// opa_boolean constant, corrupting the allocator's free list. The corruption
+// persisted on a reused instance, so a later unrelated evaluation on the same
+// pooled VM returned a wrong result. Pool size 1 forces instance reuse, as a
+// server worker does.
+func TestEvalIsValidDoesNotCorruptHeap(t *testing.T) {
+	policy := compileRegoToWasm("a = json.is_valid(input)", "data.p.a = x", dump)
+	ctx := t.Context()
+
+	o := opa.New().WithPolicyBytes(policy).WithPoolSize(1)
+	if _, err := o.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+
+	// Later steps also prove that the earlier ones left the reused instance's
+	// heap intact.
+	steps := []struct {
+		input  string
+		result string
+	}{
+		{`"[1,2,3]"`, `{{"x": true}}`}, // valid array: baseline on a clean instance
+		// "true"/"false" parse to booleans: the input that triggered the free of
+		// an interned constant. They are valid JSON, so the result is true.
+		{`"true"`, `{{"x": true}}`},
+		{`"false"`, `{{"x": true}}`},
+		{`"null"`, `{{"x": true}}`},
+		{`"42"`, `{{"x": true}}`},
+		{`"\"hello\""`, `{{"x": true}}`},
+		{`"{\"a\": 1}"`, `{{"x": true}}`},
+		{`"[1,2,3]"`, `{{"x": true}}`}, // baseline again, on the reused instance
+		{`"tru"`, `{{"x": false}}`},    // invalid JSON reports false, instance still healthy
+	}
+
+	for _, step := range steps {
+		res, err := o.Eval(ctx, opa.EvalOpts{Input: parseJSON(step.input)})
+		if err != nil {
+			t.Fatalf("is_valid(%s): %v", step.input, err)
+		}
+		if got, want := ast.MustParseTerm(string(res.Result)), ast.MustParseTerm(step.result); !got.Equal(want) {
+			t.Errorf("is_valid(%s):\n want: %v\n got:  %v", step.input, want, got)
+		}
+	}
+}
+
+// The reported DoS angle: two json.is_valid calls on boolean input in one
+// evaluation. The first call poisoned the free list, and the second call's
+// allocations could follow it into an infinite loop. The timeout turns a hang
+// into a test failure: cancelling the context interrupts a tight wasm loop.
+func TestEvalIsValidTwiceOnBooleanDoesNotHang(t *testing.T) {
+	policy := compileRegoToWasm("a = [json.is_valid(input), json.is_valid(input)]", "data.p.a = x", dump)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second) // generous: this eval takes ms
+	defer cancel()
+
+	o := opa.New().WithPolicyBytes(policy).WithPoolSize(1)
+	if _, err := o.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+
+	for range 2 { // the second eval runs on the reused instance
+		res, err := o.Eval(ctx, opa.EvalOpts{Input: parseJSON(`"true"`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := ast.MustParseTerm(string(res.Result)), ast.MustParseTerm(`{{"x": [true, true]}}`); !got.Equal(want) {
+			t.Fatalf("\n want: %v\n got:  %v", want, got)
+		}
 	}
 }
 
