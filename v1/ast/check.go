@@ -620,10 +620,7 @@ func checkExprEq(env *TypeEnv, expr *Expr) *Error {
 	return nil
 }
 
-// checkWithTargets returns a type error for each input or data target of a with
-// modifier in expr that is not defined in env, the type env from before the
-// replacements, like for any other ref. Function targets are skipped, their
-// replacement is checked by checkExprWith.
+// checkWithTargets returns an error for each input or data with target in expr that env does not define.
 func (tc *typeChecker) checkWithTargets(env *TypeEnv, expr *Expr) Errors {
 	var errs Errors
 	for _, w := range expr.With {
@@ -631,6 +628,7 @@ func (tc *typeChecker) checkWithTargets(env *TypeEnv, expr *Expr) Errors {
 		if !ok || !RootDocumentNames.Contains(target[0]) {
 			continue
 		}
+		// checkExprWith checks function targets.
 		if _, ok := env.GetByRef(target).(*types.Function); ok {
 			continue
 		}
