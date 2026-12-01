@@ -359,11 +359,11 @@ func inCollection(resolver ValueResolver, cache *resolveCache, ref Ref, key *Ter
 			}
 			switch n := native.(type) {
 			case map[string]any:
-				s, ok := key.Value.(String)
+				s, ok := StorageKey(key.Value)
 				if !ok {
 					return false, nil
 				}
-				_, ok = n[string(s)]
+				_, ok = n[s]
 				return ok, nil
 			case []any:
 				return true, nil // as Find's array would below; see inCollections
@@ -380,7 +380,17 @@ func inCollection(resolver ValueResolver, cache *resolveCache, ref Ref, key *Ter
 	case nil:
 		return false, nil
 	case Object:
-		return c.Get(key) != nil, nil
+		if c.Get(key) != nil {
+			return true, nil
+		}
+		// The object may be store data converted to ast: a store read
+		// addresses the key by its storage path form, a number the string
+		// key of the same text (storage.NewPathForRef). A `with` replacement
+		// is looked up as it is, which the exact Get above answers for.
+		if n, ok := key.Value.(Number); ok {
+			return c.Get(StringTerm(n.String())) != nil, nil
+		}
+		return false, nil
 	// Base data read from JSON holds no set, but a store keeping ast.Value can,
 	// and so can a `with` statement replacing the collection.
 	case Set:
