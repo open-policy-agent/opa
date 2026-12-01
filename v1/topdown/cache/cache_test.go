@@ -606,6 +606,43 @@ func TestInsertCountsKeySize(t *testing.T) {
 	verifyCacheList(t, c)
 }
 
+func TestInsertForcedEvictionThreshold(t *testing.T) {
+	t.Parallel()
+
+	// 100 byte max size
+	// 50% threshold for FIFO eviction (eviction after 50 bytes)
+	in := `{"inter_query_builtin_cache": {"max_size_bytes": 100, "forced_eviction_threshold_percentage": 50},}`
+
+	config, err := ParseCachingConfig([]byte(in))
+	if err != nil {
+		t.Fatalf("Unexpected error %v", err)
+	}
+	cache := NewInterQueryCache(config)
+
+	// "foo" (5 bytes) + 20 bytes
+	if dropped := cache.Insert(ast.String("foo"), newInterQueryCacheValue(ast.String("bar"), 20)); dropped != 0 {
+		t.Fatalf("Expected dropped to be zero, got %d", dropped)
+	}
+
+	// "foo2" (6 bytes) + 20 bytes takes the cache to 51 bytes, past the threshold
+	if dropped := cache.Insert(ast.String("foo2"), newInterQueryCacheValue(ast.String("bar2"), 20)); dropped != 1 {
+		t.Fatalf("Expected dropped to be one, got %d", dropped)
+	}
+
+	if _, found := cache.Get(ast.String("foo")); found {
+		t.Fatal("Unexpected key \"foo\" in cache")
+	}
+	if _, found := cache.Get(ast.String("foo2")); !found {
+		t.Fatal("Expected key \"foo2\" in cache")
+	}
+
+	// 60 bytes fits within max_size_bytes but not within the threshold
+	if dropped := cache.Insert(ast.String("foo3"), newInterQueryCacheValue(ast.String("bar3"), 54)); dropped != 1 {
+		t.Fatalf("Expected dropped to be one, got %d", dropped)
+	}
+	verifyCacheList(t, cache)
+}
+
 func TestDeleteUsesInsertedSize(t *testing.T) {
 	t.Parallel()
 

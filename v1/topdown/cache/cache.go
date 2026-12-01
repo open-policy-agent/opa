@@ -377,7 +377,7 @@ func (c *cache) unsafeInsert(k ast.Value, v InterQueryCacheValue, expiresAt time
 	// bytes, so it is counted once.
 	key := k.String()
 	size := int64(len(key)) + v.SizeInBytes()
-	limit := int64(math.Ceil(float64(c.forcedEvictionThresholdPercentage())/100.0) * (float64(c.maxSizeBytes())))
+	limit := int64(math.Ceil(float64(c.forcedEvictionThresholdPercentage()) / 100.0 * float64(c.maxSizeBytes())))
 	if limit > 0 {
 		if size > limit {
 			dropped++
