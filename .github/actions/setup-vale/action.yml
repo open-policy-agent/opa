@@ -1,0 +1,37 @@
+name: 'Setup Vale'
+description: 'Install Vale from the Actions cache, or download it on a miss, and add it to PATH'
+
+# PR runs can only restore caches saved on main, so the nightly workflow also
+# runs this action to keep the cache populated for them. When bumping VERSION,
+# also update SHA256 and the cache key.
+runs:
+  using: 'composite'
+  steps:
+    - name: Cache Vale
+      id: cache
+      uses: actions/cache@v6.1.0  # zizmor: ignore[unpinned-uses] covered by actions.lock
+      with:
+        path: ~/.local/vale
+        key: vale-3.13.0-${{ runner.os }}-${{ runner.arch }}
+
+    - name: Download Vale
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        VERSION: 3.13.0
+        SHA256: 4378ee4bc7c2493760826270e55d5569cda35d7c89582e9fdc3070e2a1089193
+      run: |
+        curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/vale.tar.gz" \
+          "https://github.com/vale-cli/vale/releases/download/v${VERSION}/vale_${VERSION}_Linux_64-bit.tar.gz"
+        echo "${SHA256}  $RUNNER_TEMP/vale.tar.gz" | sha256sum -c -
+        mkdir -p ~/.local/vale
+        tar xzf "$RUNNER_TEMP/vale.tar.gz" -C ~/.local/vale vale
+        rm "$RUNNER_TEMP/vale.tar.gz"
+
+    # Linking into /usr/local/bin rather than writing to GITHUB_PATH, which
+    # zizmor's github-env audit flags in every composite action.
+    - name: Add Vale to PATH
+      shell: bash
+      run: |
+        sudo ln -sf "$HOME/.local/vale/vale" /usr/local/bin/vale
+        vale --version

@@ -676,12 +676,8 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Install Vale
-      run: |
-        wget -O vale.tar.gz https://github.com/errata-ai/vale/releases/download/v3.13.0/vale_3.13.0_Linux_64-bit.tar.gz
-        sudo tar xzf vale.tar.gz -C /usr/local/bin vale
-        rm vale.tar.gz
-        vale --version
+    - name: Setup Vale
+      uses: $/.github/actions/setup-vale
 
     - name: Run Vale spell check
       run: make docs-spell-check
