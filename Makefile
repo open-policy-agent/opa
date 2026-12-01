@@ -86,8 +86,9 @@ release-dir:
 
 .PHONY: generate
 generate: wasm-lib-build
+# The tools (goversioninfo) run on the build host, not the target.
 ifeq ($(GOOS),windows)
-	cd build/tools && CGO_ENABLED=0 GOOS=linux go install tool
+	cd build/tools && CGO_ENABLED=0 GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go install tool
 endif
 	$(GO) generate
 
