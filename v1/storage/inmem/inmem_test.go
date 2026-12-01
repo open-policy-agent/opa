@@ -1670,6 +1670,7 @@ func TestNonEmpty(t *testing.T) {
 			"appTenants": map[string]any{"t": map[string]any{"role": "keep"}},
 			"keep":       "x",
 			"nums":       []any{json.Number("1")},
+			"objs":       []any{map[string]any{"k": "v"}},
 		},
 	}
 
@@ -1689,6 +1690,9 @@ func TestNonEmpty(t *testing.T) {
 			if err := db.Write(ctx, txn, storage.AddOp, storage.Path{"dcdp", "appTenants", "t", "updated"}, "v"); err != nil {
 				t.Fatal(err)
 			}
+			if err := db.Write(ctx, txn, storage.AddOp, storage.Path{"dcdp", "objs", "0", "k2"}, "v"); err != nil {
+				t.Fatal(err)
+			}
 
 			// A rule path beside the write shares the dcdp object. That object
 			// is not a conflict, and answering the question must not depend on
@@ -1700,6 +1704,8 @@ func TestNonEmpty(t *testing.T) {
 			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "keep", "child"}, true)
 			// An array prefix cannot contain a rule.
 			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "nums", "child"}, true)
+			// Nor can an array prefix with a pending write beneath it.
+			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "objs", "child"}, true)
 			// A missing path under an object prefix is not a conflict.
 			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "missing", "child"}, false)
 
