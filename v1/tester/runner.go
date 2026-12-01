@@ -67,6 +67,8 @@ type SubResult struct {
 	Fail       bool             `json:"fail,omitempty"`
 	Trace      []*topdown.Event `json:"-"`
 	SubResults SubResultMap     `json:"sub_results,omitempty"`
+	// BenchmarkResult is set when the test case was benchmarked on its own (opa test --bench).
+	BenchmarkResult *testing.BenchmarkResult `json:"benchmark_result,omitempty"`
 }
 
 type SubResultMap map[string]*SubResult
@@ -107,6 +109,30 @@ func (srm SubResultMap) update(path []string, i int, trace []*topdown.Event) boo
 	}
 
 	return fail
+}
+
+// find returns the sub-result at path, or nil if there is none.
+func (srm SubResultMap) find(path []string) *SubResult {
+	var sr *SubResult
+	for _, k := range path {
+		if sr = srm[k]; sr == nil {
+			return nil
+		}
+		srm = sr.SubResults
+	}
+	return sr
+}
+
+// fail marks the sub-result at path, and those above it, as failed.
+func (srm SubResultMap) fail(path []string) {
+	for _, k := range path {
+		sr := srm[k]
+		if sr == nil {
+			return
+		}
+		sr.Fail = true
+		srm = sr.SubResults
+	}
 }
 
 type unknownResolver struct{}
@@ -539,7 +565,7 @@ func (r *Runner) Run(ctx context.Context, modules map[string]*ast.Module) (chan 
 // RunTests executes tests found in either modules or bundles loaded on the runner.
 // Test results are sent as they complete and may arrive in any order.
 func (r *Runner) RunTests(ctx context.Context, txn storage.Transaction) (chan *Result, error) {
-	return r.runTests(ctx, txn, r.enablePrintStatements, r.runTest, r.parallel)
+	return r.runTests(ctx, txn, r.enablePrintStatements, r.withTimeout(r.runTest), r.parallel)
 }
 
 // RunBenchmarks executes tests similar to tester.Runner#RunTests but will repeat
@@ -552,6 +578,15 @@ func (r *Runner) RunBenchmarks(ctx context.Context, txn storage.Transaction, opt
 }
 
 type run func(context.Context, storage.Transaction, *ast.Module, *ast.Rule) (*Result, bool)
+
+// withTimeout returns f, run with the runner's timeout.
+func (r *Runner) withTimeout(f run) run {
+	return func(ctx context.Context, txn storage.Transaction, mod *ast.Module, rule *ast.Rule) (*Result, bool) {
+		ctx, cancel := context.WithTimeout(ctx, r.timeout)
+		defer cancel()
+		return f(ctx, txn, mod, rule)
+	}
+}
 
 func (r *Runner) setupTestRun(ctx context.Context, txn storage.Transaction, enablePrintStatements bool) (*regexp.Regexp, error) {
 	var testRegex *regexp.Regexp
@@ -695,11 +730,7 @@ func (r *Runner) runTests(ctx context.Context, txn storage.Transaction, enablePr
 						return
 					}
 
-					tr, stop := func() (*Result, bool) {
-						runCtx, cancel := context.WithTimeout(ctx, r.timeout)
-						defer cancel()
-						return runFunc(runCtx, txn, module, rule)
-					}()
+					tr, stop := runFunc(ctx, txn, module, rule)
 					ch <- tr
 					if stop {
 						cancelTests()
@@ -1252,16 +1283,102 @@ func (r *Runner) runBenchmark(ctx context.Context, txn storage.Transaction, mod 
 		Skip:     strings.HasPrefix(ruleName, SkipTestPrefix),
 	}
 
-	var stop bool
-
 	t0 := time.Now()
+	defer func() { tr.Duration = time.Since(t0) }()
+
+	partial := rule.Head.DocKind() == ast.PartialObjectDoc
+	if partial && !tr.Skip {
+		if stop, done := r.benchmarkTestCases(ctx, txn, rule.Module.Package.Path.Extend(rf), options, tr); done {
+			return tr, stop
+		}
+	}
+
+	br, stop := r.benchmarkQuery(ctx, txn, rule.Module.Package.Path.Extend(rule.Head.Ref().GroundPrefix()), partial, options, tr)
+	tr.BenchmarkResult = &br
+
+	return tr, stop
+}
+
+// benchmarkTestCases benchmarks each test case of the parameterized test at query on
+// its own, the way separate tests are benchmarked. It first evaluates the whole test
+// once to find its test cases and to record its result in tr; a failing test is not
+// benchmarked. Each of these steps gets the runner's timeout. It returns whether the
+// test run should stop, and false for done if no test cases were found, in which case
+// the test should be benchmarked as a whole.
+func (r *Runner) benchmarkTestCases(ctx context.Context, txn storage.Transaction, query ast.Ref, options BenchmarkOptions, tr *Result) (stop bool, done bool) {
+	evalCtx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	tracer := NewTestQueryTracer()
+	rs, err := rego.New(
+		rego.Store(r.store),
+		rego.Transaction(txn),
+		rego.Compiler(r.compiler),
+		rego.Query(query.String()),
+		rego.Runtime(r.runtime),
+		rego.Target(r.target),
+		rego.QueryTracer(tracer),
+	).Eval(evalCtx)
+
+	if err != nil {
+		tr.Error = err
+		return topdown.IsCancel(err) && evalCtx.Err() != context.DeadlineExceeded, true
+	} else if len(rs) == 0 {
+		tr.Fail = true
+		return false, true
+	}
+
+	tr.Fail, tr.SubResults = subResults(rs[0].Expressions[0].Value, tracer.Events())
+	if tr.Fail {
+		return false, true
+	}
+
+	buf := new(bytes.Buffer)
+	for _, e := range tracer.Events() {
+		terms, ok := testCaseTerms(e)
+		if !ok {
+			continue
+		}
+
+		// Find the sub-result of this test case, named as in subResults.
+		names := make([]string, terms.Len())
+		caseRef := make([]*ast.Term, terms.Len())
+		for i := range terms.Len() {
+			names[i] = termToString(buf, terms.Elem(i))
+			caseRef[i] = terms.Elem(i)
+		}
+		sr := tr.SubResults.find(names)
+		if sr == nil || len(sr.SubResults) > 0 || sr.BenchmarkResult != nil {
+			continue
+		}
+
+		br, stop := r.benchmarkQuery(ctx, txn, query.Concat(caseRef), false, options, tr)
+		if tr.Fail || tr.Error != nil || stop {
+			tr.SubResults.fail(names)
+			return stop, true
+		}
+		sr.BenchmarkResult = &br
+		done = true
+	}
+
+	return false, done
+}
+
+// benchmarkQuery benchmarks the evaluation of query, which must be true, or for
+// partial, defined, within the runner's timeout. Errors and failures are recorded in
+// tr. It returns the result and whether the test run should stop.
+func (r *Runner) benchmarkQuery(ctx context.Context, txn storage.Transaction, query ast.Ref, partial bool, options BenchmarkOptions, tr *Result) (testing.BenchmarkResult, bool) {
+	ctx, cancel := context.WithTimeout(ctx, r.timeout)
+	defer cancel()
+
+	var stop bool
 
 	br := testing.Benchmark(func(b *testing.B) {
 		pq, err := rego.New(
 			rego.Store(r.store),
 			rego.Transaction(txn),
 			rego.Compiler(r.compiler),
-			rego.Query(rule.Module.Package.Path.Extend(rule.Head.Ref().GroundPrefix()).String()),
+			rego.Query(query.String()),
 			rego.Runtime(r.runtime),
 			rego.Target(r.target),
 		).PrepareForEval(ctx)
@@ -1280,15 +1397,7 @@ func (r *Runner) runBenchmark(ctx context.Context, txn storage.Transaction, mod 
 		}
 
 		for b.Loop() {
-			opts := []rego.EvalOption{rego.EvalTransaction(txn), rego.EvalMetrics(m)}
-
-			var tracer *TestQueryTracer
-			if rule.Head.DocKind() == ast.PartialObjectDoc {
-				tracer = NewTestQueryTracer()
-				opts = append(opts, rego.EvalQueryTracer(tracer))
-			}
-
-			rs, err := pq.Eval(ctx, opts...)
+			rs, err := pq.Eval(ctx, rego.EvalTransaction(txn), rego.EvalMetrics(m))
 
 			if err != nil {
 				tr.Error = err
@@ -1299,8 +1408,8 @@ func (r *Runner) runBenchmark(ctx context.Context, txn storage.Transaction, mod 
 			} else if len(rs) == 0 {
 				tr.Fail = true
 				b.Fatal("Expected boolean result, got `undefined`")
-			} else if rule.Head.DocKind() == ast.PartialObjectDoc {
-				tr.Fail, tr.SubResults = subResults(rs[0].Expressions[0].Value, tracer.Events())
+			} else if partial {
+				continue
 			} else if pass, ok := rs[0].Expressions[0].Value.(bool); !ok || !pass {
 				tr.Fail = true
 				b.Fatal("Expected test to evaluate as true, got false")
@@ -1324,10 +1433,7 @@ func (r *Runner) runBenchmark(ctx context.Context, txn storage.Transaction, mod 
 		}
 	})
 
-	tr.Duration = time.Since(t0)
-	tr.BenchmarkResult = &br
-
-	return tr, stop
+	return br, stop
 }
 
 // Load returns modules and an in-memory store for running tests.

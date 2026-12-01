@@ -1088,6 +1088,77 @@ func TestPrettyReporterVerboseBenchmarkShowAllocationsGoBenchFormat(t *testing.T
 	}
 }
 
+func TestPrettyReporterBenchmarkTestCases(t *testing.T) {
+	br := func() *testing.BenchmarkResult {
+		return &testing.BenchmarkResult{N: 1000, T: 123000}
+	}
+
+	ts := []*Result{
+		{
+			Package: "data.foo.bar",
+			Name:    "test_cases",
+			SubResults: SubResultMap{
+				"one":       {Name: "one", BenchmarkResult: br()},
+				"two words": {Name: "two words", BenchmarkResult: br()},
+			},
+		},
+		{
+			Package: "data.foo.bar",
+			Name:    "test_nested",
+			SubResults: SubResultMap{
+				"a": {Name: "a", SubResults: SubResultMap{
+					"1": {Name: "1", BenchmarkResult: br()},
+				}},
+			},
+		},
+	}
+
+	tests := []struct {
+		note    string
+		goBench bool
+		exp     string
+	}{
+		{
+			note: "pretty",
+			exp: `data.foo.bar.test_cases/one	    1000	       123.0 ns/op
+data.foo.bar.test_cases/two words	    1000	       123.0 ns/op
+data.foo.bar.test_nested/a/1	    1000	       123.0 ns/op
+--------------------------------------------------------------------------------
+PASS: 3/3
+`,
+		},
+		{
+			note:    "gobench",
+			goBench: true,
+			exp: `BenchmarkDataFooBarTestCases/one	    1000	       123.0 ns/op
+BenchmarkDataFooBarTestCases/two_words	    1000	       123.0 ns/op
+BenchmarkDataFooBarTestNested/a/1	    1000	       123.0 ns/op
+--------------------------------------------------------------------------------
+PASS: 3/3
+`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			var buf bytes.Buffer
+			r := PrettyReporter{
+				Output:                 &buf,
+				BenchmarkResults:       true,
+				BenchMarkGoBenchFormat: tc.goBench,
+			}
+
+			if err := r.Report(resultsChan(ts)); err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.exp != buf.String() {
+				t.Fatalf("Expected:\n\n%v\n\nGot:\n\n%v", tc.exp, buf.String())
+			}
+		})
+	}
+}
+
 func TestJSONReporterBenchmark(t *testing.T) {
 	var buf bytes.Buffer
 	ts := []*Result{
