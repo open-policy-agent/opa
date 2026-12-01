@@ -103,14 +103,6 @@ jobs:
       - name: Git Describe
         run: git describe --tags
 
-      - uses: jdx/mise-action@v5.3.0
-        with:
-          install: true
-          cache: false
-          mise_toml: |
-            [tools]
-            zig = "0.16.0"
-
       - name: Install Go
         uses: actions/setup-go@v7.1.0
         with:
