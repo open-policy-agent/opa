@@ -5,6 +5,21 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Security Fix: A backslash in a value could make the rule index skip a `glob.match` rule ([GHSA-5g9p-48c5-fv9h](https://github.com/open-policy-agent/opa/security/advisories/GHSA-5g9p-48c5-fv9h))
+
+The rule index split values passed to `glob.match` as if a backslash escaped the next character, but `glob.match`
+treats it as an ordinary character. A backslash before a delimiter made the index skip a rule that `glob.match`
+matches: `deny if glob.match("*.exe", [], input.filename)` was not evaluated for `"setup\\.exe"`, so a deny rule
+could be bypassed.
+
+Affected are rules calling `glob.match` with a constant pattern on a value from `input`, in released versions
+`>= 0.13.0` through `1.23.2`. Wasm and evaluation with `--disable-indexing` are not affected. Until you upgrade,
+reject backslashes in the matched value.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-5g9p-48c5-fv9h).
+
+Reported by @alech, authored by @srenatus.
+
 ### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
 
 `caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,
