@@ -124,6 +124,10 @@ jobs:
           run: ubuntu-24.04
           targets: ci-build-windows
           arch: amd64
+        - os: windows
+          run: ubuntu-24.04
+          targets: ci-build-windows
+          arch: arm64
         - os: darwin
           run: macos-15-intel
           targets: ci-build-darwin
@@ -418,7 +422,7 @@ jobs:
       env:
         GOARCH: arm64
 
-  # Note(philipc): We only run the amd64 targets for windows/linux
+  # Note(philipc): We only run the amd64 targets for linux
   smoke-test-binaries:
     runs-on: ${{ matrix.run }}
     needs: [go-build, check-changes]
@@ -448,6 +452,10 @@ jobs:
           run: windows-latest
           exec: opa_windows_amd64.exe
           arch: amd64
+        - os: windows
+          run: windows-11-arm
+          exec: opa_windows_arm64.exe
+          arch: arm64
 
     steps:
     - name: Check out code
