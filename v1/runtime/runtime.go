@@ -229,6 +229,8 @@ type Params struct {
 	// form of `key=path/to/file`where the file contains the value to be used.
 	ConfigOverrideFiles []string
 
+	Capabilities *ast.Capabilities
+
 	// Output is the output stream used when run as an interactive shell. This
 	// is mostly for test purposes.
 	Output io.Writer
@@ -342,6 +344,7 @@ func (p *Params) parserOptions() ast.ParserOptions {
 	return ast.ParserOptions{
 		ProcessAnnotation: true,
 		RegoVersion:       p.regoVersion(),
+		Capabilities:      p.Capabilities,
 	}
 }
 
@@ -513,6 +516,12 @@ func NewRuntime(ctx context.Context, params Params) (*Runtime, error) {
 	if err != nil {
 		return nil, fmt.Errorf("config error: %w", err)
 	}
+
+	parsedConfig, err := opa_config.ParseConfig(config, params.ID)
+	if err != nil {
+		return nil, fmt.Errorf("config error: %w", err)
+	}
+	params.Capabilities = parsedConfig.MergedCapabilities()
 
 	var versionChecker versioncheck.Checker
 	if params.EnableVersionCheck {
@@ -930,6 +939,12 @@ func (rt *Runtime) restartWith(ctx context.Context, config []byte) (chan error, 
 	// Re-read from disk: the manager is built with these, and whatever is on
 	// disk now is what the new configuration should come up over -- the
 	// boot-time snapshot would undo any edit made since.
+	parsedConfig, err := opa_config.ParseConfig(config, rt.Params.ID)
+	if err != nil {
+		return nil, fmt.Errorf("config error: %w", err)
+	}
+	rt.Params.Capabilities = parsedConfig.MergedCapabilities()
+
 	loaded, err := initload.LoadPathsForRegoVersion(rt.Params.parserOptions(), rt.Params.Paths, rt.Params.Filter,
 		rt.Params.BundleMode, rt.Params.BundleVerificationConfig, rt.Params.SkipBundleVerification,
 		rt.Params.BundleLazyLoadingMode, false, nil)

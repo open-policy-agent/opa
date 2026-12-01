@@ -475,3 +475,73 @@ func TestConfigClone(t *testing.T) {
 		t.Errorf("clone differs:\n%s", diff)
 	}
 }
+
+func TestParseConfigCapabilitiesAllowNetOnly(t *testing.T) {
+	conf, err := ParseConfig([]byte(`{"capabilities": {"allow_net": ["example.com"]}}`), "id")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(conf.Warnings) != 0 {
+		t.Fatalf("expected no warnings, got %v", conf.Warnings)
+	}
+	if conf.Capabilities == nil || len(conf.Capabilities.AllowNet) != 1 || conf.Capabilities.AllowNet[0] != "example.com" {
+		t.Fatalf("expected allow_net [example.com], got %v", conf.Capabilities)
+	}
+	merged := conf.MergedCapabilities()
+	if merged == nil {
+		t.Fatal("expected merged capabilities, got nil")
+	}
+	if len(merged.AllowNet) != 1 || merged.AllowNet[0] != "example.com" {
+		t.Fatalf("expected merged allow_net [example.com], got %v", merged.AllowNet)
+	}
+	if len(merged.Builtins) == 0 {
+		t.Fatal("expected merged capabilities to keep the built-ins of this version")
+	}
+	if !merged.ContainsBuiltin("http.send") {
+		t.Fatal("expected merged capabilities to contain http.send")
+	}
+}
+
+func TestParseConfigCapabilitiesAbsent(t *testing.T) {
+	conf, err := ParseConfig([]byte(`{}`), "id")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if conf.Capabilities != nil {
+		t.Fatalf("expected nil capabilities, got %v", conf.Capabilities)
+	}
+	if conf.MergedCapabilities() != nil {
+		t.Fatal("expected nil merged capabilities, got non-nil")
+	}
+}
+
+func TestParseConfigCapabilitiesUnknownSubkeyWarns(t *testing.T) {
+	conf, err := ParseConfig([]byte(`{"capabilities": {"bogus": true}}`), "id")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := `unknown configuration option "capabilities.bogus" encountered`
+	if !slices.Contains(conf.Warnings, want) {
+		t.Fatalf("expected warning %q, got %v", want, conf.Warnings)
+	}
+}
+
+func TestParseConfigCapabilitiesBuiltinsOverride(t *testing.T) {
+	conf, err := ParseConfig([]byte(`{"capabilities": {"builtins": [{"name": "custom.fn", "decl": {"type": "function", "args": [{"type": "number"}], "result": {"type": "number"}}}]}}`), "id")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(conf.Warnings) != 0 {
+		t.Fatalf("expected no warnings, got %v", conf.Warnings)
+	}
+	merged := conf.MergedCapabilities()
+	if merged == nil {
+		t.Fatal("expected merged capabilities, got nil")
+	}
+	if len(merged.Builtins) != 1 || merged.Builtins[0].Name != "custom.fn" {
+		t.Fatalf("expected one overridden built-in custom.fn, got %v", merged.Builtins)
+	}
+	if len(merged.AllowNet) != 0 {
+		t.Fatalf("expected merged allow_net to stay unset, got %v", merged.AllowNet)
+	}
+}

@@ -91,7 +91,7 @@ _core_specs := [
 		"decision_logs", "status", "plugins", "keys", "default_decision",
 		"default_authorization_decision", "caching", "nd_builtin_cache",
 		"persistence_directory", "distributed_tracing", "metrics_export",
-		"server", "storage",
+		"server", "storage", "capabilities",
 	}},
 	{"pattern": ["decision_logs"], "keys": {
 		"plugin", "service", "partition_name", "reporting", "request_context",
@@ -142,6 +142,17 @@ _core_specs := [
 		"pattern": ["caching", "inter_query_builtin_value_cache", "named", "*"],
 		"keys": {"max_num_entries", "disabled"},
 	},
+	{"pattern": ["capabilities"], "keys": {
+		"builtins", "future_keywords", "wasm_abi_versions", "features",
+		"allow_net",
+	}},
+	{"pattern": ["capabilities", "builtins", "*"], "keys": {
+		"name", "description", "categories", "decl", "infix", "relation",
+		"deprecated", "nondeterministic",
+	}},
+	{"pattern": ["capabilities", "wasm_abi_versions", "*"], "keys": {
+		"version", "minor_version",
+	}},
 	{"pattern": ["distributed_tracing"], "keys": {
 		"type", "address", "service_name", "sample_percentage", "encryption",
 		"allow_insecure_tls", "tls_cert_file", "tls_private_key_file",

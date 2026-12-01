@@ -957,6 +957,26 @@ their base strings.
 | `caching.inter_query_builtin_value_cache.named.any_suffix_match_seen.max_num_entries` | `int`   | No       | Maximum number of entries in the `any_suffix_match_seen` cache, used by the [`strings.any_suffix_match`](./policy-reference/builtins/strings) built-in function to record, by hash, each collection of suffixes it has been called with once. A collection's trie is only built and kept in the `any_suffix_match` cache when it is seen again. OPA will drop random items from the cache if this limit is exceeded. By default, this cache is set to a maximum of 1000 entries. |
 | `caching.inter_query_builtin_value_cache.named.any_suffix_match_seen.disabled`        | `bool`  | No       | Explicitly disable `any_suffix_match_seen`, by default this is `false`. Setting this to `true` will stop `strings.any_suffix_match` from building tries.                                                                                                                                                                                                                                                                                                                         |
 
+## Capabilities
+
+The `capabilities` option sets the capabilities used to parse and compile policies, for `opa run` and for the SDK. It takes the same shape as a capabilities document (see `opa capabilities` for how to print one). Fields set here override the capabilities of the running OPA version; fields left out keep the values of the running version. That means a configuration that only restricts network access does not change the set of available built-in functions:
+
+```yaml
+capabilities:
+  allow_net:
+    - example.com
+```
+
+| Field | Type | Required | Description |
+| ----- | ---- | -------- | ----------- |
+| `capabilities.builtins` | `array` | No | Built-in functions available to policies. Replaces the built-in functions of the running OPA version when set. Each entry has the same shape as an entry in a capabilities document (`name`, `decl`, ...). |
+| `capabilities.future_keywords` | `array` | No | Future keywords enabled for parsing. Replaces the future keywords of the running OPA version when set. |
+| `capabilities.wasm_abi_versions` | `array` | No | Wasm ABI versions supported. Replaces the versions of the running OPA version when set. |
+| `capabilities.features` | `array` | No | Language features enabled. Replaces the features of the running OPA version when set. |
+| `capabilities.allow_net` | `array` | No | Hostnames or IP addresses that built-in functions such as `http.send` and `net.lookup_ip_addr` are allowed to connect to. When omitted, any host can be connected to. When empty, no host can be connected to. |
+
+The `eval` command keeps its own `--capabilities` flag, which takes a capabilities file and is not affected by this option.
+
 ## Distributed tracing
 
 Distributed tracing represents the configuration of the OpenTelemetry Tracing.

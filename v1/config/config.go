@@ -102,6 +102,7 @@ type Config struct {
 	MetricsExport                json.RawMessage            `json:"metrics_export,omitempty"`
 	Server                       *ServerConfig              `json:"server,omitempty"`
 	Storage                      *StorageConfig             `json:"storage,omitempty"`
+	Capabilities                 *ast.Capabilities          `json:"capabilities,omitempty"`
 	Extra                        map[string]json.RawMessage `json:"-"`
 
 	// Warnings holds non-fatal messages from config validation (e.g.
@@ -281,6 +282,32 @@ func (c Config) NDBuiltinCacheEnabled() bool {
 	return c.NDBuiltinCache
 }
 
+func (c *Config) MergedCapabilities() *ast.Capabilities {
+	if c == nil || c.Capabilities == nil {
+		return nil
+	}
+
+	merged := ast.CapabilitiesForThisVersion()
+
+	if c.Capabilities.Builtins != nil {
+		merged.Builtins = slices.Clone(c.Capabilities.Builtins)
+	}
+	if c.Capabilities.FutureKeywords != nil {
+		merged.FutureKeywords = slices.Clone(c.Capabilities.FutureKeywords)
+	}
+	if c.Capabilities.WasmABIVersions != nil {
+		merged.WasmABIVersions = slices.Clone(c.Capabilities.WasmABIVersions)
+	}
+	if c.Capabilities.Features != nil {
+		merged.Features = slices.Clone(c.Capabilities.Features)
+	}
+	if c.Capabilities.AllowNet != nil {
+		merged.AllowNet = slices.Clone(c.Capabilities.AllowNet)
+	}
+
+	return merged
+}
+
 // GetPersistenceDirectory returns the configured persistence directory, or $PWD/.opa if none is configured
 func (c Config) GetPersistenceDirectory() (string, error) {
 	if c.PersistenceDirectory == nil {
@@ -376,6 +403,16 @@ func (c *Config) Clone() *Config {
 	if c.MetricsExport != nil {
 		clone.MetricsExport = make(json.RawMessage, len(c.MetricsExport))
 		copy(clone.MetricsExport, c.MetricsExport)
+	}
+
+	if c.Capabilities != nil {
+		caps := *c.Capabilities
+		caps.Builtins = slices.Clone(c.Capabilities.Builtins)
+		caps.FutureKeywords = slices.Clone(c.Capabilities.FutureKeywords)
+		caps.WasmABIVersions = slices.Clone(c.Capabilities.WasmABIVersions)
+		caps.Features = slices.Clone(c.Capabilities.Features)
+		caps.AllowNet = slices.Clone(c.Capabilities.AllowNet)
+		clone.Capabilities = &caps
 	}
 
 	if c.DefaultDecision != nil {
