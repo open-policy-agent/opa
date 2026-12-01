@@ -109,6 +109,20 @@ jobs:
             exit 1
           fi
 
+  # Caches saved on main can be restored by every PR, so this keeps the Docs
+  # Spell Check job from downloading Vale on each run.
+  seed-vale-cache:
+    name: Seed Vale cache
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Vale
+        uses: $/.github/actions/setup-vale
+
   test-ocp-with-opa-main:
     name: Test OCP with OPA main
     uses: ./.github/workflows/test-ocp-with-opa.yaml
