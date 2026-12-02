@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
-
-	"github.com/open-policy-agent/opa/v1/ast"
 )
 
 // PopulateAllFields uses reflection to populate all fields of a struct with test data.
@@ -67,18 +65,28 @@ func populateDefaultTypes(t *testing.T, fieldType reflect.Type, fieldValue refle
 			return true
 		}
 
-		if fieldType.Elem() == reflect.TypeFor[*ast.Builtin]() {
-			fieldValue.Set(reflect.ValueOf([]*ast.Builtin{{
-				Name: fmt.Sprintf("test-builtin-%d", index),
-			}}))
+		if fieldType.Elem().Kind() == reflect.Pointer && fieldType.Elem().Elem().Kind() == reflect.Struct {
+			elemType := fieldType.Elem().Elem()
+			sliceVal := reflect.MakeSlice(fieldType, 1, 1)
+			newElem := reflect.New(elemType)
+			if nameField := newElem.Elem().FieldByName("Name"); nameField.IsValid() && nameField.CanSet() && nameField.Kind() == reflect.String {
+				nameField.SetString(fmt.Sprintf("test-builtin-%d", index))
+			}
+			sliceVal.Index(0).Set(newElem)
+			fieldValue.Set(sliceVal)
 			return true
 		}
 
-		if fieldType.Elem() == reflect.TypeFor[ast.WasmABIVersion]() {
-			fieldValue.Set(reflect.ValueOf([]ast.WasmABIVersion{{
-				Version: 1 + index,
-				Minor:   index,
-			}}))
+		if fieldType.Elem().Kind() == reflect.Struct {
+			sliceVal := reflect.MakeSlice(fieldType, 1, 1)
+			elem := sliceVal.Index(0)
+			if versionField := elem.FieldByName("Version"); versionField.IsValid() && versionField.CanSet() && versionField.Kind() == reflect.Int {
+				versionField.SetInt(int64(1 + index))
+			}
+			if minorField := elem.FieldByName("Minor"); minorField.IsValid() && minorField.CanSet() && minorField.Kind() == reflect.Int {
+				minorField.SetInt(int64(index))
+			}
+			fieldValue.Set(sliceVal)
 			return true
 		}
 
