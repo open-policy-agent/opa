@@ -37,6 +37,22 @@ type typeChecker struct {
 	withTrees           map[string]*typeTreeNode
 	replacedRules       func() map[*Rule]struct{}
 	replaced            map[*Rule]struct{}
+	funcRules           func(Ref) []*Rule
+	calls               *checkedCalls
+}
+
+// checkedCalls holds the environments that the bodies of functions were checked
+// in, and the results of checking them against the argument types of calls, as
+// many calls pass the same types.
+type checkedCalls struct {
+	envs    map[*Rule]*TypeEnv
+	results map[*Rule][]checkedCall
+}
+
+type checkedCall struct {
+	args []types.Type
+	errs Errors
+	ok   bool
 }
 
 // newTypeChecker returns a new typeChecker object that has no errors.
@@ -80,7 +96,14 @@ func (tc *typeChecker) copy() *typeChecker {
 		WithAllowUndefinedFunctionCalls(tc.allowUndefinedFuncs).
 		WithBuiltins(tc.builtins).
 		WithDependentsResolver(tc.dependentsResolver).
-		WithRequiredCapabilities(tc.required)
+		WithRequiredCapabilities(tc.required).
+		withCalls(tc.funcRules, tc.calls)
+}
+
+func (tc *typeChecker) withCalls(funcRules func(Ref) []*Rule, calls *checkedCalls) *typeChecker {
+	tc.funcRules = funcRules
+	tc.calls = calls
+	return tc
 }
 
 func (tc *typeChecker) WithRequiredCapabilities(c *Capabilities) *typeChecker {
@@ -137,6 +160,14 @@ func (tc *typeChecker) isReplaced(rule *Rule) bool {
 // on the document(s) replaced by a with modifier.
 func (tc *typeChecker) WithDependentsResolver(f dependentsResolver) *typeChecker {
 	tc.dependentsResolver = f
+	return tc
+}
+
+// WithFunctionRules sets the function used to look up the rules defining a
+// function, so that their bodies can be checked against the argument types of
+// calls to it.
+func (tc *typeChecker) WithFunctionRules(f func(Ref) []*Rule) *typeChecker {
+	tc.funcRules = f
 	return tc
 }
 
@@ -212,6 +243,8 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 				if !skip {
 					errors = append(errors, err)
 				}
+			} else if exprEnv == env {
+				errors = append(errors, tc.checkCallBodies(env, expr)...)
 			}
 			return true
 		})
@@ -226,10 +259,17 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 // TypeEnv will be able to resolve types of refs that refer to rules.
 func (tc *typeChecker) CheckTypes(env *TypeEnv, sorted []util.T, as *AnnotationSet) (*TypeEnv, Errors) {
 	env = tc.newEnv(env)
+	if tc.funcRules != nil {
+		tc.calls = &checkedCalls{envs: map[*Rule]*TypeEnv{}, results: map[*Rule][]checkedCall{}}
+	}
 	for _, s := range sorted {
 		tc.checkRule(env, as, s.(*Rule))
 	}
+	tc.calls = nil
 	tc.errs.Sort()
+	// The errors found checking a function against the argument types of one
+	// call are returned for every call passing the same types.
+	tc.errs = slices.CompactFunc(tc.errs, (*Error).Equal)
 	return env, tc.errs
 }
 
@@ -318,6 +358,10 @@ func (tc *typeChecker) checkRule(env *TypeEnv, as *AnnotationSet, rule *Rule) {
 			}
 			env.tree.Put(prefixRef, newType)
 		}
+	}
+
+	if tc.calls != nil && len(rule.Head.Args) > 0 {
+		tc.calls.envs[rule] = env
 	}
 
 	cpy, err := tc.CheckBody(env, rule.Body)
@@ -587,6 +631,92 @@ func (tc *typeChecker) checkExprBuiltin(env *TypeEnv, expr *Expr) *Error {
 	}
 
 	return nil
+}
+
+// checkCallBodies checks the bodies of the function that expr calls against the
+// types of the arguments passed. These can be more precise than the types
+// inferred for the parameters, which only reflect how the bodies use them, e.g.
+// when an argument has a schema type. The definitions of a function are
+// alternatives, so errors are only returned if none of them can succeed.
+func (tc *typeChecker) checkCallBodies(env *TypeEnv, expr *Expr) Errors {
+	if tc.calls == nil || !expr.IsCall() {
+		return nil
+	}
+
+	name := expr.Operator()
+	if !name.HasPrefix(DefaultRootRef) {
+		return nil
+	}
+
+	ftpe, ok := env.GetByRef(name).(*types.Function)
+	if !ok {
+		return nil
+	}
+
+	params := ftpe.FuncArgs().Args
+	operands := expr.Operands()
+	if len(operands) < len(params) {
+		return nil
+	}
+
+	args := make([]types.Type, len(params))
+	refined := false
+	for i := range params {
+		args[i] = env.GetByValue(operands[i].Value)
+		if args[i] == nil || types.Nil(args[i]) {
+			args[i] = params[i]
+		} else if !refined {
+			refined = types.Compare(args[i], params[i]) != 0 && types.Compare(args[i], types.A) != 0
+		}
+	}
+	if !refined {
+		return nil
+	}
+
+	var errs Errors
+	for _, rule := range tc.funcRules(name) {
+		for r := rule; r != nil; r = r.Else {
+			ruleErrs, ok := tc.checkCallBody(r, args)
+			if ok {
+				return nil
+			}
+			errs = append(errs, ruleErrs...)
+		}
+	}
+
+	return errs
+}
+
+// checkCallBody checks the body of rule, a function definition, with its
+// parameters typed as args. It returns false if the body can't succeed for them.
+func (tc *typeChecker) checkCallBody(rule *Rule, args []types.Type) (Errors, bool) {
+	for _, c := range tc.calls.results[rule] {
+		if slices.EqualFunc(c.args, args, func(a, b types.Type) bool { return types.Compare(a, b) == 0 }) {
+			return c.errs, c.ok
+		}
+	}
+
+	env, ok := tc.calls.envs[rule]
+	if !ok {
+		return nil, true
+	}
+	env = env.wrap()
+
+	var errs Errors
+	for i, arg := range rule.Head.Args {
+		if ok = unify1(env, arg, args[i], false); !ok {
+			break
+		}
+	}
+	if ok {
+		// The builtins called were recorded when the function was first checked.
+		_, errs = tc.copy().WithRequiredCapabilities(nil).CheckBody(env, rule.Body)
+		ok = len(errs) == 0
+	}
+
+	tc.calls.results[rule] = append(tc.calls.results[rule], checkedCall{args: args, errs: errs, ok: ok})
+
+	return errs, ok
 }
 
 func checkExprEq(env *TypeEnv, expr *Expr) *Error {

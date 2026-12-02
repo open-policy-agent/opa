@@ -3269,6 +3269,15 @@ input.request.kind.kinds
 
 This indicates the error to the Rego developer right away, without having the need to observe the results of runs on actual data, thereby improving productivity.
 
+The types derived from schemas also apply in the bodies of the [functions](#functions) that values are passed to.
+If the check was moved to a helper function, the call `is_pod(input.request.kind)` would report the same error for `kind.kinds`:
+
+```rego
+is_pod(kind) if kind.kinds == "Pod"
+```
+
+As a function can have multiple definitions, or an `else` or `default`, to handle different values, an error is only reported if none of them can succeed for the types of the arguments passed.
+
 ### Schema annotations
 
 When passing a directory of schemas to `opa eval`, schema annotations become handy to associate a Rego expression with a corresponding schema within a given scope:
