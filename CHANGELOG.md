@@ -20,6 +20,14 @@ lowers your cache hit rate.
 
 Authored by @sspaink, reported by @ashutosh-narkar
 
+### Behaviour change: Compile API ignores GET request bodies
+
+The authorizer does not expose GET request bodies to authorization policies, so the compile filters API
+(`GET /v1/compile/<path>`) no longer reads them. Use POST if you need to send a request body.
+
+Reported by @DicksonWu654
+
+
 ## 1.23.0
 
 This release contains a mix of new features, performance improvements and bug fixes. Notably:
