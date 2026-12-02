@@ -311,6 +311,359 @@ func TestREPLBracketedPasteTabNotCompleted(t *testing.T) {
 	}
 }
 
+func TestREPLBracketedPasteMultiRulePolicy(t *testing.T) {
+	ctx := t.Context()
+	store := inmem.NewFromObject(map[string]any{
+		"user_attributes": map[string]any{
+			"alice": map[string]any{"title": "owner"},
+			"bob":   map[string]any{"title": "employee"},
+		},
+	})
+	var buf bytes.Buffer
+	repl := newRepl(store, &buf)
+
+	if err := repl.OneShot(ctx, "package app.abac"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	buf.Reset()
+
+	const (
+		bpStart = "\x1b[200~"
+		bpEnd   = "\x1b[201~"
+		policy  = "default allow := false\n\n" +
+			"allow if user_is_owner\n\n" +
+			"allow if {\n" +
+			"\tuser_is_employee\n" +
+			"\taction_is_read\n" +
+			"}\n\n" +
+			"user_is_owner if data.user_attributes[input.user].title == \"owner\"\n" +
+			"user_is_employee if data.user_attributes[input.user].title == \"employee\"\n" +
+			"action_is_read if input.action == \"read\""
+	)
+
+	shell := repl.newShell()
+	silenceStdout(t)
+
+	shell.Keys.Feed(false, []rune(bpStart+policy+bpEnd+"\r")...)
+	got, err := shell.Readline()
+	if err != nil {
+		t.Fatalf("unexpected readline error: %v", err)
+	}
+
+	if err := repl.oneShot(ctx, got, true); err != nil {
+		t.Fatalf("bracketed paste of multi-rule policy failed (issue #8896): %v", err)
+	}
+
+	for _, name := range []string{"allow", "user_is_owner", "user_is_employee", "action_is_read"} {
+		if !strings.Contains(buf.String(), "Rule '"+name+"'") {
+			t.Fatalf("expected output to confirm rule %q, got:\n%s", name, buf.String())
+		}
+	}
+
+	buf.Reset()
+	if err := repl.OneShot(ctx, `allow with input as {"user": "alice"}`); err != nil {
+		t.Fatalf("unexpected eval error: %v", err)
+	}
+	expectOutput(t, buf.String(), "true\n")
+
+	buf.Reset()
+	if err := repl.OneShot(ctx, `allow with input as {"user": "bob", "action": "read"}`); err != nil {
+		t.Fatalf("unexpected eval error: %v", err)
+	}
+	expectOutput(t, buf.String(), "true\n")
+
+	buf.Reset()
+	if err := repl.OneShot(ctx, `allow with input as {"user": "bob", "action": "write"}`); err != nil {
+		t.Fatalf("unexpected eval error: %v", err)
+	}
+	expectOutput(t, buf.String(), "false\n")
+}
+
+func TestREPLMultiRuleBatch(t *testing.T) {
+	t.Run("abac policy via OneShot", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		policy := `default allow := false
+
+allow if user_is_owner
+
+allow if {
+	user_is_employee
+	action_is_read
+}
+
+user_is_owner if input.role == "owner"
+user_is_employee if input.role == "employee"
+action_is_read if input.action == "read"`
+
+		if err := repl.OneShot(ctx, policy); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		buf.Reset()
+		if err := repl.OneShot(ctx, `allow with input as {"role": "owner"}`); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "true\n")
+	})
+
+	t.Run("package and imports with forward references", func(t *testing.T) {
+		ctx := t.Context()
+		store := inmem.NewFromObject(map[string]any{
+			"users": map[string]any{
+				"alice": map[string]any{"title": "owner"},
+			},
+		})
+		var buf bytes.Buffer
+		repl := newRepl(store, &buf)
+
+		policy := `package app.abac
+
+import data.users
+
+default allow := false
+allow if user_is_owner
+user_is_owner if users[input.user].title == "owner"`
+
+		if err := repl.oneShot(ctx, policy, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		buf.Reset()
+		if err := repl.OneShot(ctx, `allow with input as {"user": "alice"}`); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "true\n")
+	})
+
+	t.Run("forward reference to constant assignment rule", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		policy := `allow if input.role == admin_role
+admin_role := "admin"`
+
+		if err := repl.oneShot(ctx, policy, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		buf.Reset()
+		if err := repl.OneShot(ctx, `allow with input as {"role": "admin"}`); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "true\n")
+	})
+
+	t.Run("multi-rule policy followed by query", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		block := "p if q\nq if true\np"
+		if err := repl.oneShot(ctx, block, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := "Rule 'p' defined in package repl. Type 'show' to see rules.\n" +
+			"Rule 'q' defined in package repl. Type 'show' to see rules.\n" +
+			"true\n"
+		expectOutput(t, buf.String(), want)
+	})
+
+	t.Run("redefine existing rule in multi-rule batch", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		if err := repl.OneShot(ctx, "allow := true"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf.Reset()
+
+		policy := "default allow := false\nallow if helper\nhelper if false"
+		if err := repl.oneShot(ctx, policy, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(buf.String(), "Rule 'allow' re-defined in package repl.") {
+			t.Fatalf("expected re-defined notice, got:\n%s", buf.String())
+		}
+
+		buf.Reset()
+		if err := repl.OneShot(ctx, "allow"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "false\n")
+	})
+
+	t.Run("default and assign rules in same batch", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		policy := "default allow := false\nallow := true if helper\nhelper if true"
+		if err := repl.oneShot(ctx, policy, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		buf.Reset()
+		if err := repl.OneShot(ctx, "allow"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "true\n")
+	})
+
+	t.Run("compile error rolls back atomically", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		policy := "default allow := false\nallow if missing_helper"
+		err := repl.oneShot(ctx, policy, true)
+		if err == nil || !strings.Contains(err.Error(), "missing_helper is unsafe") {
+			t.Fatalf("expected unsafe var error, got: %v", err)
+		}
+		if buf.Len() != 0 {
+			t.Fatalf("expected no rule-defined output on compile error, got: %q", buf.String())
+		}
+
+		if err := repl.OneShot(ctx, "show"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "no rules defined\n")
+	})
+
+	t.Run("compile error with package rolls back package switch", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		policy := "package app.broken\ndefault allow := false\nallow if missing_helper"
+		err := repl.oneShot(ctx, policy, true)
+		if err == nil || !strings.Contains(err.Error(), "missing_helper is unsafe") {
+			t.Fatalf("expected unsafe var error, got: %v", err)
+		}
+		if repl.currentModuleID != "" {
+			t.Fatalf("expected currentModuleID unchanged on failed batch, got %q", repl.currentModuleID)
+		}
+		if _, exists := repl.modules["data.app.broken"]; exists {
+			t.Fatal("expected failed package not to be left in repl.modules")
+		}
+	})
+
+	t.Run("assignment followed by equality query", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		if err := repl.oneShot(ctx, "x := 1\nx = 1", true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		want := "Rule 'x' defined in package repl. Type 'show' to see rules.\ntrue\n"
+		expectOutput(t, buf.String(), want)
+	})
+
+	t.Run("existing globals equality queries are not redefined", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		if err := repl.OneShot(ctx, "a := 1"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if err := repl.OneShot(ctx, "b := 2"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf.Reset()
+
+		if err := repl.oneShot(ctx, "a = 1\nb = 2", true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "true\ntrue\n")
+	})
+
+	t.Run("repeated constant assignment falls back cleanly", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		if err := repl.oneShot(ctx, "x := 1\nx := 2", true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf.Reset()
+		if err := repl.OneShot(ctx, "x"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "2\n")
+	})
+
+	t.Run("comments between rules do not split batch", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		policy := "# primary entry point\nallow if helper\n# helper rule\nhelper if true"
+		if err := repl.oneShot(ctx, policy, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf.Reset()
+		if err := repl.OneShot(ctx, "allow"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "true\n")
+	})
+
+	t.Run("multiple conditional assign clauses in same batch", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		policy := "role := \"admin\" if is_admin\nrole := \"user\" if not is_admin\nis_admin if input.admin"
+		if err := repl.oneShot(ctx, policy, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf.Reset()
+		if err := repl.OneShot(ctx, `role with input as {"admin": true}`); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "\"admin\"\n")
+
+		buf.Reset()
+		if err := repl.OneShot(ctx, `role with input as {"admin": false}`); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "\"user\"\n")
+	})
+
+	t.Run("default package preserves existing rules after unset package", func(t *testing.T) {
+		ctx := t.Context()
+		var buf bytes.Buffer
+		repl := newRepl(inmem.New(), &buf)
+
+		if err := repl.OneShot(ctx, "base := 42"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if err := repl.OneShot(ctx, "package tmp"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if err := repl.OneShot(ctx, "unset-package tmp"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf.Reset()
+
+		policy := "derived := base + 1\ndoubled := derived * 2"
+		if err := repl.oneShot(ctx, policy, true); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		buf.Reset()
+		if err := repl.OneShot(ctx, "doubled"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		expectOutput(t, buf.String(), "86\n")
+	})
+}
+
 func TestREPLAcceptLine(t *testing.T) {
 	repl := newRepl(newTestStore(), &bytes.Buffer{})
 
