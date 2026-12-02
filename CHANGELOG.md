@@ -5,6 +5,21 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
+
+`caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,
+and so were `http.send` responses cached with `caching_mode: "deserialized"`, so the cache could grow past the
+limit. Each entry now counts its key, which for `http.send` is the request object, plus its value. Deserialized
+responses count their body, status and headers.
+
+`caching.inter_query_builtin_cache.forced_eviction_threshold_percentage` also had no effect: every value from
+1 to 100 behaved like 100. Eviction now starts at the configured percentage of `max_size_bytes`.
+
+A cache that stayed within `max_size_bytes` before may now evict entries sooner. Raise `max_size_bytes` if that
+lowers your cache hit rate.
+
+Authored by @sspaink, reported by @ashutosh-narkar
+
 ## 1.23.0
 
 This release contains a mix of new features, performance improvements and bug fixes. Notably:
