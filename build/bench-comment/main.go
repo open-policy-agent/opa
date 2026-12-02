@@ -28,7 +28,7 @@ import (
 const (
 	opaModulePath     = "github.com/open-policy-agent/opa"
 	benchmarksBaseURL = "https://open-policy-agent.github.io/opa/"
-	defaultThreshold  = 15.0
+	defaultThreshold  = 5.0
 	narrowTableHeader = `benchmark \ host`
 )
 
