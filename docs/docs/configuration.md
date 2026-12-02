@@ -967,13 +967,13 @@ capabilities:
     - example.com
 ```
 
-| Field | Type | Required | Description |
-| ----- | ---- | -------- | ----------- |
-| `capabilities.builtins` | `array` | No | Built-in functions available to policies. Replaces the built-in functions of the running OPA version when set. Each entry has the same shape as an entry in a capabilities document (`name`, `decl`, ...). |
-| `capabilities.future_keywords` | `array` | No | Future keywords enabled for parsing. Replaces the future keywords of the running OPA version when set. |
-| `capabilities.wasm_abi_versions` | `array` | No | Wasm ABI versions supported. Replaces the versions of the running OPA version when set. |
-| `capabilities.features` | `array` | No | Language features enabled. Replaces the features of the running OPA version when set. |
-| `capabilities.allow_net` | `array` | No | Hostnames or IP addresses that built-in functions such as `http.send` and `net.lookup_ip_addr` are allowed to connect to. When omitted, any host can be connected to. When empty, no host can be connected to. |
+| Field                            | Type    | Required | Description                                                                                                                                                                                                    |
+| -------------------------------- | ------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `capabilities.builtins`          | `array` | No       | Built-in functions available to policies. Replaces the built-in functions of the running OPA version when set. Each entry has the same shape as an entry in a capabilities document (`name`, `decl`, ...).     |
+| `capabilities.future_keywords`   | `array` | No       | Future keywords enabled for parsing. Replaces the future keywords of the running OPA version when set.                                                                                                         |
+| `capabilities.wasm_abi_versions` | `array` | No       | Wasm ABI versions supported. Replaces the versions of the running OPA version when set.                                                                                                                        |
+| `capabilities.features`          | `array` | No       | Language features enabled. Replaces the features of the running OPA version when set.                                                                                                                          |
+| `capabilities.allow_net`         | `array` | No       | Hostnames or IP addresses that built-in functions such as `http.send` and `net.lookup_ip_addr` are allowed to connect to. When omitted, any host can be connected to. When empty, no host can be connected to. |
 
 The `eval` command keeps its own `--capabilities` flag, which takes a capabilities file and is not affected by this option.
 

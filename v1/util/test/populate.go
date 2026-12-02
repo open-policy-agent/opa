@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"reflect"
 	"testing"
+
+	"github.com/open-policy-agent/opa/v1/ast"
 )
 
 // PopulateAllFields uses reflection to populate all fields of a struct with test data.
@@ -62,6 +64,21 @@ func populateDefaultTypes(t *testing.T, fieldType reflect.Type, fieldValue refle
 				fmt.Sprintf("test-%d-a", index),
 				fmt.Sprintf("test-%d-b", index),
 			}))
+			return true
+		}
+
+		if fieldType.Elem() == reflect.TypeFor[*ast.Builtin]() {
+			fieldValue.Set(reflect.ValueOf([]*ast.Builtin{{
+				Name: fmt.Sprintf("test-builtin-%d", index),
+			}}))
+			return true
+		}
+
+		if fieldType.Elem() == reflect.TypeFor[ast.WasmABIVersion]() {
+			fieldValue.Set(reflect.ValueOf([]ast.WasmABIVersion{{
+				Version: 1 + index,
+				Minor:   index,
+			}}))
 			return true
 		}
 
