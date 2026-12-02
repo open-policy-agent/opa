@@ -1,7 +1,9 @@
 package bundle
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"io"
 	"maps"
 	"os"
@@ -166,6 +168,68 @@ func TestTarballLoaderWithMaxSizeBytesLimit(t *testing.T) {
 		t.Errorf("Expected %q but got %v", expected, err)
 	}
 }
+func TestTarballLoaderWithoutSizeLimit(t *testing.T) {
+	data := []byte(`{"a": 1}`)
+	loader := NewTarballLoader(bytes.NewReader(testTarGzEntry(t, int64(len(data)), data)))
+
+	f, err := loader.NextFile()
+	if err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	var buf bytes.Buffer
+	if _, err := io.Copy(&buf, f.reader); err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	if buf.String() != string(data) {
+		t.Fatalf("Expected %q but got %q", data, buf.String())
+	}
+}
+
+func TestTarballLoaderWithoutSizeLimitHugeDeclaredSize(t *testing.T) {
+	loader := NewTarballLoader(bytes.NewReader(testTarGzEntry(t, 1<<62, nil)))
+
+	_, err := loader.NextFile()
+	if err == nil {
+		t.Fatal("Expected error but got nil")
+	}
+
+	expected := "failed to copy file data.json"
+	if !strings.Contains(err.Error(), expected) {
+		t.Errorf("Expected %q but got %v", expected, err)
+	}
+}
+
+func testTarGzEntry(t *testing.T, size int64, data []byte) []byte {
+	t.Helper()
+
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+
+	if err := tw.WriteHeader(&tar.Header{Name: "data.json", Mode: 0o644, Typeflag: tar.TypeReg, Size: size}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := tw.Write(data); err != nil {
+		t.Fatal(err)
+	}
+
+	// Leave a truncated entry unclosed so that only its header is written.
+	if int64(len(data)) == size {
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	return buf.Bytes()
+}
+
 func TestTarballLoaderWithFilter(t *testing.T) {
 
 	files := map[string]string{
