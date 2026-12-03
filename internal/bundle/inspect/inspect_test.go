@@ -5,6 +5,9 @@
 package inspect
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -68,6 +71,28 @@ func TestGenerateBundleInfoWithFileDir(t *testing.T) {
 	expBuiltinNames := []string{"eq", "gt"}
 	if !slices.Equal(expBuiltinNames, builtinNames) {
 		t.Fatalf("expected builtin names to be %v but got %v", expBuiltinNames, builtinNames)
+	}
+}
+
+func TestGenerateBundleInfoWithHugeDeclaredFileSize(t *testing.T) {
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	if err := tw.WriteHeader(&tar.Header{Name: "data.json", Mode: 0o644, Typeflag: tar.TypeReg, Size: 1 << 62}); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	bundleFile := filepath.Join(t.TempDir(), "bundle.tar.gz")
+	if err := os.WriteFile(bundleFile, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := File(bundleFile, false)
+	if err == nil || !strings.Contains(err.Error(), "exceeds configured size_limit_bytes") {
+		t.Fatalf("expected size limit error, got %v", err)
 	}
 }
 

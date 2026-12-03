@@ -48,6 +48,7 @@ func bundleOrDirInfoForRegoVersion(regoVersion ast.RegoVersion, path string, inc
 		WithSkipBundleVerification(true).
 		WithBundleLazyLoadingMode(true). // Bundle lazy loading mode skips parsing data files
 		WithProcessAnnotation(true).     // Always process annotations, for enriching namespace listing
+		WithSizeLimitBytes(bundle.DefaultSizeLimitBytes).
 		AsBundle(path)
 	if err != nil {
 		return nil, err
@@ -139,10 +140,11 @@ func (bi *Info) getBundleDataWasmAndSignatures(name string) error {
 	}
 
 	bl := load.BundlesLoader[0]
+	dl := bl.DirectoryLoader.WithSizeLimitBytes(bundle.DefaultSizeLimitBytes)
 	descriptors := []*bundle.Descriptor{}
 
 	for {
-		f, err := bl.DirectoryLoader.NextFile()
+		f, err := dl.NextFile()
 		if err == io.EOF {
 			break
 		}
