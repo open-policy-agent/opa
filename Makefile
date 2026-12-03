@@ -18,7 +18,8 @@ GOARCH := $(shell go env GOARCH)
 GOOS := $(shell go env GOOS)
 
 GO_TAGS ?=
-override GO_TAGS := $(GO_TAGS) -tags=opa_wasm
+comma := ,
+override GO_TAGS := $(if $(strip $(GO_TAGS)),$(strip $(GO_TAGS))$(comma)opa_wasm,-tags=opa_wasm)
 
 GOLANGCI_LINT_VERSION := v2.14.0
 YAML_LINT_VERSION := 0.29.0

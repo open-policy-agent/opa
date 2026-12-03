@@ -20,6 +20,7 @@ import (
 
 	"github.com/open-policy-agent/opa/cmd/internal/env"
 	fileurl "github.com/open-policy-agent/opa/internal/file/url"
+	"github.com/open-policy-agent/opa/internal/versioncheck"
 	"github.com/open-policy-agent/opa/v1/runtime"
 	"github.com/open-policy-agent/opa/v1/server"
 	"github.com/open-policy-agent/opa/v1/util"
@@ -270,6 +271,13 @@ See https://godoc.org/crypto/tls#pkg-constants for more information.
 	addReadAstValuesFromStoreFlag(runCommand.Flags(), &cmdParams.rt.ReadAstValuesFromStore, false)
 
 	runCommand.Flags().BoolVar(&cmdParams.skipVersionCheck, "skip-version-check", false, "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)")
+	if versioncheck.Managed {
+		err := runCommand.Flags().MarkHidden("skip-version-check")
+		if err != nil {
+			fmt.Println("error:", err)
+			os.Exit(1)
+		}
+	}
 
 	runCommand.Flags().BoolVar(&cmdParams.disableTelemetry, "disable-telemetry", false, "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)")
 	err := runCommand.Flags().MarkDeprecated("disable-telemetry", `"disable-telemetry" is deprecated. Use "skip-version-check" instead`)
@@ -366,11 +374,15 @@ func initRuntime(ctx context.Context, params runCmdParams, args []string, addrSe
 	}
 	params.rt.Paths = args
 	params.rt.Filter = ignored(params.ignore).Apply
-	params.rt.EnableVersionCheck = !params.skipVersionCheck
 
 	// For backwards compatibility, check if deprecated `--disable-telemetry` flag set.
-	if params.disableTelemetry {
-		params.rt.EnableVersionCheck = false
+	params.rt.EnableVersionCheck = !params.skipVersionCheck && !params.disableTelemetry
+	if params.rt.EnableVersionCheck {
+		enabled, err := versioncheck.Enabled()
+		if err != nil {
+			return nil, err
+		}
+		params.rt.EnableVersionCheck = enabled
 	}
 
 	params.rt.SkipBundleVerification = params.skipBundleVerify
