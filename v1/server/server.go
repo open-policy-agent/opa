@@ -263,6 +263,7 @@ func (s *Server) Init(ctx context.Context) (*Server, error) {
 	)(mainRouter)
 
 	s.DiagnosticHandler = chain(
+		decodingLimits,
 		s.authnMiddleware(),
 		s.authzMiddleware(),
 	)(diagRouter)
