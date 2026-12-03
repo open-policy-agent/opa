@@ -140,11 +140,10 @@ func (bi *Info) getBundleDataWasmAndSignatures(name string) error {
 	}
 
 	bl := load.BundlesLoader[0]
-	dl := bl.DirectoryLoader.WithSizeLimitBytes(bundle.DefaultSizeLimitBytes)
 	descriptors := []*bundle.Descriptor{}
 
 	for {
-		f, err := dl.NextFile()
+		f, err := bl.DirectoryLoader.NextFile()
 		if err == io.EOF {
 			break
 		}
