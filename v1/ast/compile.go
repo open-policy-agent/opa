@@ -2800,6 +2800,21 @@ func (c *Compiler) rewriteRuleHeadRefs() {
 				return true
 			}
 
+			// Calls resolve a function by its exact ref, so a non-scalar term in it
+			// (composites are rewritten into vars below) leaves the function uncallable.
+			if len(rule.Head.Args) > 0 {
+				for _, term := range ref[1:] {
+					if !IsScalar(term.Value) {
+						loc := term.Location
+						if loc == nil {
+							loc = rule.Loc()
+						}
+						c.err(NewError(TypeErr, loc, "functions cannot have variables, references, or composite values in their rule ref: %v", rule.Head.Reference))
+						return true
+					}
+				}
+			}
+
 			for i := 1; i < len(ref); i++ {
 				if cannotSpeakGeneralRefs && (rule.Head.RuleKind() == MultiValue || i != len(ref)-1) { // last
 					if _, ok := ref[i].Value.(String); !ok {
