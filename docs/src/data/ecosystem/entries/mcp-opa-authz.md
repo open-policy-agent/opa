@@ -11,9 +11,8 @@ code:
 docs_features:
   go-integration:
     note: |
-      Evaluates Rego in-process with OPA's Go API, with `http.send` and
-      `opa.runtime()` compiled out because the policy may come from a
-      model.
+      Evaluates Rego in-process with the Rego API. `http.send` and the other
+      network built-ins are removed from the capabilities.
 ---
 
-An MCP server that gives AI agents authorization answers from policy code instead of a guess. It evaluates Rego in-process with OPA, or asks an OpenID AuthZEN PDP such as OPA-AuthZEN.
+An MCP server for agents that need an authorization decision. It evaluates Rego in-process, or calls an OpenID AuthZEN PDP such as OPA-AuthZEN.
