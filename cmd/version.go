@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -39,7 +40,9 @@ func initVersion(root *cobra.Command, brand string) {
 
 	// The version command can also be used to check for the latest released OPA version.
 	// Some tools could use this for feature flagging purposes and hence this option is OFF by-default.
-	versionCommand.Flags().BoolVarP(&check, "check", "c", false, "check for latest "+brand+" release")
+	if versioncheck.VersionCheckFlagsEnabled {
+		versionCommand.Flags().BoolVarP(&check, "check", "c", false, "check for latest "+brand+" release")
+	}
 	root.AddCommand(versionCommand)
 }
 
@@ -84,6 +87,14 @@ func isStaticBinary(arg0 string) bool {
 }
 
 func checkOPAUpdate(ctx context.Context, out io.Writer) error {
+	enabled, err := versioncheck.Enabled()
+	if err != nil {
+		return err
+	}
+	if !enabled {
+		return errors.New("version check is disabled with OPA_VERSION_CHECK_ENABLED environment variable")
+	}
+
 	checker, err := versioncheck.New(versioncheck.Options{})
 	if err != nil {
 		return err
