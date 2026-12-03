@@ -260,11 +260,13 @@ func (s *Server) Init(ctx context.Context) (*Server, error) {
 		compression,
 		s.authnMiddleware(),
 		s.authzMiddleware(),
+		ignoreBody,
 	)(mainRouter)
 
 	s.DiagnosticHandler = chain(
 		s.authnMiddleware(),
 		s.authzMiddleware(),
+		ignoreBody,
 	)(diagRouter)
 
 	return s, s.store.Commit(ctx, txn)

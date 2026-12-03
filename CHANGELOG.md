@@ -20,12 +20,17 @@ lowers your cache hit rate.
 
 Authored by @sspaink, reported by @ashutosh-narkar
 
-### Behaviour change: Compile API ignores GET request bodies
+### Behavior change: GET and DELETE request bodies are discarded before handlers run
 
-The authorizer does not expose GET request bodies to authorization policies, so the compile filters API
-(`GET /v1/compile/<path>`) no longer reads them. Use POST if you need to send a request body.
+The authorizer does not expose request bodies on those methods to authorization policies. The compile filters
+API (`GET /v1/compile/<path>`) therefore no longer reads them, and they are discarded for every route instead
+of handler by handler, so a future handler cannot act on data the policies cannot see. Use POST if you need to
+send a request body.
 
-Reported by @DicksonWu654
+REST clients see no change beyond the compile filters API; handlers registered via extra routes that read GET
+or DELETE bodies directly now see an empty body.
+
+The compile filters API reading GET request bodies was reported by @DicksonWu654.
 
 ### A new rule index
 
