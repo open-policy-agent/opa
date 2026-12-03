@@ -34,6 +34,20 @@ func chain(mw ...middleware) middleware {
 	}
 }
 
+// ignoreBody discards request bodies on methods whose handlers never read
+// them. The authorizer does not expose those bodies to the authorization
+// policy, so no handler must be able to consume them either.
+func ignoreBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost, http.MethodPut, http.MethodPatch:
+		default:
+			r.Body = http.NoBody
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // authnMiddleware is nil when authentication is disabled.
 func (s *Server) authnMiddleware() middleware {
 	switch s.authentication {
