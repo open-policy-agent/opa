@@ -56,9 +56,9 @@ type checkedCalls struct {
 }
 
 type checkedCall struct {
-	args []types.Type
-	errs Errors
-	ok   bool
+	args    []types.Type
+	errs    Errors
+	applies bool
 }
 
 // newTypeChecker returns a new typeChecker object that has no errors.
@@ -261,7 +261,9 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 					errors = append(errors, err)
 				}
 			} else if exprEnv == env {
-				errors = append(errors, tc.checkCallBodies(env, expr)...)
+				if err := tc.checkCallBodies(env, expr); err != nil {
+					errors = append(errors, err)
+				}
 			}
 			return true
 		})
@@ -297,9 +299,6 @@ func (tc *typeChecker) CheckTypes(env *TypeEnv, sorted []util.T, as *AnnotationS
 	tc.withTargets = nil
 	tc.calls = nil
 	tc.errs.Sort()
-	// The errors found checking a function against the argument types of one
-	// call are returned for every call passing the same types.
-	tc.errs = slices.CompactFunc(tc.errs, (*Error).Equal)
 	return env, tc.errs
 }
 
@@ -670,8 +669,10 @@ func (tc *typeChecker) checkExprBuiltin(env *TypeEnv, expr *Expr) *Error {
 // types of the arguments passed. These can be more precise than the types
 // inferred for the parameters, which only reflect how the bodies use them, e.g.
 // when an argument has a schema type. The definitions of a function are
-// alternatives, so errors are only returned if none of them can succeed.
-func (tc *typeChecker) checkCallBodies(env *TypeEnv, expr *Expr) Errors {
+// alternatives, so an error is only returned if none of them can succeed. Those
+// that aren't meant to handle the types passed, like one checking is_object(x)
+// when a string is passed, are left out.
+func (tc *typeChecker) checkCallBodies(env *TypeEnv, expr *Expr) *Error {
 	if tc.calls == nil || !expr.IsCall() {
 		return nil
 	}
@@ -709,23 +710,31 @@ func (tc *typeChecker) checkCallBodies(env *TypeEnv, expr *Expr) Errors {
 	var errs Errors
 	for _, rule := range tc.funcRules(name) {
 		for r := rule; r != nil; r = r.Else {
-			ruleErrs, ok := tc.checkCallBody(r, args)
-			if ok {
+			ruleErrs, applies := tc.checkCallBody(r, args)
+			if !applies {
+				continue
+			}
+			if len(ruleErrs) == 0 {
 				return nil
 			}
 			errs = append(errs, ruleErrs...)
 		}
 	}
+	if len(errs) == 0 {
+		return nil
+	}
 
-	return errs
+	return newCallError(expr.Location, name, errs)
 }
 
 // checkCallBody checks the body of rule, a function definition, with its
-// parameters typed as args. It returns false if the body can't succeed for them.
+// parameters typed as args, and returns the errors found. It returns false if
+// the definition doesn't apply to args, as its head doesn't match them, or a
+// type check in its body rejects them.
 func (tc *typeChecker) checkCallBody(rule *Rule, args []types.Type) (Errors, bool) {
 	for _, c := range tc.calls.results[rule] {
 		if slices.EqualFunc(c.args, args, func(a, b types.Type) bool { return types.Compare(a, b) == 0 }) {
-			return c.errs, c.ok
+			return c.errs, c.applies
 		}
 	}
 
@@ -736,20 +745,150 @@ func (tc *typeChecker) checkCallBody(rule *Rule, args []types.Type) (Errors, boo
 	env = env.wrap()
 
 	var errs Errors
+	applies := true
 	for i, arg := range rule.Head.Args {
-		if ok = unify1(env, arg, args[i], false); !ok {
+		if applies = unify1(env, arg, args[i], false); !applies {
 			break
 		}
 	}
-	if ok {
+	if applies {
 		// The builtins called were recorded when the function was first checked.
-		_, errs = tc.copy().WithRequiredCapabilities(nil).CheckBody(env, rule.Body)
-		ok = len(errs) == 0
+		env, errs = tc.copy().WithRequiredCapabilities(nil).CheckBody(env, rule.Body)
+		if applies = !typeGuardFails(env, rule.Body); !applies {
+			errs = nil
+		}
 	}
 
-	tc.calls.results[rule] = append(tc.calls.results[rule], checkedCall{args: args, errs: errs, ok: ok})
+	tc.calls.results[rule] = append(tc.calls.results[rule], checkedCall{args: args, errs: errs, applies: applies})
 
-	return errs, ok
+	return errs, applies
+}
+
+// typeGuards maps the built-in functions that check the type of a value to the
+// name of that type.
+var typeGuards = map[string]string{
+	IsArray.Name:   "array",
+	IsBoolean.Name: "boolean",
+	IsNull.Name:    "null",
+	IsNumber.Name:  "number",
+	IsObject.Name:  "object",
+	IsSet.Name:     "set",
+	IsString.Name:  "string",
+}
+
+// typeGuardFails reports whether body has a check on the type of a value, like
+// is_object(x) or type_name(x) == "object", that the type of the value in env
+// can never pass.
+func typeGuardFails(env *TypeEnv, body Body) bool {
+	// The values that the outputs of type_name calls are the type names of.
+	var typeNames map[Var]*Term
+	typeNameOf := func(t *Term) *Term {
+		if v, ok := t.Value.(Var); ok {
+			return typeNames[v]
+		}
+		return nil
+	}
+
+	for _, expr := range body {
+		if !expr.IsCall() {
+			continue
+		}
+
+		name := expr.Operator().String()
+		operands := expr.Operands()
+
+		if typeName, ok := typeGuards[name]; ok {
+			if len(operands) == 1 && typeCheckFails(env, operands[0], typeName, expr.Negated) {
+				return true
+			}
+			continue
+		}
+
+		if len(operands) != 2 {
+			continue
+		}
+
+		switch name {
+		case TypeNameBuiltin.Name:
+			if v, ok := operands[1].Value.(Var); ok {
+				if typeNames == nil {
+					typeNames = map[Var]*Term{}
+				}
+				typeNames[v] = operands[0]
+			}
+		case Equality.Name, Equal.Name, NotEqual.Name:
+			x, other := typeNameOf(operands[0]), operands[1]
+			if x == nil {
+				x, other = typeNameOf(operands[1]), operands[0]
+			}
+			if x == nil {
+				continue
+			}
+			switch s := other.Value.(type) {
+			case String:
+				negated := expr.Negated != (name == NotEqual.Name)
+				if typeCheckFails(env, x, string(s), negated) {
+					return true
+				}
+			case Var:
+				// t := type_name(x) assigns the output of type_name to t.
+				if name == Equality.Name && !expr.Negated {
+					typeNames[s] = x
+				}
+			}
+		}
+	}
+
+	return false
+}
+
+// typeCheckFails reports whether the type of x in env is never typeName, or
+// always typeName if negated.
+func typeCheckFails(env *TypeEnv, x *Term, typeName string, negated bool) bool {
+	names := typeNamesOf(env.GetByValue(x.Value))
+	if names == nil {
+		return false
+	}
+	if negated {
+		return !slices.ContainsFunc(names, func(n string) bool { return n != typeName })
+	}
+	return !slices.Contains(names, typeName)
+}
+
+// typeNamesOf returns the names of the types, as returned by type_name, that
+// values of tpe can have, or nil if they can have any type.
+func typeNamesOf(tpe types.Type) []string {
+	switch t := tpe.(type) {
+	case types.Any:
+		var names []string
+		for _, t := range t {
+			n := typeNamesOf(t)
+			if n == nil {
+				return nil
+			}
+			names = append(names, n...)
+		}
+		return names
+	case *types.NamedType:
+		return typeNamesOf(t.Type)
+	case *types.Recursive:
+		return typeNamesOf(t.Unwrap())
+	case types.Null:
+		return []string{"null"}
+	case types.Boolean:
+		return []string{"boolean"}
+	case types.Number:
+		return []string{"number"}
+	case types.String:
+		return []string{"string"}
+	case *types.Array:
+		return []string{"array"}
+	case *types.Object:
+		return []string{"object"}
+	case *types.Set:
+		return []string{"set"}
+	}
+	return nil
 }
 
 func checkExprEq(env *TypeEnv, expr *Expr) *Error {
@@ -2004,6 +2143,38 @@ func newArgError(loc *Location, builtinName Ref, msg string, have []types.Type, 
 		Want: want,
 	}
 	return err
+}
+
+// newCallError returns the error for a call to the function name when none of
+// its definitions can succeed for the types of the arguments passed, with the
+// errors found in them.
+func newCallError(loc *Location, name Ref, errs Errors) *Error {
+	err := NewError(TypeErr, loc, "%v: invalid argument(s)", name)
+	err.Details = &callErrDetail{Errors: errs}
+	return err
+}
+
+type callErrDetail struct {
+	Errors Errors `json:"errors"`
+}
+
+// Lines returns the errors found in the function bodies, indenting their
+// details beneath them.
+func (d *callErrDetail) Lines() []string {
+	var lines []string
+	for _, err := range d.Errors {
+		line := err.Message
+		if prefix := errorPrefix(err.Location); prefix != "" {
+			line = prefix + ": " + line
+		}
+		lines = append(lines, line)
+		if err.Details != nil {
+			for _, l := range err.Details.Lines() {
+				lines = append(lines, "\t"+l)
+			}
+		}
+	}
+	return lines
 }
 
 func getOneOfForNode(node *typeTreeNode) []Value {
