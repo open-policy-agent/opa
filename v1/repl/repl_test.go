@@ -583,19 +583,27 @@ admin_role := "admin"`
 		expectOutput(t, buf.String(), "true\ntrue\n")
 	})
 
-	t.Run("repeated constant assignment falls back cleanly", func(t *testing.T) {
-		ctx := t.Context()
-		var buf bytes.Buffer
-		repl := newRepl(inmem.New(), &buf)
+	t.Run("conflicting assign rules in same batch", func(t *testing.T) {
+		for _, paste := range []string{
+			"x := 1\nx := 2",
+			"x := 1\nx := 2 if true",
+			"x := 1 if true\nx := 2",
+		} {
+			ctx := t.Context()
+			var buf bytes.Buffer
+			repl := newRepl(inmem.New(), &buf)
 
-		if err := repl.oneShot(ctx, "x := 1\nx := 2", true); err != nil {
-			t.Fatalf("unexpected error: %v", err)
+			if err := repl.oneShot(ctx, paste, true); err != nil {
+				t.Fatalf("unexpected error for %q: %v", paste, err)
+			}
+			buf.Reset()
+			if err := repl.OneShot(ctx, "x"); err != nil {
+				t.Fatalf("unexpected error for %q: %v", paste, err)
+			}
+			if !strings.Contains(buf.String(), "eval_conflict_error") {
+				t.Fatalf("expected eval_conflict_error for %q, got: %q", paste, buf.String())
+			}
 		}
-		buf.Reset()
-		if err := repl.OneShot(ctx, "x"); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		expectOutput(t, buf.String(), "2\n")
 	})
 
 	t.Run("comments between rules do not split batch", func(t *testing.T) {

@@ -1156,10 +1156,7 @@ func (r *REPL) evalStatements(ctx context.Context, stmts []ast.Statement) error 
 	}
 
 	for i := 0; i < len(stmts); {
-		j, pkg, imports, rules, err := r.collectModuleBatch(ctx, stmts, i)
-		if err != nil {
-			return err
-		}
+		j, pkg, imports, rules := r.collectModuleBatch(stmts, i)
 
 		if len(rules) >= 2 || (len(rules) == 1 && (pkg != nil || len(imports) > 0)) {
 			if err := r.compileModuleBatch(ctx, pkg, imports, rules); err != nil {
@@ -1188,17 +1185,13 @@ func (r *REPL) evalStatements(ctx context.Context, stmts []ast.Statement) error 
 	return nil
 }
 
-func (r *REPL) collectModuleBatch(ctx context.Context, stmts []ast.Statement, start int) (
+func (r *REPL) collectModuleBatch(stmts []ast.Statement, start int) (
 	end int,
 	pkg *ast.Package,
 	imports []*ast.Import,
 	rules []*ast.Rule,
-	err error,
 ) {
-	var (
-		compiler *ast.Compiler
-		baseMod  = r.getCurrentOrDefaultModule()
-	)
+	baseMod := r.getCurrentOrDefaultModule()
 	if r.currentModuleID == "" {
 		if existing, ok := r.modules[defaultPackage().Path.String()]; ok {
 			baseMod = existing
@@ -1209,7 +1202,7 @@ func (r *REPL) collectModuleBatch(ctx context.Context, stmts []ast.Statement, st
 		switch stmt := stmts[j].(type) {
 		case *ast.Package:
 			if pkg != nil || len(imports) > 0 || len(rules) > 0 {
-				return j, pkg, imports, rules, nil
+				return j, pkg, imports, rules
 			}
 			pkg = stmt
 			if existing, ok := r.modules[pkg.Path.String()]; ok {
@@ -1224,75 +1217,23 @@ func (r *REPL) collectModuleBatch(ctx context.Context, stmts []ast.Statement, st
 		case *ast.Rule:
 			rules = append(rules, stmt)
 		case ast.Body:
-			if len(stmt) != 1 {
-				return j, pkg, imports, rules, nil
+			// Only `:=` is unambiguous: `=` may be a query against an existing rule.
+			if len(stmt) != 1 || !stmt[0].IsAssignment() || len(stmt[0].Operands()) != 2 {
+				return j, pkg, imports, rules
 			}
-			expr := stmt[0]
-			if (!expr.IsAssignment() && !expr.IsEquality()) || len(expr.Operands()) != 2 {
-				return j, pkg, imports, rules, nil
-			}
-			if expr.IsEquality() {
-				if compiler == nil {
-					compiler, err = r.loadCompiler(ctx)
-					if err != nil {
-						return j, pkg, imports, rules, err
-					}
-				}
-				if isGlobalInModule(compiler, baseMod, expr.Operand(0)) || isDefinedInBatch(imports, rules, expr.Operand(0), true) {
-					return j, pkg, imports, rules, nil
-				}
-			} else if isDefinedInBatch(imports, rules, expr.Operand(0), false) {
-				return j, pkg, imports, rules, nil
-			}
-			rule, parseErr := parseBodyAsRule(baseMod, expr)
-			if parseErr != nil || rule == nil {
-				return j, pkg, imports, rules, nil
+			rule, err := parseBodyAsRule(baseMod, stmt[0])
+			if err != nil || rule == nil {
+				return j, pkg, imports, rules
 			}
 			rules = append(rules, rule)
 		case *ast.Comment, *ast.Annotations:
 			continue
 		default:
-			return j, pkg, imports, rules, nil
+			return j, pkg, imports, rules
 		}
 	}
 
-	return len(stmts), pkg, imports, rules, nil
-}
-
-func isDefinedInBatch(imports []*ast.Import, rules []*ast.Rule, term *ast.Term, includeDefaults bool) bool {
-	var ref ast.Ref
-
-	switch v := term.Value.(type) {
-	case ast.Var:
-		ref = ast.Ref{term}
-	case ast.Ref:
-		if _, ok := v[0].Value.(ast.Var); !ok {
-			return false
-		}
-		ref = v
-	default:
-		return false
-	}
-
-	if includeDefaults {
-		name := ref[0].Value.(ast.Var)
-		for _, imp := range imports {
-			if imp.Name() == name {
-				return true
-			}
-		}
-	}
-
-	prefix := ref.GroundPrefix()
-	for _, rule := range rules {
-		if !includeDefaults && rule.Default {
-			continue
-		}
-		if refsOverlap(rule.Head.Ref(), prefix) {
-			return true
-		}
-	}
-	return false
+	return len(stmts), pkg, imports, rules
 }
 
 func (r *REPL) compileModuleBatch(ctx context.Context, pkg *ast.Package, imports []*ast.Import, rules []*ast.Rule) error {
