@@ -730,6 +730,14 @@ check if data.authz.allowed with input as {"user": "alice"}`)
 
 // BenchmarkExternalSourceLookup evaluates a query reaching an external source
 // that returns one rule, so it measures the lookup's fixed cost.
+//
+// Sharing the built-in function state, not just the types, across lookups
+// (benchstat, n=8):
+//
+//	            before     after
+//	sec/op      22.69µ     13.03µ   -42.58%
+//	B/op        33.13Ki    23.96Ki  -27.68%
+//	allocs/op   370        358       -3.24%
 func BenchmarkExternalSourceLookup(b *testing.B) {
 	externalModule := ast.MustParseModule(`package authz
 allowed if input.user == "alice"`)
