@@ -1,0 +1,55 @@
+---
+cases:
+  - note: reachable/diamond
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := sort(graph.reachable({"a": {"b", "c"}, "b": {"d"}, "c": {"d"}, "d": set()}, {"a"}))
+    want_result:
+      - x: ["a", "b", "c", "d"]
+  - note: reachable/diamond whose shared node is not in the graph
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := sort(graph.reachable({"a": {"b", "c"}, "b": {"x"}, "c": {"x"}}, {"a"}))
+    want_result:
+      - x: ["a", "b", "c"]
+  - note: reachable/stacked diamonds
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        # t(i+1) -> l(i), r(i) -> t(i): 2^25 paths from t25 to t0, 76 nodes.
+        g := object.union({"t0": set()}, object.union_n([{t1: {l, r}, l: {t}, r: {t}} |
+        	some i in numbers.range(0, 24)
+        	t := sprintf("t%d", [i])
+        	l := sprintf("l%d", [i])
+        	r := sprintf("r%d", [i])
+        	t1 := sprintf("t%d", [i + 1])
+        ]))
+
+        p := count(graph.reachable(g, {"t25"}))
+    want_result:
+      - x: 76
+  - note: reachable/stacked diamonds closed into a cycle
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        g := object.union({"t0": {"t25"}}, object.union_n([{t1: {l, r}, l: {t}, r: {t}} |
+        	some i in numbers.range(0, 24)
+        	t := sprintf("t%d", [i])
+        	l := sprintf("l%d", [i])
+        	r := sprintf("r%d", [i])
+        	t1 := sprintf("t%d", [i + 1])
+        ]))
+
+        p := [count(graph.reachable(g, {"t25"})), count(graph.reachable(g, {"t0"}))]
+    want_result:
+      - x: [76, 76]
