@@ -157,6 +157,7 @@ type Compiler struct {
 	after                      map[string][]CompilerStageDefinition
 	metrics                    metrics.Metrics
 	capabilities               *Capabilities                 // user-supplied capabilities
+	builtinTypes               *TypeEnv                      // built-in function types to start the TypeEnv from, see ExternalIndex.Tree
 	imports                    map[string][]*Import          // saved imports from stripping
 	builtins                   map[string]*Builtin           // universe of built-in functions
 	customBuiltins             map[string]*Builtin           // user-supplied custom built-in functions (deprecated: use capabilities)
@@ -2480,10 +2481,14 @@ func (c *Compiler) init() {
 		}
 	}
 
-	c.TypeEnv = newTypeChecker().
-		WithSchemaSet(c.schemaSet).
-		WithInputType(c.inputType).
-		Env(c.builtins)
+	if c.builtinTypes != nil && c.schemaSet == nil && c.inputType == nil {
+		c.TypeEnv = c.builtinTypes.wrap()
+	} else {
+		c.TypeEnv = newTypeChecker().
+			WithSchemaSet(c.schemaSet).
+			WithInputType(c.inputType).
+			Env(c.builtins)
+	}
 
 	// Configure default stage skips based on existing configuration
 	if c.evalMode == EvalModeIR {
@@ -4170,6 +4175,7 @@ func (c *Compiler) setRuleTree() {
 	c.RuleTree = NewRuleTree(c.ModuleTree)
 
 	// Add tree nodes for external source paths so evaluation knows to look there
+	var builtinTypes *TypeEnv
 	c.externalSources.Iter(func(pkgRef Ref, source ExternalRuleSource) bool {
 		ri, err := source.Init(context.TODO(), pkgRef)
 		if err != nil {
@@ -4177,6 +4183,15 @@ func (c *Compiler) setRuleTree() {
 			return true
 		}
 		c.RuleTree.add(pkgRef, ri)
+		if builtinTypes == nil {
+			// The built-in function types of the compilers ExternalIndex.Tree creates.
+			c0 := NewCompiler()
+			c0.init()
+			builtinTypes = c0.TypeEnv
+		}
+		if node := c.RuleTree.Find(pkgRef); node != nil && node.External != nil {
+			node.External.builtinTypes = builtinTypes
+		}
 		return false
 	})
 }
@@ -4933,6 +4948,10 @@ func (n *TreeNode) add(path Ref, val any) {
 type ExternalIndex struct {
 	Index ExternalRuleIndex
 	Ref   Ref
+
+	// builtinTypes holds the types of the built-in functions, for the compiler
+	// of each lookup to start from. Without them, it sets them up itself.
+	builtinTypes *TypeEnv
 }
 
 // Tree resolves external rules for prefix, using resolver to resolve references
@@ -4977,6 +4996,7 @@ func (ei *ExternalIndex) Tree(ctx context.Context, rt *TreeNode, prefix Ref, par
 		return nil, nil, err
 	}
 	c0 := NewCompiler()
+	c0.builtinTypes = ei.builtinTypes
 
 	if o != nil {
 		if len(o.SkippedStages) > 0 {
