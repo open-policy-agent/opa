@@ -3270,13 +3270,23 @@ input.request.kind.kinds
 This indicates the error to the Rego developer right away, without having the need to observe the results of runs on actual data, thereby improving productivity.
 
 The types derived from schemas also apply in the bodies of the [functions](#functions) that values are passed to.
-If the check was moved to a helper function, the call `is_pod(input.request.kind)` would report the same error for `kind.kinds`:
+If the check was moved to a helper function, the call `is_pod(input.request.kind)` would be reported, with the error found for `kind.kinds`:
 
 ```rego
 is_pod(kind) if kind.kinds == "Pod"
 ```
 
+```shell
+1 error occurred: policy.rego:4: rego_type_error: data.kubernetes.admission.is_pod: invalid argument(s)
+    policy.rego:8: undefined ref: kind.kinds
+        kind.kinds
+             ^
+             have: "kinds"
+             want (one of): ["kind" "version"]
+```
+
 As a function can have multiple definitions, or an `else` or `default`, to handle different values, an error is only reported if none of them can succeed for the types of the arguments passed.
+Definitions that check the type of a value, like `is_object(kind)` or `type_name(kind) == "object"`, are left out for the types that can't pass the check, as they aren't meant to handle them.
 
 ### Schema annotations
 
