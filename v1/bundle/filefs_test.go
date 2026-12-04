@@ -59,3 +59,23 @@ func TestFSLoaderWithFilter(t *testing.T) {
 
 	testLoader(t, loader, "", expectedFiles)
 }
+
+func TestFSLoaderWithFilterMatchingRoot(t *testing.T) {
+	archiveFS := fstest.MapFS{
+		"policy.rego":         {Data: []byte("package foo\n p = 1")},
+		".hidden/policy.rego": {Data: []byte("package hidden\n q = 1")},
+		"sub/policy.rego":     {Data: []byte("package sub\n r = 1")},
+	}
+
+	expectedFiles := map[string]string{
+		"/policy.rego":     "package foo\n p = 1",
+		"/sub/policy.rego": "package sub\n r = 1",
+	}
+
+	loader, err := NewFSLoader(archiveFS)
+	if err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	testLoader(t, loader.WithFilter(getFilter(".*")), "", expectedFiles)
+}
