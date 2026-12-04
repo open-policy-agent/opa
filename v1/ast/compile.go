@@ -157,7 +157,7 @@ type Compiler struct {
 	after                      map[string][]CompilerStageDefinition
 	metrics                    metrics.Metrics
 	capabilities               *Capabilities                 // user-supplied capabilities
-	builtinTypes               *TypeEnv                      // built-in function types to start the TypeEnv from, see ExternalIndex.Tree
+	defaultBuiltins            *defaultBuiltins              // built-in function state to start from, see ExternalIndex.Tree
 	imports                    map[string][]*Import          // saved imports from stripping
 	builtins                   map[string]*Builtin           // universe of built-in functions
 	customBuiltins             map[string]*Builtin           // user-supplied custom built-in functions (deprecated: use capabilities)
@@ -2453,19 +2453,32 @@ func (c *Compiler) init() {
 		}
 	}
 
-	if c.capabilities == nil {
-		c.capabilities = CapabilitiesForThisVersion()
+	// The default built-in function state only fits a compiler that doesn't
+	// bring capabilities or built-ins of its own.
+	defaults := c.defaultBuiltins
+	if c.capabilities != nil || len(c.customBuiltins) > 0 {
+		defaults = nil
 	}
 
-	c.builtins = make(map[string]*Builtin, len(c.capabilities.Builtins)+len(c.customBuiltins))
-	for _, bi := range c.capabilities.Builtins {
-		c.builtins[bi.Name] = bi
-		if bi.IsDeprecated() {
-			c.deprecatedBuiltinsMap[bi.Name] = struct{}{}
+	if defaults != nil {
+		c.capabilities = defaults.capabilities
+		c.builtins = defaults.builtins
+		c.deprecatedBuiltinsMap = defaults.deprecated
+	} else {
+		if c.capabilities == nil {
+			c.capabilities = CapabilitiesForThisVersion()
 		}
-	}
 
-	maps.Copy(c.builtins, c.customBuiltins)
+		c.builtins = make(map[string]*Builtin, len(c.capabilities.Builtins)+len(c.customBuiltins))
+		for _, bi := range c.capabilities.Builtins {
+			c.builtins[bi.Name] = bi
+			if bi.IsDeprecated() {
+				c.deprecatedBuiltinsMap[bi.Name] = struct{}{}
+			}
+		}
+
+		maps.Copy(c.builtins, c.customBuiltins)
+	}
 
 	// Load the global input schema if one was provided.
 	if c.schemaSet != nil {
@@ -2481,8 +2494,8 @@ func (c *Compiler) init() {
 		}
 	}
 
-	if c.builtinTypes != nil && c.schemaSet == nil && c.inputType == nil {
-		c.TypeEnv = c.builtinTypes.wrap()
+	if defaults != nil && c.schemaSet == nil && c.inputType == nil {
+		c.TypeEnv = defaults.types.wrap()
 	} else {
 		c.TypeEnv = newTypeChecker().
 			WithSchemaSet(c.schemaSet).
@@ -4175,7 +4188,7 @@ func (c *Compiler) setRuleTree() {
 	c.RuleTree = NewRuleTree(c.ModuleTree)
 
 	// Add tree nodes for external source paths so evaluation knows to look there
-	var builtinTypes *TypeEnv
+	var defaults *defaultBuiltins
 	c.externalSources.Iter(func(pkgRef Ref, source ExternalRuleSource) bool {
 		ri, err := source.Init(context.TODO(), pkgRef)
 		if err != nil {
@@ -4183,17 +4196,35 @@ func (c *Compiler) setRuleTree() {
 			return true
 		}
 		c.RuleTree.add(pkgRef, ri)
-		if builtinTypes == nil {
-			// The built-in function types of the compilers ExternalIndex.Tree creates.
-			c0 := NewCompiler()
-			c0.init()
-			builtinTypes = c0.TypeEnv
+		if defaults == nil {
+			defaults = newDefaultBuiltins()
 		}
 		if node := c.RuleTree.Find(pkgRef); node != nil && node.External != nil {
-			node.External.builtinTypes = builtinTypes
+			node.External.defaultBuiltins = defaults
 		}
 		return false
 	})
+}
+
+// defaultBuiltins is the built-in function state Compiler.init sets up for a
+// compiler without capabilities or built-ins of its own, like the ones
+// ExternalIndex.Tree creates. Compilers only read it, so they can share it.
+type defaultBuiltins struct {
+	capabilities *Capabilities
+	builtins     map[string]*Builtin
+	deprecated   map[string]struct{}
+	types        *TypeEnv
+}
+
+func newDefaultBuiltins() *defaultBuiltins {
+	c := NewCompiler()
+	c.init()
+	return &defaultBuiltins{
+		capabilities: c.capabilities,
+		builtins:     c.builtins,
+		deprecated:   c.deprecatedBuiltinsMap,
+		types:        c.TypeEnv,
+	}
 }
 
 func (c *Compiler) setGraph() {
@@ -4949,9 +4980,9 @@ type ExternalIndex struct {
 	Index ExternalRuleIndex
 	Ref   Ref
 
-	// builtinTypes holds the types of the built-in functions, for the compiler
-	// of each lookup to start from. Without them, it sets them up itself.
-	builtinTypes *TypeEnv
+	// defaultBuiltins holds the built-in function state for the compiler of
+	// each lookup to start from. Without it, that compiler sets it up itself.
+	defaultBuiltins *defaultBuiltins
 }
 
 // Tree resolves external rules for prefix, using resolver to resolve references
@@ -4996,7 +5027,7 @@ func (ei *ExternalIndex) Tree(ctx context.Context, rt *TreeNode, prefix Ref, par
 		return nil, nil, err
 	}
 	c0 := NewCompiler()
-	c0.builtinTypes = ei.builtinTypes
+	c0.defaultBuiltins = ei.defaultBuiltins
 
 	if o != nil {
 		if len(o.SkippedStages) > 0 {
