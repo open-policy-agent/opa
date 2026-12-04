@@ -1,7 +1,9 @@
 package bundle
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"io"
 	"maps"
 	"os"
@@ -230,10 +232,12 @@ func TestTarballLoaderWithFilterDir(t *testing.T) {
 		"/a/b/c/policy.rego":      "package bar\n q = 1",
 		"/a/b/c/policy_test.rego": "package bar\n test_q { q }",
 		"/a/.manifest":            `{"roots": ["a", "foo"]}`,
+		"/ab/policy.rego":         "package ab\n r = 1",
 	}
 
 	expectedFiles := map[string]string{
-		"/policy.rego": "package foo\n p = 1",
+		"/policy.rego":    "package foo\n p = 1",
+		"/ab/policy.rego": "package ab\n r = 1",
 	}
 
 	gzFileIn := map[string]string{
@@ -302,6 +306,102 @@ func TestTarballLoaderWithFilterDir(t *testing.T) {
 			t.Fatalf("Expected to read %d files, read %d", len(expectedFiles), fileCount)
 		}
 	})
+}
+
+func TestTarballLoaderWithFilterDirEntries(t *testing.T) {
+	type tarEntry struct {
+		name    string
+		isDir   bool
+		content string
+	}
+
+	cases := []struct {
+		name     string
+		ignore   string
+		entries  []tarEntry
+		expected []string
+	}{
+		{
+			name:   "dot-slash prefixed hidden directory skipped with ignore dot-star",
+			ignore: ".*",
+			entries: []tarEntry{
+				{name: "./.hidden/", isDir: true},
+				{name: "./.hidden/policy.rego", content: "package hidden\np = 1"},
+				{name: "./.hidden/sub/", isDir: true},
+				{name: "./.hidden/sub/nested.rego", content: "package nested\nq = 1"},
+				{name: "./visible/", isDir: true},
+				{name: "./visible/policy.rego", content: "package visible\nr = 1"},
+				{name: "./policy.rego", content: "package root\ns = 1"},
+			},
+			expected: []string{"./policy.rego", "./visible/policy.rego"},
+		},
+		{
+			name:   "forward-slash nested path skipped without affecting sibling prefix",
+			ignore: "a",
+			entries: []tarEntry{
+				{name: "a/", isDir: true},
+				{name: "a/b/", isDir: true},
+				{name: "a/b/c.rego", content: "package abc\np = 1"},
+				{name: "a/policy.rego", content: "package a\nq = 1"},
+				{name: "ab/", isDir: true},
+				{name: "ab/policy.rego", content: "package ab\nr = 1"},
+				{name: "policy.rego", content: "package root\ns = 1"},
+			},
+			expected: []string{"ab/policy.rego", "policy.rego"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			gw := gzip.NewWriter(&buf)
+			tw := tar.NewWriter(gw)
+			for _, e := range tc.entries {
+				hdr := &tar.Header{Name: e.name, Mode: 0o644}
+				if e.isDir {
+					hdr.Typeflag = tar.TypeDir
+					hdr.Mode = 0o755
+				} else {
+					hdr.Typeflag = tar.TypeReg
+					hdr.Size = int64(len(e.content))
+				}
+				if err := tw.WriteHeader(hdr); err != nil {
+					t.Fatalf("WriteHeader(%q): %v", e.name, err)
+				}
+				if !e.isDir {
+					if _, err := tw.Write([]byte(e.content)); err != nil {
+						t.Fatalf("Write(%q): %v", e.name, err)
+					}
+				}
+			}
+			if err := tw.Close(); err != nil {
+				t.Fatalf("tar Close: %v", err)
+			}
+			if err := gw.Close(); err != nil {
+				t.Fatalf("gzip Close: %v", err)
+			}
+
+			loader := NewTarballLoaderWithBaseURL(&buf, "").WithFilter(func(abspath string, info os.FileInfo, depth int) bool {
+				return getFilter(tc.ignore)(abspath, info, depth)
+			})
+
+			var got []string
+			for {
+				f, err := loader.NextFile()
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					t.Fatalf("NextFile: %v", err)
+				}
+				got = append(got, f.Path())
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tc.expected) {
+				t.Fatalf("expected files %v, got %v", tc.expected, got)
+			}
+		})
+	}
 }
 
 func TestDirectoryLoaderWithFilter(t *testing.T) {
