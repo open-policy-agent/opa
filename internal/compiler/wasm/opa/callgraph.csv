@@ -269,8 +269,8 @@ builtin_graph_reachable,opa_value_type
 builtin_graph_reachable,opa_array
 builtin_graph_reachable,opa_array_append
 builtin_graph_reachable,opa_set
-builtin_graph_reachable,opa_value_get
 builtin_graph_reachable,opa_set_get
+builtin_graph_reachable,opa_value_get
 builtin_graph_reachable,opa_set_add
 opa_json_lex_read_number,opa_isdigit
 opa_json_lex_read_string,opa_ishex

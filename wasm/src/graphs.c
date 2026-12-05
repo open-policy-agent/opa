@@ -71,6 +71,17 @@ opa_value *builtin_graph_reachable(opa_value *graph, opa_value *initial)
     {
         // Get the edges for this node.
         opa_value *node = queue->elems[index].v;
+
+        // A node can be queued once per parent before it is expanded (a
+        // diamond: two routes to the same node). Expanding every copy
+        // re-queues its neighbors again, which is exponential in the number
+        // of stacked diamonds. An expanded node has queued all its neighbors
+        // already, so skipping it changes nothing in the result.
+        if (opa_set_get(reached, node) != NULL)
+        {
+            continue;
+        }
+
         opa_value *edges = opa_value_get(graph, node);
 
         if (edges != NULL)
