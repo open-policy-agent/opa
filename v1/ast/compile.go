@@ -2294,6 +2294,7 @@ func (c *Compiler) checkTypes() {
 		WithVarRewriter(rewriteRefErrVars(c.localvargen.subjects, c.RewrittenVars)).
 		WithDependentsResolver(c.dependentRuleRefs).
 		WithReplacedRules(c.replacedRules).
+		WithFunctionRules(c.GetRulesExact).
 		WithAllowUndefinedFunctionCalls(c.allowUndefinedFuncCalls)
 	var as *AnnotationSet
 	if c.useTypeCheckAnnotations {
