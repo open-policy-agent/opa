@@ -20,6 +20,7 @@ import (
 
 	"github.com/open-policy-agent/opa/cmd/internal/env"
 	fileurl "github.com/open-policy-agent/opa/internal/file/url"
+	"github.com/open-policy-agent/opa/internal/versioncheck"
 	"github.com/open-policy-agent/opa/v1/runtime"
 	"github.com/open-policy-agent/opa/v1/server"
 	"github.com/open-policy-agent/opa/v1/util"
@@ -269,13 +270,15 @@ See https://godoc.org/crypto/tls#pkg-constants for more information.
 	addBundleModeFlag(runCommand.Flags(), &cmdParams.rt.BundleMode)
 	addReadAstValuesFromStoreFlag(runCommand.Flags(), &cmdParams.rt.ReadAstValuesFromStore, false)
 
-	runCommand.Flags().BoolVar(&cmdParams.skipVersionCheck, "skip-version-check", false, "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)")
+	if versioncheck.VersionCheckFlagsEnabled {
+		runCommand.Flags().BoolVar(&cmdParams.skipVersionCheck, "skip-version-check", false, "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)")
 
-	runCommand.Flags().BoolVar(&cmdParams.disableTelemetry, "disable-telemetry", false, "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)")
-	err := runCommand.Flags().MarkDeprecated("disable-telemetry", `"disable-telemetry" is deprecated. Use "skip-version-check" instead`)
-	if err != nil {
-		fmt.Println("error:", err)
-		os.Exit(1)
+		runCommand.Flags().BoolVar(&cmdParams.disableTelemetry, "disable-telemetry", false, "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)")
+		err := runCommand.Flags().MarkDeprecated("disable-telemetry", `"disable-telemetry" is deprecated. Use "skip-version-check" instead`)
+		if err != nil {
+			fmt.Println("error:", err)
+			os.Exit(1)
+		}
 	}
 	addIgnoreFlag(runCommand.Flags(), &cmdParams.ignore)
 
@@ -370,6 +373,14 @@ func initRuntime(ctx context.Context, params runCmdParams, args []string, addrSe
 
 	// For backwards compatibility, check if deprecated `--disable-telemetry` flag set.
 	if params.disableTelemetry {
+		params.rt.EnableVersionCheck = false
+	}
+
+	versionCheckEnabled, err := versioncheck.Enabled()
+	if err != nil {
+		return nil, err
+	}
+	if !versionCheckEnabled {
 		params.rt.EnableVersionCheck = false
 	}
 

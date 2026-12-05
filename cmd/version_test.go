@@ -60,6 +60,7 @@ func TestGenerateCmdOutputWithCheckFlagNoError(t *testing.T) {
 	baseURL, teardown := getTestServer(resp, http.StatusOK)
 	defer teardown()
 
+	t.Setenv("OPA_VERSION_CHECK_ENABLED", "1")
 	t.Setenv("OPA_VERSION_CHECK_SERVICE_URL", baseURL)
 
 	var stdout bytes.Buffer
