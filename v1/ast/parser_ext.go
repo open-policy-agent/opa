@@ -497,6 +497,53 @@ func ParseModuleWithOpts(filename, input string, popts ParserOptions) (*Module, 
 	return mod, err
 }
 
+// dropRuleLocations drops the locations of the terms of a rule chain parsed,
+// which dropLocations drops at module end: per chain, a module's parse holds a
+// chain's locations, not all parsed so far. The rules' and heads' locations
+// stay: source keys and annotation attachment need them.
+func dropRuleLocations(rules []*Rule) {
+	vis := NewGenericVisitor(func(x any) bool {
+		switch x := x.(type) {
+		case *Expr:
+			x.Location = nil
+		case *With:
+			x.Location = nil
+		case *Term:
+			x.Location = nil
+		case *SomeDecl:
+			x.Location = nil
+		case *Every:
+			x.Location = nil
+		case *Not:
+			x.Location = nil
+		case *LogicalAnd:
+			x.Location = nil
+		case *LogicalOr:
+			x.Location = nil
+		}
+		return false
+	})
+	for _, r := range rules {
+		for ; r != nil; r = r.Else {
+			for _, t := range r.Head.Reference {
+				vis.Walk(t)
+			}
+			for _, t := range r.Head.Args {
+				vis.Walk(t)
+			}
+			if r.Head.Key != nil {
+				vis.Walk(r.Head.Key)
+			}
+			if r.Head.Value != nil {
+				vis.Walk(r.Head.Value)
+			}
+			for _, e := range r.Body {
+				vis.Walk(e)
+			}
+		}
+	}
+}
+
 func dropLocations(mod *Module) {
 	var vis *GenericVisitor
 	vis = NewGenericVisitor(func(x any) bool {

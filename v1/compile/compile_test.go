@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/open-policy-agent/opa/internal/compiledrules"
 	"github.com/open-policy-agent/opa/internal/debug"
 	"github.com/open-policy-agent/opa/internal/file/archive"
 	"github.com/open-policy-agent/opa/internal/ref"
@@ -4617,5 +4618,82 @@ func TestPruneAnnotationsAndCommentsWithoutLocations(t *testing.T) {
 	}
 	if len(comments) != len(mod.Comments) {
 		t.Errorf("comments: %v", comments)
+	}
+}
+
+// Compiling the rule sets is what checks the policies then.
+func TestCompilerBuildCompiledRulesChecks(t *testing.T) {
+	files := map[string]string{
+		".manifest":  `{"compiled": true}`,
+		"authz.rego": "package authz\n\nallow if input.x == 1\n\nbad if count(1)\n",
+	}
+	test.WithTempFS(files, func(root string) {
+		err := New().WithRegoVersion(ast.RegoV1).WithPaths(root).WithAsBundle(true).
+			WithOutput(bytes.NewBuffer(nil)).Build(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "rego_type_error") {
+			t.Fatalf("expected a type error, got %v", err)
+		}
+	})
+}
+
+func TestCompilerBuildCompiledRules(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("package authz\n\n")
+	for i := range 10 { // the fewest rules a rule set is compiled with
+		fmt.Fprintf(&src, "allow if input.user == \"user-%d\"\n", i)
+	}
+	for _, tc := range []struct {
+		generated, enabled bool
+		options            bool // set by options rather than in the manifest, not as a bundle
+	}{
+		{generated: true, enabled: true},
+		{enabled: true},
+		{generated: true},
+		{generated: true, enabled: true, options: true},
+		{enabled: true, options: true},
+	} {
+		t.Run(fmt.Sprintf("generated=%v,compiled=%v,options=%v", tc.generated, tc.enabled, tc.options), func(t *testing.T) {
+			files := map[string]string{"authz.rego": src.String()}
+			if !tc.options {
+				files[".manifest"] = fmt.Sprintf(`{"generated": %v, "compiled": %v}`, tc.generated, tc.enabled)
+			}
+			test.WithTempFS(files, func(root string) {
+				buf, dbg := bytes.NewBuffer(nil), bytes.NewBuffer(nil)
+				c := New().WithRegoVersion(ast.RegoV1).WithPaths(root).WithAsBundle(!tc.options).
+					WithOutput(buf).WithDebug(dbg)
+				if tc.options {
+					c = c.WithGenerated(tc.generated).WithCompiledRules(tc.enabled)
+				}
+				err := c.Build(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := bundle.NewReader(buf).WithCompiledRules().Read()
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The reader leaves the rules of compiled rule sets out.
+				if parsed := len(b.Modules[0].Parsed.Rules); (parsed == 0) != tc.enabled {
+					t.Fatalf("expected compiled rules to be used: %v, got %d parsed rules", tc.enabled, parsed)
+				}
+				if !tc.enabled {
+					return
+				}
+				_, sets, err := compiledrules.Read(b.CompiledRules, func(string) []byte { return b.Modules[0].Raw })
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, err := sets[0].Rules.Rule(3)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.generated && r.Location != nil || !tc.generated && (r.Location == nil || r.Location.Row != 6 || r.Location.File != b.Modules[0].Path) {
+					t.Errorf("expected a location: %v, got %v", !tc.generated, r.Location)
+				}
+				if logged := strings.Contains(dbg.String(), "compiled rules: compiling data.authz.allow (10 rules)"); logged != tc.enabled {
+					t.Errorf("expected the rule set to be logged: %v, got %q", tc.enabled, dbg.String())
+				}
+			})
+		})
 	}
 }

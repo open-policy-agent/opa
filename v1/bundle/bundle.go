@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -27,6 +26,7 @@ import (
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/open-policy-agent/opa/internal/compiledrules"
 	"github.com/open-policy-agent/opa/internal/file/archive"
 	"github.com/open-policy-agent/opa/internal/merge"
 	"github.com/open-policy-agent/opa/v1/ast"
@@ -47,6 +47,7 @@ const (
 	ManifestExt           = ".manifest"
 	ManifestProtoExt      = ".manifest.pb"
 	signaturesFilename    = ".signatures.json"
+	compiledRulesFile     = "compiled_rules.bin"
 	patchFile             = "patch.json"
 	dataFile              = "data.json"
 	yamlDataFile          = "data.yaml"
@@ -59,6 +60,12 @@ const (
 	// Deprecated: OPA now expects the exact filename ".signatures.json".
 	// Use IsSignaturesFile to detect it.
 	SignaturesFile = "signatures.json"
+)
+
+// What a Reader reports in its metrics of the compiled rule sets it uses.
+const (
+	metricCompiledRuleSets = "rego_compiled_rule_sets"
+	metricCompiledRules    = "rego_compiled_rules"
 )
 
 var (
@@ -77,10 +84,31 @@ type Bundle struct {
 	Patch       Patch
 	Etag        string
 	Raw         []Raw
+	// CompiledRules holds rule sets of the bundle compiled, see CompileRules.
+	// It is /compiled_rules.bin in the bundle. Experimental.
+	CompiledRules []byte
 
 	lazyLoadingMode bool
 	sizeLimitBytes  int64
 	manifestProto   bool
+	// compiled is what a Reader made of the bundle's compiled rule sets.
+	compiled *compiledState
+}
+
+// compiledState is what a Reader made of a bundle's compiled rule sets.
+type compiledState struct {
+	sets []*ast.LazyRuleSet
+	// unused is why the Reader didn't use CompiledRules.
+	unused error
+}
+
+// CompiledRulesUnused returns why a Reader with compiled rules compiled the
+// bundle's policies from source instead, nil if it didn't. Experimental.
+func (b *Bundle) CompiledRulesUnused() error {
+	if b.compiled == nil {
+		return nil
+	}
+	return b.compiled.unused
 }
 
 // SetManifestProto configures the bundle to serialize its manifest as
@@ -166,8 +194,11 @@ type Manifest struct {
 	// This allows individual files to override the global Rego version specified by RegoVersion.
 	FileRegoVersions map[string]int `json:"file_rego_versions,omitempty"`
 	// Generated marks the bundle's policies as generated code, parsed without locations.
-	Generated bool           `json:"generated,omitempty"`
-	Metadata  map[string]any `json:"metadata,omitempty"`
+	Generated bool `json:"generated,omitempty"`
+	// Compiled makes opa build compile the bundle's large rule sets into it, see
+	// Bundle.CompileRules. Experimental.
+	Compiled bool           `json:"compiled,omitempty"`
+	Metadata map[string]any `json:"metadata,omitempty"`
 
 	compiledFileRegoVersions []fileRegoVersion
 }
@@ -213,7 +244,7 @@ func (m Manifest) Equal(other Manifest) bool {
 	m.Init()
 	other.Init()
 
-	if m.Revision != other.Revision || m.Generated != other.Generated {
+	if m.Revision != other.Revision || m.Generated != other.Generated || m.Compiled != other.Compiled {
 		return false
 	}
 
@@ -528,6 +559,44 @@ type Reader struct {
 	persist               bool
 	regoVersion           ast.RegoVersion
 	followSymlinks        bool
+	compiledRules         bool // see WithCompiledRules
+}
+
+type moduleParser = compiledrules.ParseFunc
+
+// parseModules parses modules in place, each with popts and the rego version b
+// gives its file.
+func parseModules(modules []ModuleFile, popts ast.ParserOptions, b *Bundle, parse moduleParser) error {
+	opts := make([]ast.ParserOptions, len(modules))
+	for i, mf := range modules {
+		opts[i] = popts
+		if regoVersion, err := b.RegoVersionForFile(mf.RelativePath, popts.EffectiveRegoVersion()); err != nil {
+			return err
+		} else if regoVersion != ast.RegoUndefined {
+			// We don't expect ast.RegoUndefined here, but don't override
+			// configured rego-version if we do just to be extra protective
+			opts[i].RegoVersion = regoVersion
+		}
+	}
+
+	// Each module holds what parsing allocates until it's done, so parsing them
+	// all at once holds that for every module at the same time.
+	g := &errgroup.Group{}
+	g.SetLimit(runtime.GOMAXPROCS(0))
+	for i := range modules {
+		g.Go(func() (err error) {
+			mf := modules[i]
+			if mf.Parsed, err = parse(mf.Path, mf.Raw, opts[i]); err == nil {
+				modules[i] = mf
+			}
+			return err
+		})
+	}
+	return g.Wait()
+}
+
+func parseModule(path string, raw []byte, opts ast.ParserOptions) (*ast.Module, error) {
+	return ast.ParseModuleWithOpts(path, util.ByteSliceToString(raw), opts)
 }
 
 func generatedParserOptions(popts ast.ParserOptions) ast.ParserOptions {
@@ -757,6 +826,8 @@ func (r *Reader) Read() (Bundle, error) {
 				Path: path,
 				Raw:  buf.Bytes(),
 			})
+		} else if path == "/"+compiledRulesFile {
+			bundle.CompiledRules = buf.Bytes()
 		} else if base == PlanFile || base == PlanProtoFile {
 			bundle.PlanModules = append(bundle.PlanModules, PlanModuleFile{
 				URL:  f.URL(),
@@ -842,31 +913,33 @@ func (r *Reader) Read() (Bundle, error) {
 		popts = generatedParserOptions(popts)
 	}
 
-	// Each module holds what parsing allocates until it's done, so parsing them
-	// all at once holds that for every module at the same time.
-	g := &errgroup.Group{}
-	g.SetLimit(runtime.GOMAXPROCS(0))
-	r.metrics.Timer(metrics.RegoModuleParse).Start()
-
-	for i, mf := range modules {
-		mpopts := popts
-		if regoVersion, err := bundle.RegoVersionForFile(mf.RelativePath, popts.EffectiveRegoVersion()); err != nil {
-			return *bundle, err
-		} else if regoVersion != ast.RegoUndefined {
-			// We don't expect ast.RegoUndefined here, but don't override
-			// configured rego-version if we do just to be extra protective
-			mpopts.RegoVersion = regoVersion
+	parse := parseModule
+	var compiled *compiledrules.Use
+	if r.compiledRules && len(bundle.CompiledRules) > 0 {
+		var unusable error
+		if compiled, unusable = compiledrules.Usable(bundle.CompiledRules, moduleSources(modules)); unusable != nil {
+			bundle.compiled = &compiledState{unused: unusable}
+		} else {
+			parse = compiled.Parser(parseModule)
 		}
-
-		g.Go(func() (err error) {
-			if mf.Parsed, err = ast.ParseModuleWithOpts(mf.Path, util.ByteSliceToString(mf.Raw), mpopts); err == nil {
-				modules[i] = mf
-			}
-			return err
-		})
 	}
 
-	err = g.Wait()
+	r.metrics.Timer(metrics.RegoModuleParse).Start()
+	err = parseModules(modules, popts, bundle, parse)
+	if err == nil && compiled != nil {
+		if compiled.Complete() {
+			bundle.compiled = &compiledState{sets: compiled.Sets}
+			rules := 0
+			for _, s := range compiled.Sets {
+				rules += s.Rules.Len()
+			}
+			r.metrics.Counter(metricCompiledRuleSets).Add(uint64(len(compiled.Sets)))
+			r.metrics.Counter(metricCompiledRules).Add(uint64(rules))
+		} else {
+			bundle.compiled = &compiledState{unused: compiledrules.ErrIncomplete}
+			err = parseModules(modules, popts, bundle, parseModule)
+		}
+	}
 	r.metrics.Timer(metrics.RegoModuleParse).Stop()
 	if err != nil {
 		return empty, err
@@ -1056,6 +1129,10 @@ func (w *Writer) Write(bundle Bundle) error {
 			return err
 		}
 
+		if err := writeCompiledRules(tw, bundle); err != nil {
+			return err
+		}
+
 		if err := writeSignatures(tw, bundle); err != nil {
 			return err
 		}
@@ -1105,6 +1182,13 @@ func (w *Writer) writeWasm(tw *archive.TarGzWriter, bundle Bundle) error {
 	}
 
 	return tw.WriteFile(util.WithPrefix(WasmFile, "/"), bundle.Wasm)
+}
+
+func writeCompiledRules(tw *archive.TarGzWriter, bundle Bundle) error {
+	if len(bundle.CompiledRules) == 0 {
+		return nil
+	}
+	return tw.WriteFile("/"+compiledRulesFile, bundle.CompiledRules)
 }
 
 func (w *Writer) writePlan(tw *archive.TarGzWriter, bundle Bundle) error {
@@ -1165,6 +1249,14 @@ func hashBundleFiles(hash SignatureHasher, b *Bundle, useModulePath bool) ([]Fil
 			name = wasmModule.Path
 		}
 		files = append(files, NewFile(strings.TrimPrefix(filepath.ToSlash(name), "/"), hex.EncodeToString(bs), defaultHashingAlg))
+	}
+
+	if len(b.CompiledRules) != 0 {
+		bs, err := hash.HashFile(b.CompiledRules)
+		if err != nil {
+			return files, err
+		}
+		files = append(files, NewFile(compiledRulesFile, hex.EncodeToString(bs), defaultHashingAlg))
 	}
 
 	for _, planmodule := range b.PlanModules {
@@ -1478,7 +1570,7 @@ func (b Bundle) Equal(other Bundle) bool {
 		return false
 	}
 
-	return bytes.Equal(b.Wasm, other.Wasm)
+	return bytes.Equal(b.Wasm, other.Wasm) && bytes.Equal(b.CompiledRules, other.CompiledRules)
 }
 
 // Copy returns a deep copy of the bundle.
@@ -1500,6 +1592,8 @@ func (b Bundle) Copy() Bundle {
 
 	// Copy manifest.
 	b.Manifest = b.Manifest.Copy()
+
+	b.CompiledRules = slices.Clone(b.CompiledRules)
 
 	return b
 }
@@ -1632,9 +1726,11 @@ func MergeWithRegoVersion(bundles []*Bundle, regoVersion ast.RegoVersion, usePat
 
 	result := &Bundle{}
 	result.Manifest.Generated = true
+	result.Manifest.Compiled = true
 
 	for _, b := range bundles {
 		result.Manifest.Generated = result.Manifest.Generated && b.Manifest.Generated
+		result.Manifest.Compiled = result.Manifest.Compiled && b.Manifest.Compiled
 		if b.Manifest.Roots == nil {
 			return nil, errors.New("bundle manifest not initialized")
 		}
@@ -1845,14 +1941,7 @@ func dfs(value any, path string, fn func(string, any) (bool, error)) error {
 }
 
 func modulePathWithPrefix(bundleName string, modulePath string) string {
-	// Bundle names are sometimes just file paths, some of which
-	// are full urls (file:///foo/). Parse these and only use the path.
-	parsed, err := url.Parse(bundleName)
-	if err == nil {
-		return path.Join(parsed.Host, parsed.Path, modulePath)
-	}
-
-	return path.Join(bundleName, modulePath)
+	return compiledrules.PolicyID(bundleName, modulePath)
 }
 
 // IsStructuredDoc checks if the file name equals a structured file extension ex. ".json".

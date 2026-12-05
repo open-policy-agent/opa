@@ -32,6 +32,7 @@ type typeChecker struct {
 	allowNet            []string
 	input               types.Type
 	allowUndefinedFuncs bool
+	externalFunc        func(Ref) bool
 	schemaTypes         map[string]types.Type
 	dependentsResolver  dependentsResolver
 	withTrees           map[string]*typeTreeNode
@@ -78,6 +79,7 @@ func (tc *typeChecker) copy() *typeChecker {
 		WithAllowNet(tc.allowNet).
 		WithInputType(tc.input).
 		WithAllowUndefinedFunctionCalls(tc.allowUndefinedFuncs).
+		WithExternalFunctions(tc.externalFunc).
 		WithBuiltins(tc.builtins).
 		WithDependentsResolver(tc.dependentsResolver).
 		WithRequiredCapabilities(tc.required)
@@ -149,6 +151,13 @@ func (tc *typeChecker) WithInputType(tpe types.Type) *typeChecker {
 // Additionally, the 'CheckUndefinedFuncs' and 'CheckSafetyRuleBodies' compiler stages are skipped.
 func (tc *typeChecker) WithAllowUndefinedFunctionCalls(allow bool) *typeChecker {
 	tc.allowUndefinedFuncs = allow
+	return tc
+}
+
+// WithExternalFunctions sets the type checker to allow calls to functions
+// defined outside the modules compiled, see Compiler.WithExternalFunctionCalls.
+func (tc *typeChecker) WithExternalFunctions(external func(Ref) bool) *typeChecker {
+	tc.externalFunc = external
 	return tc
 }
 
@@ -352,7 +361,7 @@ func (tc *typeChecker) checkRule(env *TypeEnv, as *AnnotationSet, rule *Rule) {
 		}
 
 		result := cpy.GetByValue(rule.Head.Value.Value)
-		if result == nil && tc.allowUndefinedFuncs {
+		if result == nil && (tc.allowUndefinedFuncs || tc.externalFunc != nil) {
 			// The value is only unknown because it came out of a call to an
 			// undefined function. Recording a function type without a result
 			// would make callers look like they pass one argument too many, so
@@ -528,7 +537,7 @@ func (tc *typeChecker) checkExprBuiltin(env *TypeEnv, expr *Expr) *Error {
 	tpe := env.GetByRef(name)
 
 	if tpe == nil {
-		if tc.allowUndefinedFuncs {
+		if tc.allowUndefinedFuncs || tc.externalFunc != nil && tc.externalFunc(name) {
 			return nil
 		}
 		return NewError(TypeErr, expr.Location, "undefined function %v", name)
