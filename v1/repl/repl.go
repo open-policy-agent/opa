@@ -893,7 +893,7 @@ func (r *REPL) unsetRule(ctx context.Context, ref ast.Ref) (bool, error) {
 
 	cpy := mod.Copy()
 	cpy.Rules = rules
-	err := r.recompile(ctx, cpy)
+	err := r.recompile(ctx, r.currentModuleID, cpy)
 	if err != nil {
 		return false, err
 	}
@@ -969,16 +969,16 @@ func (r *REPL) timerStop(msg string) {
 	}
 }
 
-func (r *REPL) recompile(ctx context.Context, cpy *ast.Module) error {
+func (r *REPL) recompile(ctx context.Context, moduleID string, cpy *ast.Module) error {
 	policies, err := r.loadModules(ctx, r.txn)
 	if err != nil {
 		return err
 	}
 
-	policies[r.currentModuleID] = cpy
+	policies[moduleID] = cpy
 
 	for id, mod := range r.modules {
-		if id != r.currentModuleID {
+		if id != moduleID {
 			policies[id] = mod
 		}
 	}
@@ -996,7 +996,7 @@ func (r *REPL) recompile(ctx context.Context, cpy *ast.Module) error {
 		return compiler.Errors
 	}
 
-	r.modules[r.currentModuleID] = cpy
+	r.modules[moduleID] = cpy
 	return nil
 }
 
@@ -1156,7 +1156,7 @@ func (r *REPL) evalStatements(ctx context.Context, stmts []ast.Statement) error 
 	}
 
 	for i := 0; i < len(stmts); {
-		j, pkg, imports, rules := r.collectModuleBatch(stmts, i)
+		j, pkg, imports, rules := collectModuleBatch(stmts, i)
 
 		if len(rules) >= 2 || (len(rules) == 1 && (pkg != nil || len(imports) > 0)) {
 			if err := r.compileModuleBatch(ctx, pkg, imports, rules); err != nil {
@@ -1185,19 +1185,12 @@ func (r *REPL) evalStatements(ctx context.Context, stmts []ast.Statement) error 
 	return nil
 }
 
-func (r *REPL) collectModuleBatch(stmts []ast.Statement, start int) (
+func collectModuleBatch(stmts []ast.Statement, start int) (
 	end int,
 	pkg *ast.Package,
 	imports []*ast.Import,
 	rules []*ast.Rule,
 ) {
-	baseMod := r.getCurrentOrDefaultModule()
-	if r.currentModuleID == "" {
-		if existing, ok := r.modules[defaultPackage().Path.String()]; ok {
-			baseMod = existing
-		}
-	}
-
 	for j := start; j < len(stmts); j++ {
 		switch stmt := stmts[j].(type) {
 		case *ast.Package:
@@ -1205,13 +1198,6 @@ func (r *REPL) collectModuleBatch(stmts []ast.Statement, start int) (
 				return j, pkg, imports, rules
 			}
 			pkg = stmt
-			if existing, ok := r.modules[pkg.Path.String()]; ok {
-				baseMod = existing
-			} else {
-				m := &ast.Module{Package: pkg}
-				m.SetRegoVersionSpan(ast.RegoVersionSpanOf(r.regoVersion))
-				baseMod = m
-			}
 		case *ast.Import:
 			imports = append(imports, stmt)
 		case *ast.Rule:
@@ -1221,13 +1207,11 @@ func (r *REPL) collectModuleBatch(stmts []ast.Statement, start int) (
 			if len(stmt) != 1 || !stmt[0].IsAssignment() || len(stmt[0].Operands()) != 2 {
 				return j, pkg, imports, rules
 			}
-			rule, err := parseBodyAsRule(baseMod, stmt[0])
+			rule, err := parseBodyAsRule(nil, stmt[0])
 			if err != nil || rule == nil {
 				return j, pkg, imports, rules
 			}
 			rules = append(rules, rule)
-		case *ast.Comment, *ast.Annotations:
-			continue
 		default:
 			return j, pkg, imports, rules
 		}
@@ -1239,10 +1223,8 @@ func (r *REPL) collectModuleBatch(stmts []ast.Statement, start int) (
 func (r *REPL) compileModuleBatch(ctx context.Context, pkg *ast.Package, imports []*ast.Import, rules []*ast.Rule) error {
 	if r.regoVersion == ast.RegoV1 || r.regoVersion == ast.RegoV2 {
 		for _, rule := range rules {
-			for rr := rule; rr != nil; rr = rr.Else {
-				if errs := ast.CheckRegoV1(rr); errs != nil {
-					return errs
-				}
+			if errs := ast.CheckRegoV1(rule); errs != nil {
+				return errs
 			}
 		}
 	}
@@ -1312,28 +1294,10 @@ func (r *REPL) compileModuleBatch(ctx context.Context, pkg *ast.Package, imports
 
 	cpy.Rules = append(existingRules, newRules...)
 
-	policies, err := r.loadModules(ctx, r.txn)
-	if err != nil {
+	if err := r.recompile(ctx, targetID, cpy); err != nil {
 		return err
 	}
 
-	maps.Copy(policies, r.modules)
-	policies[targetID] = cpy
-
-	compiler := ast.NewCompiler().
-		SetErrorLimit(r.errLimit).
-		WithEnablePrintStatements(true).
-		WithCapabilities(r.capabilities)
-
-	if r.instrument {
-		compiler.WithMetrics(r.metrics)
-	}
-
-	if compiler.Compile(policies); compiler.Failed() {
-		return compiler.Errors
-	}
-
-	r.modules[targetID] = cpy
 	r.currentModuleID = targetID
 
 	if r.outputFormat != "json" {

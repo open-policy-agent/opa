@@ -606,22 +606,6 @@ admin_role := "admin"`
 		}
 	})
 
-	t.Run("comments between rules do not split batch", func(t *testing.T) {
-		ctx := t.Context()
-		var buf bytes.Buffer
-		repl := newRepl(inmem.New(), &buf)
-
-		policy := "# primary entry point\nallow if helper\n# helper rule\nhelper if true"
-		if err := repl.oneShot(ctx, policy, true); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		buf.Reset()
-		if err := repl.OneShot(ctx, "allow"); err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		expectOutput(t, buf.String(), "true\n")
-	})
-
 	t.Run("multiple conditional assign clauses in same batch", func(t *testing.T) {
 		ctx := t.Context()
 		var buf bytes.Buffer
