@@ -1031,6 +1031,35 @@ func TestBundleLazyLoadingMode(t *testing.T) {
 	}
 }
 
+func TestAsBundleWithSizeLimit(t *testing.T) {
+	bundleFile := filepath.Join(t.TempDir(), "bundle.tar.gz")
+
+	f, err := os.Create(bundleFile)
+	if err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	b := bundle.Bundle{
+		Data: map[string]any{"a": strings.Repeat("x", 100)},
+	}
+
+	if err := bundle.Write(f, b); err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	if _, err := NewFileLoader().AsBundle(bundleFile); err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	_, err = NewFileLoader().WithSizeLimitBytes(10).AsBundle(bundleFile)
+	if err == nil || !strings.Contains(err.Error(), "exceeds configured size_limit_bytes") {
+		t.Fatalf("expected size limit error, got %v", err)
+	}
+}
+
 func TestCheckForUNCPath(t *testing.T) {
 	cases := []struct {
 		input   string
