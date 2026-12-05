@@ -2652,18 +2652,30 @@ func validateUnknowns(unknowns []*ast.Term) error {
 		switch v := u.Value.(type) {
 		case ast.Var:
 		case ast.Ref:
-			if len(v) == 0 {
-				return fmt.Errorf("illegal unknown %v: empty ref", u)
-			}
-			if _, ok := v[0].Value.(ast.Var); !ok {
-				return fmt.Errorf("illegal unknown %v: ref must start with a variable", u)
-			}
-			if !v.IsGround() {
-				return fmt.Errorf("illegal unknown %v: refs containing wildcards or variables are not supported", u)
+			if err := validateUnknownRef(v); err != nil {
+				return err
 			}
 		default:
 			return fmt.Errorf("illegal unknown %v: expected var or ref", u)
 		}
+	}
+	return nil
+}
+
+// validateUnknownRef rejects refs that the save set cannot match: empty refs,
+// refs not starting with a variable, and refs with non-constant operands
+// (wildcards, variables, nested refs, calls). IsGround is not enough here
+// because it ignores the head of nested refs; Dynamic runs IsConstant on the
+// tail and catches those.
+func validateUnknownRef(v ast.Ref) error {
+	if len(v) == 0 {
+		return fmt.Errorf("illegal unknown %v: empty ref", v)
+	}
+	if _, ok := v[0].Value.(ast.Var); !ok {
+		return fmt.Errorf("illegal unknown %v: ref must start with a variable", v)
+	}
+	if i := v.Dynamic(); i >= 0 {
+		return fmt.Errorf("illegal unknown %v: refs must be ground (did you mean %v?)", v, v[:i])
 	}
 	return nil
 }

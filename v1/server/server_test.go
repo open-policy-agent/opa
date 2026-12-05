@@ -1199,7 +1199,15 @@ func TestCompileV1(t *testing.T) {
 		},
 		{
 			note: "error: bad unknown",
-			trs:  []tr{{http.MethodPost, "/compile", `{"unknowns": ["input."], "query": "true"}`, 400, ""}},
+			trs:  []tr{{http.MethodPost, "/compile", `{"unknowns": ["input."], "query": "true"}`, 400, ``}},
+		},
+		{
+			note: "error: non-ground unknown",
+			trs:  []tr{{http.MethodPost, "/compile", `{"unknowns": ["input.x[_]"], "query": "true"}`, 400, ``}},
+		},
+		{
+			note: "error: unknown ref with non-var head",
+			trs:  []tr{{http.MethodPost, "/compile", `{"unknowns": ["[1][0]"], "query": "true"}`, 400, ``}},
 		},
 	}
 

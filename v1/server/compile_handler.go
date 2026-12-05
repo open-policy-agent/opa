@@ -545,6 +545,9 @@ func readInputCompileFiltersV1(comp *ast.Compiler, request CompileFiltersRequest
 			if err != nil {
 				return nil, nil, types.NewErrorV1(types.CodeInvalidParameter, "error(s) occurred while parsing unknowns: %v", err)
 			}
+			if err := validateUnknownRef(unknowns[i]); err != nil {
+				return nil, nil, types.NewErrorV1(types.CodeInvalidParameter, "%v", err)
+			}
 		}
 	}
 

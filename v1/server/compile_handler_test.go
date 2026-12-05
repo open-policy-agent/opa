@@ -306,6 +306,48 @@ include if input.fruits.name == "apple"
 	}
 }
 
+func TestCompileHandlerIllegalUnknowns(t *testing.T) {
+	t.Parallel()
+
+	rego := `package filters
+import rego.v1
+include if input.fruits.name == "apple"
+`
+
+	for _, tc := range []struct {
+		note    string
+		unknown string
+	}{
+		{note: "wildcard in ref position", unknown: "input.fruits[_]"},
+		{note: "variable in ref position", unknown: "input.fruits[i]"},
+		{note: "nested ref operand", unknown: "input.fruits[data.x]"},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			payload := map[string]any{
+				"input":    map[string]any{},
+				"unknowns": []string{tc.unknown},
+			}
+			jsonData, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatalf("marshal payload: %v", err)
+			}
+
+			f := setup(t, rego, nil)
+
+			req, err := http.NewRequest("POST", "/v1/compile/filters/include", bytes.NewBuffer(jsonData))
+			if err != nil {
+				t.Fatalf("create request: %v", err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/vnd.opa.ucast.prisma+json")
+
+			if err := f.executeRequest(req, http.StatusBadRequest, ""); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestCompileHandlerMetrics(t *testing.T) {
 	t.Parallel()
 	var roles map[string]any

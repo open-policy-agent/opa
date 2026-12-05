@@ -1799,7 +1799,7 @@ p if input.x[0].a == 1`
 		{
 			note:     "wildcard in ref position",
 			unknowns: []string{"input.x[_]"},
-			expErr:   "illegal unknown input.x[_]",
+			expErr:   "illegal unknown input.x[_]: refs must be ground (did you mean input.x?)",
 		},
 		{
 			note:     "variable in ref position",
@@ -1810,6 +1810,26 @@ p if input.x[0].a == 1`
 			note:     "wildcard deep in ref",
 			unknowns: []string{"input.x[0].a[_].b"},
 			expErr:   "illegal unknown input.x[0].a[_].b",
+		},
+		{
+			note:     "nested ref operand",
+			unknowns: []string{"input[x.y]"},
+			expErr:   "illegal unknown input[x.y]: refs must be ground (did you mean input?)",
+		},
+		{
+			note:     "nested data ref operand",
+			unknowns: []string{"input[data.x]"},
+			expErr:   "illegal unknown input[data.x]: refs must be ground (did you mean input?)",
+		},
+		{
+			note:     "nested ref with input head",
+			unknowns: []string{"input[input.y]"},
+			expErr:   "illegal unknown input[input.y]: refs must be ground (did you mean input?)",
+		},
+		{
+			note:     "call operand",
+			unknowns: []string{"input[f(1)]"},
+			expErr:   "illegal unknown input[f(1)]: refs must be ground (did you mean input?)",
 		},
 		{
 			note:     "string instead of ref",
@@ -1883,6 +1903,19 @@ p if input.x[0].a == 1`
 		}
 		if len(pq.Queries) == 0 {
 			t.Fatal("expected at least one residual query")
+		}
+	})
+
+	t.Run("var unknowns still accepted", func(t *testing.T) {
+		pq, err := New(
+			Query("x = 1"),
+			ParsedUnknowns([]*ast.Term{ast.VarTerm("x")}),
+		).Partial(t.Context())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(pq.Queries) != 1 || pq.Queries[0].String() != "x = 1" {
+			t.Fatalf("expected residual x = 1, got: %v", pq.Queries)
 		}
 	})
 }
