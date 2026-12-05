@@ -307,16 +307,8 @@ func (tc *typeChecker) checkRule(env *TypeEnv, as *AnnotationSet, rule *Rule) {
 			continue
 		}
 
-		prefixRef, t := getPrefix(env, ref)
-		if t == nil || len(prefixRef) == len(ref) {
-			env.tree.Put(ref, refType)
-		} else {
-			newType, err := override(ref[len(prefixRef):], t, refType, rule)
-			if err != nil {
-				tc.err(err)
-				continue
-			}
-			env.tree.Put(prefixRef, newType)
+		if err := putSchemaType(env, ref, refType, rule); err != nil {
+			tc.err(err)
 		}
 	}
 
@@ -1692,21 +1684,61 @@ func getArgTypes(env *TypeEnv, args []*Term) (pre []types.Type) {
 	return pre
 }
 
-// getPrefix returns the shortest prefix of ref that exists in env
-func getPrefix(env *TypeEnv, ref Ref) (Ref, types.Type) {
-	if len(ref) == 1 {
-		t := env.GetByRef(ref)
-		if t != nil {
-			return ref, t
-		}
+// putSchemaType puts tpe, the type of a schema, at ref in the tree of env, which
+// wraps the environment a rule is checked in. If ref is within the type of a
+// document, that type is overridden at ref.
+//
+// The nodes of the enclosing tree along ref are copied into env's, so that
+// documents next to ref keep their types without them having to be computed:
+// for data, that would be the types of all rules.
+func putSchemaType(env *TypeEnv, ref Ref, tpe types.Type, rule *Rule) *Error {
+	root := env.tree.Child(ref[0].Value)
+	for e := env.next; root == nil && e != nil; e = e.next {
+		root = e.tree.Child(ref[0].Value)
 	}
-	for i := 1; i < len(ref); i++ {
-		t := env.GetByRef(ref[:i])
-		if t != nil {
-			return ref[:i], t
+
+	if root == nil {
+		if len(ref) > 1 && RootDocumentNames.Contains(ref[0]) {
+			// Nothing else is known about the root document.
+			obj, err := getObjectType(ref[1:], tpe, rule, dynamicAnyAny)
+			if err != nil {
+				return err
+			}
+			env.tree.Put(ref[:1], obj)
+			return nil
 		}
+		env.tree.Put(ref, tpe)
+		return nil
 	}
-	return nil, nil
+
+	parent, node := env.tree, root
+	for i := range ref {
+		switch {
+		case i == len(ref)-1:
+			parent.putChild(&typeTreeNode{key: ref[i].Value, value: tpe})
+			return nil
+		case node == nil:
+			parent.Put(ref[i:], tpe)
+			return nil
+		case node.Leaf():
+			newType, err := override(ref[i+1:], node.Value(), tpe, rule)
+			if err != nil {
+				return err
+			}
+			parent.putChild(&typeTreeNode{key: ref[i].Value, value: newType})
+			return nil
+		}
+
+		cpy := &typeTreeNode{key: node.key}
+		node.Children().Iter(func(_ Value, child *typeTreeNode) bool {
+			cpy.putChild(child)
+			return false
+		})
+		parent.putChild(cpy)
+		parent, node = cpy, node.Child(ref[i+1].Value)
+	}
+
+	return nil
 }
 
 var dynamicAnyAny = types.NewDynamicProperty(types.A, types.A)
