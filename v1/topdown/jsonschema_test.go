@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/topdown/cache"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/util/test"
 )
 
 func TestAstValueToJSONSchemaLoader(t *testing.T) {
@@ -633,4 +635,55 @@ func TestBuiltinJSONSchemaAllowNet(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuiltinJSONSchemaDeniesFileReferences(t *testing.T) {
+	t.Parallel()
+
+	// The referenced schema accepts a string. A successful load would make
+	// both built-ins succeed for the document below; denial must fail first.
+	root := test.TempDirOf(t, "schema.json", `{"type": "string"}`)
+	filename := filepath.Join(root, "schema.json")
+	fileSchema := ast.String(fmt.Sprintf(`{"$ref": %q}`, "file://"+filepath.ToSlash(filename)))
+	document := ast.String(`"ok"`)
+
+	t.Run("json.match_schema", func(t *testing.T) {
+		err := builtinJSONMatchSchema(
+			BuiltinContext{},
+			[]*ast.Term{ast.NewTerm(document), ast.NewTerm(fileSchema)},
+			func(*ast.Term) error { return nil },
+		)
+		if err == nil {
+			t.Fatal("expected file reference to be denied, got no error")
+		}
+		if !strings.Contains(err.Error(), "file reference loading disabled") {
+			t.Fatalf("expected file reference loading to be disabled, got %v", err)
+		}
+	})
+
+	t.Run("json.verify_schema", func(t *testing.T) {
+		var result ast.Value
+		err := builtinJSONSchemaVerify(
+			BuiltinContext{},
+			[]*ast.Term{ast.NewTerm(fileSchema)},
+			func(term *ast.Term) error {
+				result = term.Value
+				return nil
+			},
+		)
+		if err != nil {
+			t.Fatalf("Unexpected error: %s", err)
+		}
+
+		arr, ok := result.(*ast.Array)
+		if !ok {
+			t.Fatalf("Unexpected result type, expected array, got %T", result)
+		}
+		if arr.Elem(0).Value.Compare(ast.Boolean(true)) == 0 {
+			t.Fatalf("expected schema verification to fail, got %s", arr)
+		}
+		if !strings.Contains(arr.Elem(1).String(), "file reference loading disabled") {
+			t.Fatalf("expected file reference loading to be disabled, got %s", arr)
+		}
+	})
 }

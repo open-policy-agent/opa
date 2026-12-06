@@ -2020,6 +2020,9 @@ func compileSchema(goSchema any, allowNet []string) (*gojsonschema.Schema, error
 	var refLoader gojsonschema.JSONLoader
 	sl := gojsonschema.NewSchemaLoader()
 	sl.AllowNet = allowNet
+	// Schemas compiled here come from the policy author (annotations or -s),
+	// so local file references stay available.
+	sl.AllowFilesystem = true
 
 	if goSchema != nil {
 		refLoader = gojsonschema.NewGoLoader(goSchema)

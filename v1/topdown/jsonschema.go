@@ -62,6 +62,9 @@ func newResultTerm(valid bool, data *ast.Term) *ast.Term {
 // outbound requests from wherever OPA happens to be deployed. The query's
 // context comes along so that those fetches are abandoned when evaluation is
 // cancelled.
+//
+// AllowFilesystem is left unset. Its zero value denies file:// references, so
+// a schema taken from input cannot open a local path.
 func newPatternValidatingSchemaLoader(bctx BuiltinContext) *gojsonschema.SchemaLoader {
 	sl := gojsonschema.NewSchemaLoader()
 	sl.ValidatePatterns = true
