@@ -42,6 +42,88 @@ func TestRunBenchmark(t *testing.T) {
 	testRun(t, testRunConfig{bench: true})
 }
 
+func TestRunBenchmarkTestCases(t *testing.T) {
+	if testing.Short() {
+		t.Skip("too slow for testing.Short")
+	}
+
+	files := map[string]string{
+		"/a_test.rego": `package foo
+
+			cases := {"one": 1, "two": 2}
+
+			test_cases[name] if {
+				some name, n in cases
+				n > 0
+			}
+
+			test_nested[x][y] if {
+				some x in ["a", "b"]
+				some y in [1]
+			}
+
+			test_cases_fail[name] if {
+				some name, n in cases
+				n > 1
+			}`,
+	}
+
+	rs, _ := doTestRunWithTmpDir(t, test.TempDir(t, files), testRunConfig{bench: true})
+
+	results := map[string]*tester.Result{}
+	for _, r := range rs {
+		results[r.Name] = r
+	}
+
+	// Each test case of a passing test is benchmarked on its own; the test itself is not.
+	for name, cases := range map[string][][]string{
+		"test_cases":  {{"one"}, {"two"}},
+		"test_nested": {{"a", "1"}, {"b", "1"}},
+	} {
+		r := results[name]
+		if r == nil || !r.Pass() {
+			t.Fatalf("Expected %v to pass, got %v", name, r)
+		}
+		if r.BenchmarkResult != nil {
+			t.Errorf("Expected no BenchmarkResult for %v itself, got %v", name, r.BenchmarkResult)
+		}
+
+		var got [][]string
+		for caseName, sr := range r.SubResults.Iter {
+			if len(sr.SubResults) > 0 {
+				if sr.BenchmarkResult != nil {
+					t.Errorf("Expected no BenchmarkResult for %v %v, got %v", name, caseName, sr.BenchmarkResult)
+				}
+				continue
+			}
+			if sr.BenchmarkResult == nil || sr.BenchmarkResult.N == 0 {
+				t.Errorf("Expected a BenchmarkResult for %v %v, got %v", name, caseName, sr.BenchmarkResult)
+			}
+			got = append(got, caseName)
+		}
+		if fmt.Sprint(got) != fmt.Sprint(cases) {
+			t.Errorf("Expected test cases %v for %v, got %v", cases, name, got)
+		}
+	}
+
+	// A failing test is not benchmarked.
+	r := results["test_cases_fail"]
+	if r == nil || !r.Fail {
+		t.Fatalf("Expected test_cases_fail to fail, got %v", r)
+	}
+	if r.BenchmarkResult != nil {
+		t.Errorf("Expected no BenchmarkResult for test_cases_fail, got %v", r.BenchmarkResult)
+	}
+	for caseName, sr := range r.SubResults.Iter {
+		if sr.BenchmarkResult != nil {
+			t.Errorf("Expected no BenchmarkResult for test_cases_fail %v, got %v", caseName, sr.BenchmarkResult)
+		}
+	}
+	if !r.SubResults["one"].Fail || r.SubResults["two"].Fail {
+		t.Errorf("Expected only test case one of test_cases_fail to fail, got %v", r.SubResults)
+	}
+}
+
 func TestRunWithCoverage(t *testing.T) {
 	cov := cover.New()
 	modules := testRun(t, testRunConfig{coverTracer: cov})
@@ -212,7 +294,8 @@ func validateTestResults(t *testing.T, tests expectedTestResults, rs []*tester.R
 			t.Errorf("Expected %+v for %v but got: %v", exp, k, r)
 		} else {
 			// Test passed
-			if conf.bench && r.BenchmarkResult == nil {
+			// Test cases are benchmarked on their own (see TestRunBenchmarkTestCases).
+			if conf.bench && r.BenchmarkResult == nil && len(r.SubResults) == 0 {
 				t.Errorf("Expected BenchmarkResult for test %v, got nil", k)
 			} else if !conf.bench && r.BenchmarkResult != nil {
 				t.Errorf("Unexpected BenchmarkResult for test %v, expected nil", k)
