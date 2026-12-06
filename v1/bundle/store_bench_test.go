@@ -245,3 +245,58 @@ func BenchmarkActivateReplacing(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkActivateDeltaUpserts(b *testing.B) {
+	// A delta bundle of 20 upserts that each add a member to one large object
+	// in the snapshot. Each iteration aborts, so the snapshot keeps its size.
+	for _, n := range []int{1000, 10000, 100000} {
+		persons := make(map[string]any, n)
+		for i := range n {
+			persons[fmt.Sprintf("person%d", i)] = map[string]any{
+				"related": map[string]any{"relationType": []any{[]any{"validFrom", "validTo"}}},
+			}
+		}
+		data := map[string]any{"list_of_persons": persons}
+
+		for _, shape := range []struct {
+			name   string
+			suffix string
+		}{
+			// The parent of each upsert is the large object.
+			{name: "parent=existing", suffix: ""},
+			// The parent of each upsert is a new member of the large object.
+			{name: "parent=new", suffix: "/related"},
+		} {
+			patches := make([]PatchOperation, 20)
+			for i := range patches {
+				patches[i] = PatchOperation{
+					Op:    "upsert",
+					Path:  fmt.Sprintf("/list_of_persons/new%d%s", i, shape.suffix),
+					Value: map[string]any{"relationType": []any{[]any{"validFrom", "validTo"}}},
+				}
+			}
+			bundles := map[string]*Bundle{"bundle": {
+				Manifest: Manifest{Roots: &[]string{"list_of_persons"}},
+				Patch:    Patch{Data: patches},
+			}}
+
+			for _, readAST := range []bool{false, true} {
+				b.Run(fmt.Sprintf("persons=%d/%s/ast=%v", n, shape.name, readAST), func(b *testing.B) {
+					ctx := b.Context()
+					store := inmem.NewFromObjectWithOpts(data, inmem.OptReturnASTValuesOnRead(readAST))
+					compiler := ast.NewCompiler()
+
+					for b.Loop() {
+						txn := storage.NewTransactionOrDie(ctx, store, storage.WriteParams)
+						err := Activate(&ActivateOpts{Ctx: ctx, Store: store, Txn: txn, Compiler: compiler,
+							Metrics: metrics.NoOp(), Bundles: bundles})
+						store.Abort(ctx, txn)
+						if err != nil {
+							b.Fatal(err)
+						}
+					}
+				})
+			}
+		}
+	}
+}
