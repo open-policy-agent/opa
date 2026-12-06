@@ -48,9 +48,12 @@ var (
 	ErrorTemplateFuncs template.FuncMap
 )
 
-// NewSchema instances a schema using the given JSONLoader
+// NewSchema instances a schema using the given JSONLoader.
+// The caller supplies the loader, so file:// references are permitted.
 func NewSchema(l JSONLoader) (*Schema, error) {
-	return NewSchemaLoader().Compile(l)
+	sl := NewSchemaLoader()
+	sl.AllowFilesystem = true
+	return sl.Compile(l)
 }
 
 // Schema holds a schema
