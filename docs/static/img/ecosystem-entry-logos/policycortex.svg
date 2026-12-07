@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 80" width="240" height="80">
+  <rect x="8" y="14" width="52" height="52" rx="6" fill="#0A0A0A"/>
+  <text x="34" y="48" text-anchor="middle" font-family="Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="#FFFFFF">PC</text>
+  <text x="74" y="49" font-family="Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="#0A0A0A">PolicyCortex</text>
+</svg>
