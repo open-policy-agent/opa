@@ -538,6 +538,57 @@ func TestCompilerCheckRuleHeadRefs(t *testing.T) {
 			),
 		},
 		{
+			note: "invalid: function with var in ref",
+			modules: modules(
+				`package x
+				p.q[r](x) := x if r := "r"`,
+			),
+			err: "rego_type_error: functions cannot have variables, references, or composite values in their rule ref: p.q[r]",
+		},
+		{
+			note: "invalid: function with var in ref (not last position)",
+			modules: modules(
+				`package x
+				p.q[r].s(x) := x if r := "r"`,
+			),
+			err: "rego_type_error: functions cannot have variables, references, or composite values in their rule ref: p.q[r].s",
+		},
+		{
+			note: "invalid: function with wildcard in ref",
+			modules: modules(
+				`package x
+				p.q[_](x) := x`,
+			),
+			err: "rego_type_error: functions cannot have variables, references, or composite values in their rule ref: p.q[_]",
+		},
+		{
+			note: "invalid: function with rule ref in ref",
+			modules: modules(
+				`package x
+				p.q[r](x) := x
+				r := "r"`,
+			),
+			err: "rego_type_error: functions cannot have variables, references, or composite values in their rule ref: p.q[data.x.r]",
+		},
+		{
+			note: "invalid: function with composite in ref",
+			modules: modules(
+				`package x
+				p.q[["r"]](x) := x`,
+			),
+			err: "rego_type_error: functions cannot have variables, references, or composite values in their rule ref: p.q[[\"r\"]]",
+		},
+		{
+			note: "valid: function with scalar keys in ref",
+			modules: modules(
+				`package x
+				p.q[1](x) := x
+				p.r[true](x) := x
+				p.s[null](x) := x
+				p.t["u"](x) := x`,
+			),
+		},
+		{
 			note: "valid: multi-value with var key",
 			modules: modules(
 				`package x
@@ -803,8 +854,8 @@ func TestRuleIndices(t *testing.T) {
 				index := i.(*baseDocEqIndex)
 				for _, expRef := range expIndex {
 					found := false
-					for _, id := range index.root.rules {
-						if index.rules[id].Head.Ref().Equal(expRef) {
+					for _, rule := range index.rules {
+						if rule.Head.Ref().Equal(expRef) {
 							found = true
 							break
 						}
@@ -13934,6 +13985,36 @@ func TestQueryCompilerRewriteTemplateStringsErrors(t *testing.T) {
 
 			if !strings.Contains(err.Error(), tc.expErr) {
 				t.Fatalf("Expected error %v but got: %v", tc.expErr, err)
+			}
+		})
+	}
+}
+
+func TestQueryCompilerRewriteTemplateStringsLogicalOperatorErrors(t *testing.T) {
+	cases := []struct {
+		note   string
+		query  string
+		expErr string
+	}{
+		{
+			note:   "or",
+			query:  `$"{true or true}"`,
+			expErr: "rego_compile_error: unexpected 'or' in template-string expression",
+		},
+		{
+			note:   "and",
+			query:  `$"{true and true}"`,
+			expErr: "rego_compile_error: unexpected 'and' in template-string expression",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.note, func(t *testing.T) {
+			c := NewCompiler().WithDefaultRegoVersion(RegoV2)
+			_, err := c.QueryCompiler().Compile(MustParseBodyWithOpts(tc.query, ParserOptions{RegoVersion: RegoV2}))
+
+			if err == nil || !strings.Contains(err.Error(), tc.expErr) {
+				t.Fatalf("expected error containing %q, got: %v", tc.expErr, err)
 			}
 		})
 	}

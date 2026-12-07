@@ -107,31 +107,59 @@ func Txn(ctx context.Context, store Store, params TransactionParams, f func(Tran
 	return store.Commit(ctx, txn)
 }
 
-// NonEmpty returns a function that tests if a path is non-empty. A
-// path is non-empty if a Read on the path returns a value or a Read
-// on any of the path prefixes returns a non-object value.
+// Exists reports whether a value exists at path. Stores implementing Stater
+// can answer this without reading the value; otherwise a Read is used.
+func Exists(ctx context.Context, store Store, txn Transaction, path Path) (bool, error) {
+	s, _ := store.(Stater)
+	exists, _, err := stat(ctx, store, s, txn, path)
+	return exists, err
+}
+
+// stat reports whether a value exists at path and whether it is an object,
+// using s, the store's Stater, when it is non-nil and a Read otherwise. A
+// NotFound error from either is reported as a missing value with a nil error.
+func stat(ctx context.Context, store Store, s Stater, txn Transaction, path Path) (exists, isObject bool, err error) {
+	if s != nil {
+		exists, isObject, err = s.Stat(ctx, txn, path)
+	} else {
+		var val any
+		val, err = store.Read(ctx, txn, path)
+		exists = err == nil
+		switch val.(type) {
+		case map[string]any, ast.Object:
+			isObject = true
+		}
+	}
+	if err != nil {
+		if IsNotFound(err) {
+			return false, false, nil
+		}
+		return false, false, err
+	}
+	return exists, isObject, nil
+}
+
+// NonEmpty returns a function that tests if a path is non-empty. A path is
+// non-empty if a value exists at the path, or if the longest prefix of the
+// path that exists is not an object. Stores implementing NonEmptyer answer
+// this themselves; otherwise it is answered with Stat or Read.
 func NonEmpty(ctx context.Context, store Store, txn Transaction) func([]string) (bool, error) {
 	if md, ok := store.(NonEmptyer); ok {
 		return md.NonEmpty(ctx, txn)
 	}
+	s, _ := store.(Stater)
 	return func(path []string) (bool, error) {
-		if _, err := store.Read(ctx, txn, Path(path)); err == nil {
-			return true, nil
-		} else if !IsNotFound(err) {
-			return false, err
+		exists, _, err := stat(ctx, store, s, txn, Path(path))
+		if err != nil || exists {
+			return exists, err
 		}
 		for i := len(path) - 1; i > 0; i-- {
-			val, err := store.Read(ctx, txn, Path(path[:i]))
-			if err != nil && !IsNotFound(err) {
+			exists, isObject, err := stat(ctx, store, s, txn, Path(path[:i]))
+			if err != nil {
 				return false, err
-			} else if err == nil {
-				if _, ok := val.(map[string]any); ok {
-					return false, nil
-				}
-				if _, ok := val.(ast.Object); ok {
-					return false, nil
-				}
-				return true, nil
+			}
+			if exists {
+				return !isObject, nil
 			}
 		}
 		return false, nil

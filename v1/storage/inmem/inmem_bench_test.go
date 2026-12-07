@@ -373,6 +373,37 @@ func BenchmarkMakeDirSiblings(b *testing.B) {
 	}
 }
 
+func BenchmarkExistsPendingChildren(b *testing.B) {
+	for _, n := range []int{10, 100, 1000} {
+		b.Run(strconv.Itoa(n)+"_existing", func(b *testing.B) {
+			existing := make(map[string]any, n)
+			for i := range n {
+				existing[strconv.Itoa(i)] = map[string]any{"v": i}
+			}
+			data := map[string]any{"parent": existing}
+
+			for _, target := range AllStores(data) {
+				b.Run(target.name, func(b *testing.B) {
+					ctx := b.Context()
+					txn := storage.NewTransactionOrDie(ctx, target.store, storage.WriteParams)
+					defer target.store.Abort(ctx, txn)
+
+					// Pending writes beneath the parent are what make a Read
+					// of the parent copy it. Only the Exists call is timed.
+					for i := range 20 {
+						p := storage.Path{"parent", "new-" + strconv.Itoa(i)}
+						must(b, target.store.Write(ctx, txn, storage.AddOp, p, map[string]any{}))
+					}
+
+					for b.Loop() {
+						must(b, onlyError(storage.Exists(ctx, target.store, txn, storage.Path{"parent"})))
+					}
+				})
+			}
+		})
+	}
+}
+
 func (t targets) VerifyRead(b *testing.B, path storage.Path, expected any) targets {
 	b.Helper()
 	for _, target := range t {

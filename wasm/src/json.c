@@ -695,7 +695,20 @@ opa_value *opa_json_parse(const char *input, size_t len)
     opa_json_lex ctx;
     opa_json_lex_init(input, len, &ctx);
     int token = opa_json_lex_read(&ctx);
-    return opa_json_parse_token(&ctx, token);
+    opa_value *v = opa_json_parse_token(&ctx, token);
+    if (v == NULL)
+    {
+        return NULL;
+    }
+
+    // Only trailing whitespace may follow a complete value.
+    if (opa_json_lex_read(&ctx) != OPA_JSON_TOKEN_EOF)
+    {
+        opa_value_free(v);
+        return NULL;
+    }
+
+    return v;
 }
 
 OPA_INTERNAL

@@ -214,3 +214,51 @@ func locationIn(v reflect.Value, seen map[uintptr]bool, path string) string {
 	}
 	return ""
 }
+
+func TestParseStatementTypeErrors(t *testing.T) {
+	tests := []struct {
+		note   string
+		parse  func() error
+		expErr string
+	}{
+		{
+			note:   "body got import",
+			parse:  func() error { _, err := ast.ParseBody("import data.foo"); return err },
+			expErr: "expected body but got import",
+		},
+		{
+			note:   "body got package",
+			parse:  func() error { _, err := ast.ParseBody("package foo"); return err },
+			expErr: "expected body but got package",
+		},
+		{
+			note:   "import got package",
+			parse:  func() error { _, err := ast.ParseImports("package foo"); return err },
+			expErr: "expected import but got package",
+		},
+		{
+			note:   "package got import",
+			parse:  func() error { _, err := ast.ParsePackage("import data.foo"); return err },
+			expErr: "expected package but got import",
+		},
+		{
+			note:   "rule got package",
+			parse:  func() error { _, err := ast.ParseRule("package foo"); return err },
+			expErr: "expected rule but got package",
+		},
+		{
+			note:   "rule got two statements",
+			parse:  func() error { _, err := ast.ParseRule("package foo\nimport data.bar"); return err },
+			expErr: "expected exactly one statement (rule), got [package foo import data.bar] = package, import",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			err := tc.parse()
+			if err == nil || err.Error() != tc.expErr {
+				t.Fatalf("expected error %q, got %v", tc.expErr, err)
+			}
+		})
+	}
+}

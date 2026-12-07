@@ -150,10 +150,15 @@ func (s *Server) v1CompileFilters(w http.ResponseWriter, r *http.Request) {
 	m := metrics.New()
 	m.Timer(metrics.ServerHandler).Start()
 	m.Timer(metrics.RegoQueryParse).Start()
-	req, err := readRequest(r, compileFiltersRequestFromMap)
-	if err != nil && !isEmptyBody(err) {
-		writer.Error(w, bodylimit.ErrorStatus(s.v2Compatible, err), types.NewErrorV1(types.CodeInvalidParameter, "%v", err))
-		return
+	// The authorizer never exposes GET bodies to the authorization policy, so they are ignored here too.
+	var req CompileFiltersRequestV1
+	if r.Method == http.MethodPost {
+		var err error
+		req, err = readRequest(r, compileFiltersRequestFromMap)
+		if err != nil && !isEmptyBody(err) {
+			writer.Error(w, bodylimit.ErrorStatus(s.v2Compatible, err), types.NewErrorV1(types.CodeInvalidParameter, "%v", err))
+			return
+		}
 	}
 
 	comp := s.getCompiler() // used for fuzzy rule name hints, and rego evals further down
