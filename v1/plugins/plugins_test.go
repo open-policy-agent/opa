@@ -19,6 +19,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/logging"
 	"github.com/open-policy-agent/opa/v1/logging/test"
 	"github.com/open-policy-agent/opa/v1/plugins/rest"
+	"github.com/open-policy-agent/opa/v1/storage"
 	inmem "github.com/open-policy-agent/opa/v1/storage/inmem/test"
 	"github.com/open-policy-agent/opa/v1/topdown/cache"
 	prom "github.com/prometheus/client_golang/prometheus"
@@ -217,6 +218,64 @@ func TestPluginManagerLazyInitBeforePluginStart(t *testing.T) {
 	if !mock.Started {
 		t.Fatal("expected plugin to be started")
 	}
+}
+
+func TestManagerCompilerAllowFilesystem(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("default refuses file schema refs", func(t *testing.T) {
+		m, err := New([]byte{}, "test", inmem.New())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		caps := m.GetCompiler().Capabilities()
+		if caps == nil {
+			t.Fatal("expected the compiler to carry capabilities")
+		}
+		if caps.AllowFilesystem {
+			t.Fatal("expected allow_filesystem to be off")
+		}
+	})
+
+	t.Run("capabilities opt in", func(t *testing.T) {
+		caps := ast.CapabilitiesForThisVersion()
+		caps.AllowFilesystem = true
+		m, err := New([]byte{}, "test", inmem.New(), WithParserOptions(ast.ParserOptions{
+			RegoVersion:  ast.DefaultRegoVersion,
+			Capabilities: caps,
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Init(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := m.GetCompiler().Capabilities(); got == nil || !got.AllowFilesystem {
+			t.Fatalf("expected allow_filesystem after init, got %#v", got)
+		}
+
+		// A policy write recompiles from the store. The opt-in has to survive that.
+		before := m.GetCompiler()
+		err = storage.Txn(ctx, m.Store, storage.WriteParams, func(txn storage.Transaction) error {
+			return m.Store.UpsertPolicy(ctx, txn, "p.rego", []byte("package p\n"))
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := m.GetCompiler()
+		if after == before {
+			t.Fatal("expected policy reload to install a new compiler")
+		}
+		if got := after.Capabilities(); got == nil || !got.AllowFilesystem {
+			t.Fatalf("expected allow_filesystem after policy reload, got %#v", got)
+		}
+		if _, ok := after.Modules["p.rego"]; !ok {
+			t.Fatal("expected the reloaded compiler to include p.rego")
+		}
+	})
 }
 
 func TestPluginManagerInitBeforePluginStart(t *testing.T) {

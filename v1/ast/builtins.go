@@ -3130,7 +3130,7 @@ var GraphQLSchemaIsValid = &Builtin{
 // and returns error string for all other inputs.
 var JSONSchemaVerify = &Builtin{
 	Name:        "json.verify_schema",
-	Description: "Checks that the input is a valid JSON schema object. The schema can be either a JSON string or an JSON object. The `pattern` keyword, if present, is compiled using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected.",
+	Description: "Checks that the input is a valid JSON schema object. The schema can be either a JSON string or an JSON object. The `pattern` keyword, if present, is compiled using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected. A `file://` `$ref` is not loaded unless capabilities set `allow_filesystem`.",
 	Decl: types.NewFunction(
 		types.Args(
 			types.Named("schema", types.NewAny(types.S, types.NewObject(nil, types.NewDynamicProperty(types.A, types.A)))).
@@ -3145,8 +3145,9 @@ var JSONSchemaVerify = &Builtin{
 	Categories: objectCat,
 	// `$ref`s are dereferenced at evaluation time, so the result depends on what those URLs serve.
 	Nondeterministic: true,
-	// Needs the BuiltinContext to read the allow_net capability, which
-	// restricts the hosts that remote `$ref`s may be fetched from.
+	// Needs the BuiltinContext to read allow_net and allow_filesystem, which
+	// restrict the hosts remote `$ref`s may be fetched from and whether a
+	// `file://` `$ref` may be opened.
 	CanSkipBctx: false,
 }
 
@@ -3154,7 +3155,7 @@ var JSONSchemaVerify = &Builtin{
 // and returns non-empty array with error objects otherwise.
 var JSONMatchSchema = &Builtin{
 	Name:        "json.match_schema",
-	Description: "Checks that the document matches the JSON schema. The `pattern` keyword is enforced using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected.",
+	Description: "Checks that the document matches the JSON schema. The `pattern` keyword is enforced using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected. A `file://` `$ref` in the schema is not loaded unless capabilities set `allow_filesystem`.",
 	Decl: types.NewFunction(
 		types.Args(
 			types.Named("document", types.NewAny(types.S, types.NewObject(nil, types.NewDynamicProperty(types.A, types.A)))).
@@ -3181,7 +3182,8 @@ var JSONMatchSchema = &Builtin{
 	Categories: objectCat,
 	// `$ref`s are dereferenced at evaluation time, so the result depends on what those URLs serve.
 	Nondeterministic: true,
-	CanSkipBctx:      false,
+	// Needs BuiltinContext for allow_net and allow_filesystem. See json.verify_schema.
+	CanSkipBctx: false,
 }
 
 /**

@@ -118,6 +118,12 @@ type Capabilities struct {
 	// the type checker.
 	// TODO(sr): support ports to further restrict connection peers
 	AllowNet []string `json:"allow_net,omitempty"`
+
+	// AllowFilesystem permits file:// $refs while json.match_schema and
+	// json.verify_schema compile a schema. Omitted or false refuses them.
+	// Schemas loaded for type checking stay available; the policy author
+	// supplies those.
+	AllowFilesystem bool `json:"allow_filesystem,omitempty"`
 }
 
 // WasmABIVersion captures the Wasm ABI version. Its `Minor` version is indicating

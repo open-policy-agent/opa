@@ -1,8 +1,10 @@
 package ast
 
 import (
+	"encoding/json"
 	"path"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/open-policy-agent/opa/v1/util/test"
@@ -661,6 +663,40 @@ func BenchmarkCapabilitiesCurrentVersion(b *testing.B) {
 	}
 	if caps == nil {
 		b.Fatal("expected capabilities to be non-nil")
+	}
+}
+
+func TestAllowFilesystemCapabilityJSON(t *testing.T) {
+	on, err := LoadCapabilitiesJSON(strings.NewReader(`{"allow_filesystem":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !on.AllowFilesystem {
+		t.Fatal("expected allow_filesystem true")
+	}
+
+	off, err := LoadCapabilitiesJSON(strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.AllowFilesystem {
+		t.Fatal("expected omitted allow_filesystem to be false")
+	}
+
+	bs, err := json.Marshal(Capabilities{AllowFilesystem: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(bs), `"allow_filesystem":true`) {
+		t.Fatalf("expected allow_filesystem in %s", bs)
+	}
+
+	bs, err = json.Marshal(Capabilities{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(bs), "allow_filesystem") {
+		t.Fatalf("expected false allow_filesystem to be omitted, got %s", bs)
 	}
 }
 

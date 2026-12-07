@@ -461,7 +461,7 @@ func (c *Discovery) applyLocalPluginConfigOverride(conf *config.Config) (*config
 }
 
 func (c *Discovery) processBundle(ctx context.Context, b *bundleApi.Bundle) (*pluginset.Set, error) {
-	config, err := evaluateBundle(ctx, c.manager.ID, c.manager.Info, b, c.config.query)
+	config, err := evaluateBundle(ctx, c.manager.ID, c.manager.Info, b, c.config.query, c.manager.ParserOptions().Capabilities)
 	if err != nil {
 		return nil, err
 	}
@@ -550,10 +550,13 @@ func (c *Discovery) discoveryBundleDirName() string {
 	return Name
 }
 
-func evaluateBundle(ctx context.Context, id string, info *ast.Term, b *bundleApi.Bundle, query string) (*config.Config, error) {
+func evaluateBundle(ctx context.Context, id string, info *ast.Term, b *bundleApi.Bundle, query string, caps *ast.Capabilities) (*config.Config, error) {
 	modules := b.ParsedModules("discovery")
 
 	compiler := ast.NewCompiler()
+	if caps != nil {
+		compiler = compiler.WithCapabilities(caps)
+	}
 
 	if regoVersion := b.RegoVersion(ast.DefaultRegoVersion); regoVersion != ast.RegoUndefined {
 		compiler = compiler.WithDefaultRegoVersion(regoVersion)

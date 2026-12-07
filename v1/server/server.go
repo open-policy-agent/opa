@@ -2096,6 +2096,9 @@ func (s *Server) v1PoliciesDelete(w http.ResponseWriter, r *http.Request) {
 	delete(modules, id)
 
 	c := ast.NewCompiler().SetErrorLimit(s.errLimit)
+	if caps := s.manager.ParserOptions().Capabilities; caps != nil {
+		c = c.WithCapabilities(caps)
+	}
 
 	m.Timer(metrics.RegoModuleCompile).Start()
 
@@ -2275,6 +2278,9 @@ func (s *Server) v1PoliciesPut(w http.ResponseWriter, r *http.Request) {
 		SetErrorLimit(s.errLimit).
 		WithPathConflictsCheck(storage.NonEmpty(ctx, s.store, txn)).
 		WithEnablePrintStatements(s.manager.EnablePrintStatements())
+	if caps := s.manager.ParserOptions().Capabilities; caps != nil {
+		c = c.WithCapabilities(caps)
+	}
 
 	m.Timer(metrics.RegoModuleCompile).Start()
 
