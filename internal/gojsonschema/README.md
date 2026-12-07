@@ -13,7 +13,7 @@ The modifications done are as below:
 
 3. Modernize usage of Go in `gojsonschema`, using conventions like type switching and language-built-in map accessing rather than helper methods.
 
-4. `file://` references resolved while compiling a schema are denied unless `SchemaLoader.AllowFilesystem` is set. `NewReferenceLoader` and `NewSchema` still load local files. 
+4. `file://` references resolved while compiling a schema are denied unless `SchemaLoader.AllowFilesystem` is set. The `json.match_schema` and `json.verify_schema` built-ins set that from the `allow_filesystem` capability. `NewReferenceLoader` and `NewSchema` still load local files. 
 
 [![GoDoc](https://godoc.org/github.com/xeipuuv/gojsonschema?status.svg)](https://godoc.org/github.com/xeipuuv/gojsonschema)
 [![Build Status](https://travis-ci.org/xeipuuv/gojsonschema.svg)](https://travis-ci.org/xeipuuv/gojsonschema)

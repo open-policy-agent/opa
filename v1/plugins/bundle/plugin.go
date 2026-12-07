@@ -651,6 +651,9 @@ func (p *Plugin) activate(ctx context.Context, name string, b *bundle.Bundle, is
 		// evaluate with the manager's compiler until this transaction commits.
 		compiler := ast.NewCompiler().WithPathConflictsCheck(storage.NonEmpty(ctx, p.manager.Store, txn)).
 			WithEnablePrintStatements(p.manager.EnablePrintStatements())
+		if caps := p.manager.ParserOptions().Capabilities; caps != nil {
+			compiler = compiler.WithCapabilities(caps)
+		}
 
 		if b.Manifest.Roots != nil {
 			compiler = compiler.WithPathConflictsCheckRoots(*b.Manifest.Roots)

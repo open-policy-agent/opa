@@ -312,6 +312,12 @@ type Params struct {
 	// Only applicable when using the default in-memory store, and not when used together with the DiskStorage option.
 	ReadAstValuesFromStore bool
 
+	// Capabilities, when set, is applied to compilers that evaluate policies
+	// and to the REPL. file:// $refs in json.match_schema and json.verify_schema
+	// are permitted only when AllowFilesystem is set. Nil leaves compilation to
+	// install this version's capabilities, which refuse those refs.
+	Capabilities *ast.Capabilities
+
 	// ExtraDiscoveryOpts allows for passing options to the discovery plugin, as instantiated by the runtime.
 	ExtraDiscoveryOpts []func(*discovery.Discovery)
 
@@ -342,6 +348,7 @@ func (p *Params) parserOptions() ast.ParserOptions {
 	return ast.ParserOptions{
 		ProcessAnnotation: true,
 		RegoVersion:       p.regoVersion(),
+		Capabilities:      p.Capabilities,
 	}
 }
 
@@ -1173,6 +1180,9 @@ func (rt *Runtime) StartREPL(ctx context.Context) error {
 		WithInitBundles(rt.loadedPathsResult.Bundles).
 		WithConsoleInput(rt.Params.ConsoleInput).
 		WithStderrWriter(rt.Params.Output)
+	if rt.Params.Capabilities != nil {
+		repl = repl.WithCapabilities(rt.Params.Capabilities)
+	}
 
 	if rt.Params.Watch {
 		if err := rt.startWatcher(ctx, rt.Params.Paths, onReloadPrinter(rt.Params.Output)); err != nil {
