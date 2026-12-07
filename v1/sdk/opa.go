@@ -629,9 +629,6 @@ func evaluate(ctx context.Context, args evalArgs) (any, types.ProvenanceV1, ast.
 			rego.Instrument(args.instrument),
 			rego.Runtime(args.runtime),
 		}
-		if args.evaluatedRules != nil {
-			opts = append(opts, rego.EvaluatedRuleTracker(args.evaluatedRules))
-		}
 		pq, err := rego.New(opts...).PrepareForEval(ctx)
 		if err != nil {
 			return nil, err
@@ -660,6 +657,7 @@ func evaluate(ctx context.Context, args evalArgs) (any, types.ProvenanceV1, ast.
 		rego.EvalQueryTracer(args.profiler),
 		rego.EvalInstrument(args.instrument),
 		rego.EvalHTTPRoundTripper(args.httpRoundTripper),
+		rego.EvalEvaluatedRuleTracker(args.evaluatedRules),
 	)
 	if err != nil {
 		return nil, provenance, inputAST, bundles, err
