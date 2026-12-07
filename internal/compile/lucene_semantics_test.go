@@ -170,8 +170,8 @@ func translate(t *testing.T, c luceneCase) (node *ucast.UCASTNode, all, none boo
 	if errs := Check(pq, NewConstraintSet(cons), nil).ASTErrors(); errs != nil {
 		return nil, false, false, errs[0]
 	}
-	node = BodiesToUCAST(qs, &Opts{})
-	return node, node == nil, false, nil
+	node, err = BodiesToUCAST(qs, &Opts{})
+	return node, node == nil, false, err
 }
 
 func luceneModule(c luceneCase) string {

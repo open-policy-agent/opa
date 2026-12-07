@@ -39,28 +39,34 @@ func (u *UCASTNode) Map() map[string]any {
 	return ret
 }
 
-func QueriesToUCAST(queries []ast.Body, mappings map[string]any) *UCASTNode {
-	return &UCASTNode{internal: BodiesToUCAST(queries, &Opts{Translations: mappings})}
+func QueriesToUCAST(queries []ast.Body, mappings map[string]any) (*UCASTNode, error) {
+	node, err := BodiesToUCAST(queries, &Opts{Translations: mappings})
+	if err != nil {
+		return nil, err
+	}
+	return &UCASTNode{internal: node}, nil
 }
 
+// QueriesToSQL renders the queries as a SQL WHERE clause. An unconditional YES
+// is an empty string, meaning the query runs without a WHERE clause.
 func QueriesToSQL(queries []ast.Body, mappings map[string]any, dialect string) (string, error) {
-	sql := ""
-	ucast := BodiesToUCAST(queries, &Opts{Translations: mappings})
-	if ucast != nil { // ucast == nil means unconditional YES, for which we'll keep `sql = ""`
-		sql0, err := ucast.AsSQL(dialect)
-		if err != nil {
-			return "", err
-		}
-		sql = sql0
+	node, err := BodiesToUCAST(queries, &Opts{Translations: mappings})
+	if err != nil {
+		return "", err
 	}
-
-	return sql, nil
+	if node == nil { // unconditional YES
+		return "", nil
+	}
+	return node.AsSQL(dialect)
 }
 
 // QueriesToLucene renders the queries as a Lucene query string. An
 // unconditional YES is "*:*", as an empty query isn't valid Lucene.
 func QueriesToLucene(queries []ast.Body, mappings map[string]any) (string, error) {
-	node := BodiesToUCAST(queries, &Opts{Translations: mappings})
+	node, err := BodiesToUCAST(queries, &Opts{Translations: mappings})
+	if err != nil {
+		return "", err
+	}
 	if node == nil {
 		return ucast.LuceneMatchAll, nil
 	}

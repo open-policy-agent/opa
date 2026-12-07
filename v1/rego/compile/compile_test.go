@@ -681,6 +681,37 @@ func TestCompileFiltersNonStringRefKey(t *testing.T) {
 	}
 }
 
+// A reference to a field as the operand of a builtin that cannot compare
+// fields was rendered as a null value: the UCAST targets returned a filter
+// comparing with null instead of an error.
+func TestCompileFiltersFieldRefOperand(t *testing.T) {
+	for _, tc := range []struct {
+		note    string
+		target  string
+		dialect string
+		rego    string
+	}{
+		{note: "startswith, ucast", target: "ucast", dialect: "all", rego: `include if startswith(input.fruits.name, input.fruits.prefix)`},
+		{note: "startswith, sql", target: "sql", dialect: "postgresql", rego: `include if startswith(input.fruits.name, input.fruits.prefix)`},
+		{note: "membership, ucast", target: "ucast", dialect: "all", rego: `include if input.fruits.x in input.fruits.tags`},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			prep, err := compile.New(
+				compile.Target(tc.target, tc.dialect),
+				compile.ParsedUnknowns(ast.MustParseTerm("input.fruits")),
+				compile.ParsedQuery(ast.MustParseBody("data.filters.include")),
+				compile.Rego(rego.Module("filters.rego", "package filters\n"+tc.rego+"\n")),
+			).Prepare(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := prep.Compile(t.Context()); err == nil || !strings.Contains(err.Error(), "reference to field operand not supported") {
+				t.Fatalf("expected \"reference to field operand not supported\" error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestCompileFiltersLuceneUnsupportedVariant(t *testing.T) {
 	_, err := compile.New(
 		compile.Target("lucene", "nonesuch"),
