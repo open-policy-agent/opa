@@ -1301,10 +1301,11 @@ func (r *Runner) runBenchmark(ctx context.Context, txn storage.Transaction, mod 
 
 // benchmarkTestCases benchmarks each test case of the parameterized test at query on
 // its own, the way separate tests are benchmarked. It first evaluates the whole test
-// once to find its test cases and to record its result in tr; a failing test is not
-// benchmarked. Each of these steps gets the runner's timeout. It returns whether the
-// test run should stop, and false for done if no test cases were found, in which case
-// the test should be benchmarked as a whole.
+// once to find its test cases and to record its result in tr. Test cases that fail,
+// there or in their own benchmark, are reported as failed and not benchmarked, but
+// the other test cases still are. Each of these steps gets the runner's timeout. It
+// returns whether the test run should stop, and false for done if the test passed but
+// no test cases were found, in which case the test should be benchmarked as a whole.
 func (r *Runner) benchmarkTestCases(ctx context.Context, txn storage.Transaction, query ast.Ref, options BenchmarkOptions, tr *Result) (stop bool, done bool) {
 	evalCtx, cancel := context.WithTimeout(ctx, r.timeout)
 	defer cancel()
@@ -1329,9 +1330,8 @@ func (r *Runner) benchmarkTestCases(ctx context.Context, txn storage.Transaction
 	}
 
 	tr.Fail, tr.SubResults = subResults(rs[0].Expressions[0].Value, tracer.Events())
-	if tr.Fail {
-		return false, true
-	}
+	// A failing test is not benchmarked as a whole, even if none of its test cases are.
+	done = tr.Fail
 
 	buf := new(bytes.Buffer)
 	for _, e := range tracer.Events() {
@@ -1348,16 +1348,26 @@ func (r *Runner) benchmarkTestCases(ctx context.Context, txn storage.Transaction
 			caseRef[i] = terms.Elem(i)
 		}
 		sr := tr.SubResults.find(names)
-		if sr == nil || len(sr.SubResults) > 0 || sr.BenchmarkResult != nil {
+		if sr == nil || sr.Fail || len(sr.SubResults) > 0 || sr.BenchmarkResult != nil {
 			continue
 		}
 
-		br, stop := r.benchmarkQuery(ctx, txn, query.Concat(caseRef), false, options, tr)
-		if tr.Fail || tr.Error != nil || stop {
+		// The test case gets its own result, so that its failure or error does not
+		// keep the other test cases from being benchmarked.
+		var caseResult Result
+		br, stop := r.benchmarkQuery(ctx, txn, query.Concat(caseRef), false, options, &caseResult)
+		if caseResult.Fail || caseResult.Error != nil {
 			tr.SubResults.fail(names)
-			return stop, true
+			tr.Fail = tr.Fail || caseResult.Fail
+			if tr.Error == nil {
+				tr.Error = caseResult.Error
+			}
+		} else {
+			sr.BenchmarkResult = &br
 		}
-		sr.BenchmarkResult = &br
+		if stop {
+			return true, true
+		}
 		done = true
 	}
 

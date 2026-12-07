@@ -935,7 +935,8 @@ will typically be longer than what is seen with `opa bench`. The primary use-cas
 track relative time as policies change.
 
 Each case of a [parameterized test](./policy-testing#parameterized-tests-and-data-driven-testing) is benchmarked on
-its own and reported as `<test>/<case>`, for example `data.rbac.test_roles/dev`.
+its own and reported as `<test>/<case>`, for example `data.rbac.test_roles/dev`. A case that fails is reported as
+failed, and the other cases of the test are still benchmarked.
 
 #### Options for `opa test --bench`
 

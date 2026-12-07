@@ -130,6 +130,12 @@ func (r PrettyReporter) Report(ch chan *Result) error {
 				}
 			}
 		}
+		if !tr.Pass() && r.BenchmarkResults {
+			// Test cases that passed in a failed test were still benchmarked on their own.
+			for _, line := range r.fmtCaseBenchmarks(tr) {
+				r.println(line)
+			}
+		}
 	}
 
 	// Print failure details after all results have been streamed.
@@ -242,19 +248,25 @@ func (r PrettyReporter) hl() {
 	fmt.Fprintln(r.Output, strings.Repeat("-", 80))
 }
 
-// fmtBenchmarks returns a line for each test case of tr that was benchmarked on its
-// own, named <test>/<case>, like Go sub-benchmarks, and a line for tr itself if it was
-// benchmarked or none of its test cases were.
+// fmtBenchmarks returns the lines of fmtCaseBenchmarks, and a line for tr itself if it
+// was benchmarked or none of its test cases were.
 func (r PrettyReporter) fmtBenchmarks(tr *Result) []string {
+	lines := r.fmtCaseBenchmarks(tr)
+	if tr.BenchmarkResult != nil || len(lines) == 0 {
+		lines = slices.Insert(lines, 0, r.fmtBenchmark(tr))
+	}
+
+	return lines
+}
+
+// fmtCaseBenchmarks returns a line for each test case of tr that was benchmarked on its
+// own, named <test>/<case>, like Go sub-benchmarks.
+func (r PrettyReporter) fmtCaseBenchmarks(tr *Result) []string {
 	var lines []string
 	for caseName, sr := range tr.SubResults.Iter {
 		if sr.BenchmarkResult != nil {
 			lines = append(lines, r.fmtBenchmarkResult(r.benchmarkName(tr, caseName), sr.BenchmarkResult))
 		}
-	}
-
-	if tr.BenchmarkResult != nil || len(lines) == 0 {
-		lines = slices.Insert(lines, 0, r.fmtBenchmark(tr))
 	}
 
 	return lines

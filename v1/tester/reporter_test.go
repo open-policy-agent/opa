@@ -1111,6 +1111,17 @@ func TestPrettyReporterBenchmarkTestCases(t *testing.T) {
 				}},
 			},
 		},
+		{
+			// The test cases of a failing test that pass are still benchmarked.
+			Location: &ast.Location{File: "policy.rego", Row: 10},
+			Package:  "data.foo.bar",
+			Name:     "test_cases_fail",
+			Fail:     true,
+			SubResults: SubResultMap{
+				"a": {Name: "a", BenchmarkResult: br()},
+				"C": {Name: "C", Fail: true},
+			},
+		},
 	}
 
 	tests := []struct {
@@ -1123,8 +1134,13 @@ func TestPrettyReporterBenchmarkTestCases(t *testing.T) {
 			exp: `data.foo.bar.test_cases/one	    1000	       123.0 ns/op
 data.foo.bar.test_cases/two words	    1000	       123.0 ns/op
 data.foo.bar.test_nested/a/1	    1000	       123.0 ns/op
+policy.rego:10:
+data.foo.bar.test_cases_fail: FAIL (0s)
+  C: FAIL
+data.foo.bar.test_cases_fail/a	    1000	       123.0 ns/op
 --------------------------------------------------------------------------------
-PASS: 3/3
+PASS: 4/5
+FAIL: 1/5
 `,
 		},
 		{
@@ -1133,8 +1149,13 @@ PASS: 3/3
 			exp: `BenchmarkDataFooBarTestCases/one	    1000	       123.0 ns/op
 BenchmarkDataFooBarTestCases/two_words	    1000	       123.0 ns/op
 BenchmarkDataFooBarTestNested/a/1	    1000	       123.0 ns/op
+policy.rego:10:
+data.foo.bar.test_cases_fail: FAIL (0s)
+  C: FAIL
+BenchmarkDataFooBarTestCasesFail/a	    1000	       123.0 ns/op
 --------------------------------------------------------------------------------
-PASS: 3/3
+PASS: 4/5
+FAIL: 1/5
 `,
 		},
 	}

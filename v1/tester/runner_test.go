@@ -65,6 +65,11 @@ func TestRunBenchmarkTestCases(t *testing.T) {
 			test_cases_fail[name] if {
 				some name, n in cases
 				n > 1
+			}
+
+			test_cases_all_fail[name] if {
+				some name, n in cases
+				n > 2
 			}`,
 	}
 
@@ -106,7 +111,8 @@ func TestRunBenchmarkTestCases(t *testing.T) {
 		}
 	}
 
-	// A failing test is not benchmarked.
+	// A failing test is not benchmarked as a whole, and neither are its failing test
+	// cases, but its other test cases are, as they would be if written as separate tests.
 	r := results["test_cases_fail"]
 	if r == nil || !r.Fail {
 		t.Fatalf("Expected test_cases_fail to fail, got %v", r)
@@ -114,13 +120,69 @@ func TestRunBenchmarkTestCases(t *testing.T) {
 	if r.BenchmarkResult != nil {
 		t.Errorf("Expected no BenchmarkResult for test_cases_fail, got %v", r.BenchmarkResult)
 	}
+	one, two := r.SubResults["one"], r.SubResults["two"]
+	if one == nil || two == nil || !one.Fail || two.Fail {
+		t.Fatalf("Expected only test case one of test_cases_fail to fail, got %v", r.SubResults)
+	}
+	if one.BenchmarkResult != nil {
+		t.Errorf("Expected no BenchmarkResult for test_cases_fail one, got %v", one.BenchmarkResult)
+	}
+	if two.BenchmarkResult == nil || two.BenchmarkResult.N == 0 {
+		t.Errorf("Expected a BenchmarkResult for test_cases_fail two, got %v", two.BenchmarkResult)
+	}
+
+	r = results["test_cases_all_fail"]
+	if r == nil || !r.Fail {
+		t.Fatalf("Expected test_cases_all_fail to fail, got %v", r)
+	}
+	if r.BenchmarkResult != nil {
+		t.Errorf("Expected no BenchmarkResult for test_cases_all_fail, got %v", r.BenchmarkResult)
+	}
 	for caseName, sr := range r.SubResults.Iter {
-		if sr.BenchmarkResult != nil {
-			t.Errorf("Expected no BenchmarkResult for test_cases_fail %v, got %v", caseName, sr.BenchmarkResult)
+		if !sr.Fail || sr.BenchmarkResult != nil {
+			t.Errorf("Expected test_cases_all_fail %v to fail without a BenchmarkResult, got %v with %v", caseName, sr, sr.BenchmarkResult)
 		}
 	}
-	if !r.SubResults["one"].Fail || r.SubResults["two"].Fail {
-		t.Errorf("Expected only test case one of test_cases_fail to fail, got %v", r.SubResults)
+}
+
+func TestRunBenchmarkTestCasesTimeout(t *testing.T) {
+	registerSleepBuiltin()
+
+	files := map[string]string{
+		"/a_test.rego": `package foo
+
+		# Evaluating the test once takes about 2ms, which is within the timeout, but
+		# the benchmark of each test case runs for about a second, so it times out.
+		test_cases[name] if {
+			some name in ["one", "two"]
+			test.sleep("1ms")
+		}`,
+	}
+
+	paths := []string{test.TempDir(t, files)}
+	modules, store, err := tester.Load(paths, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := t.Context()
+	txn := storage.NewTransactionOrDie(ctx, store)
+	runner := tester.NewRunner().SetTimeout(200 * time.Millisecond).SetStore(store).SetModules(modules)
+
+	ch, err := runner.RunBenchmarks(ctx, txn, tester.BenchmarkOptions{})
+	if err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	// The test case that times out first does not keep the other one from being benchmarked.
+	results := channel.Collect(ch)
+	if len(results) != 1 || !topdown.IsCancel(results[0].Error) {
+		t.Fatalf("Expected one test with a cancel error, got %v", results)
+	}
+	for _, name := range []string{"one", "two"} {
+		if sr := results[0].SubResults[name]; sr == nil || !sr.Fail || sr.BenchmarkResult != nil {
+			t.Errorf("Expected test case %v to time out, got %v", name, sr)
+		}
 	}
 }
 
