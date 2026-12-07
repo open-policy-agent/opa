@@ -776,9 +776,18 @@ var typeGuards = map[string]string{
 	IsString.Name:  "string",
 }
 
-// typeGuardFails reports whether body has a check on the type of a value, like
-// is_object(x) or type_name(x) == "object", that the type of the value in env
-// can never pass.
+// typeGuardFails reports whether body has a check on the type of a value that
+// the type of the value in env can never pass. Only these checks, and their
+// negations with not, are recognized as top-level expressions of body:
+//
+//   - is_object(x), and the other is_<type> built-in functions
+//   - type_name(x) compared to a string with ==, = or !=, also through
+//     t := type_name(x)
+//
+// Checks inside comprehensions or every, made through another function, or
+// written differently, like type_name(x) in {"object", "array"},
+// is_object(x) == true or type_name(x) == t, aren't recognized. Definitions
+// using them are checked against types they aren't meant to handle.
 func typeGuardFails(env *TypeEnv, body Body) bool {
 	// The values that the outputs of type_name calls are the type names of.
 	var typeNames map[Var]*Term
