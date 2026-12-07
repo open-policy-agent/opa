@@ -440,7 +440,6 @@ the result of `opa.runtime()`, which includes OPA's environment variables. They
 also contain values computed from those, like hashes or substrings, so hiding
 individual values does not keep them private. You should only allow
 explanations for clients that may see all of this data.
-clients that may see all of this data.
 
 The policy below extends the token example to allow explanations only for the
 `admin` role. When `explain` is repeated in a request, OPA uses the first value
