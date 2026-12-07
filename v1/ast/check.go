@@ -1711,6 +1711,11 @@ func putSchemaType(env *TypeEnv, ref Ref, tpe types.Type, rule *Rule) *Error {
 		return nil
 	}
 
+	// As override would, reject keys that cannot be in an object type, like vars.
+	if _, err := getKeys(ref[1:], rule); err != nil {
+		return err
+	}
+
 	parent, node := env.tree, root
 	for i := range ref {
 		switch {

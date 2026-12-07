@@ -2681,6 +2681,18 @@ x := true
 q if { x; upper(data.client.id) }`,
 		},
 		{
+			note: "path with var",
+			module: `package p
+
+x := true
+
+# METADATA
+# schemas:
+#   - data.foo[y]: ` + clientSchema + `
+q if { x; data.foo.a.nme }`,
+			errs: []string{"policy.rego:8: rego_type_error: error getting key from value: var requires evaluation"},
+		},
+		{
 			note: "path into input without schema",
 			module: `package p
 
