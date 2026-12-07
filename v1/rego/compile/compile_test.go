@@ -645,6 +645,42 @@ func TestCompileFiltersNestedRefOtherTargets(t *testing.T) {
 	}
 }
 
+// A key into an unknown that cannot name a column must be rejected. Dropping it
+// would return an empty filter, which the API defines as unconditional allow.
+func TestCompileFiltersNonStringRefKey(t *testing.T) {
+	for _, tc := range []struct {
+		note     string
+		rego     string
+		unknowns string
+	}{
+		{note: "numeric key", rego: `include if input.fruits[0] == "a"`, unknowns: "input.fruits"},
+		{note: "boolean key", rego: `include if input.fruits[true] == "a"`, unknowns: "input.fruits"},
+		{note: "ref key", rego: `include if input.fruits[input.fruits.k] == "a"`, unknowns: "input.fruits"},
+		{note: "variable key", rego: "include if { some i; input.fruits[i] == \"a\" }", unknowns: "input.fruits"},
+		{note: "negated numeric key", rego: `include if not input.fruits[0] == "a"`, unknowns: "input.fruits"},
+		{note: "unrenderable rule discards the rest", rego: "include if input.fruits.owner == input.user\ninclude if input.fruits[0] == \"a\"", unknowns: "input.fruits"},
+		{note: "numeric key into short ref", rego: `include if input[0] == "a"`, unknowns: "input"},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			prep, err := compile.New(
+				compile.Target("sql", "postgresql"),
+				compile.ParsedUnknowns(ast.MustParseTerm(tc.unknowns)),
+				compile.ParsedQuery(ast.MustParseBody("data.filters.include")),
+				compile.Rego(
+					rego.Module("filters.rego", "package filters\n"+tc.rego+"\n"),
+					rego.Input(map[string]any{"user": "bob"}),
+				),
+			).Prepare(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := prep.Compile(t.Context()); err == nil || !strings.Contains(err.Error(), "invalid ref operand") {
+				t.Fatalf("expected \"invalid ref operand\" error, got %v", err)
+			}
+		})
+	}
+}
+
 func TestCompileFiltersLuceneUnsupportedVariant(t *testing.T) {
 	_, err := compile.New(
 		compile.Target("lucene", "nonesuch"),
