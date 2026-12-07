@@ -1017,70 +1017,7 @@ func (r *REPL) compileBody(_ context.Context, compiler *ast.Compiler, body ast.B
 }
 
 func (r *REPL) compileRule(ctx context.Context, rule *ast.Rule) error {
-
-	var unset bool
-
-	if r.regoVersion == ast.RegoV1 || r.regoVersion == ast.RegoV2 {
-		if errs := ast.CheckRegoV1(rule); errs != nil {
-			return errs
-		}
-	}
-
-	if rule.Head.Assign {
-		var err error
-		unset, err = r.unsetRule(ctx, rule.Head.Ref())
-		if err != nil {
-			return err
-		}
-	}
-
-	r.timerStart(metrics.RegoModuleCompile)
-	defer r.timerStop(metrics.RegoModuleCompile)
-
-	if err := r.initModule(ctx); err != nil {
-		return err
-	}
-
-	mod := r.modules[r.currentModuleID]
-	prev := mod.Rules
-	mod.Rules = append(mod.Rules, rule)
-	ast.WalkRules(rule, func(r *ast.Rule) bool {
-		r.Module = mod
-		return false
-	})
-
-	policies, err := r.loadModules(ctx, r.txn)
-	if err != nil {
-		return err
-	}
-
-	maps.Copy(policies, r.modules)
-
-	compiler := ast.NewCompiler().
-		SetErrorLimit(r.errLimit).
-		WithEnablePrintStatements(true).
-		WithCapabilities(r.capabilities)
-
-	if r.instrument {
-		compiler.WithMetrics(r.metrics)
-	}
-
-	if compiler.Compile(policies); compiler.Failed() {
-		mod.Rules = prev
-		return compiler.Errors
-	}
-
-	switch r.outputFormat {
-	case "json":
-	default:
-		msg := "defined"
-		if unset {
-			msg = "re-defined"
-		}
-		fmt.Fprintf(r.output, "Rule '%v' %v in %v. Type 'show' to see rules.\n", rule.Head.Ref().String(), msg, mod.Package)
-	}
-
-	return nil
+	return r.compileModuleBatch(ctx, nil, nil, []*ast.Rule{rule})
 }
 
 func (r *REPL) evalBufferOne(ctx context.Context) error {
@@ -1146,34 +1083,16 @@ func (r *REPL) evalBufferMulti(ctx context.Context) error {
 // together as a unit so pasted multi-rule policies can reference rules defined
 // later in the same block (issue #8896).
 func (r *REPL) evalStatements(ctx context.Context, stmts []ast.Statement) error {
-	if len(stmts) <= 1 {
-		for _, stmt := range stmts {
-			if err := r.evalStatement(ctx, stmt); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
-
 	for i := 0; i < len(stmts); {
 		j, pkg, imports, rules := collectModuleBatch(stmts, i)
-
-		if len(rules) >= 2 || (len(rules) == 1 && (pkg != nil || len(imports) > 0)) {
+		if len(rules) > 0 {
 			if err := r.compileModuleBatch(ctx, pkg, imports, rules); err != nil {
 				return err
 			}
 			i = j
 			continue
 		}
-
-		if j == i {
-			if err := r.evalStatement(ctx, stmts[i]); err != nil {
-				return err
-			}
-			i++
-			continue
-		}
-
+		j = max(j, i+1)
 		for _, stmt := range stmts[i:j] {
 			if err := r.evalStatement(ctx, stmt); err != nil {
 				return err
@@ -1181,7 +1100,6 @@ func (r *REPL) evalStatements(ctx context.Context, stmts []ast.Statement) error 
 		}
 		i = j
 	}
-
 	return nil
 }
 
@@ -1274,15 +1192,11 @@ func (r *REPL) compileModuleBatch(ctx context.Context, pkg *ast.Package, imports
 
 	for i, rule := range rules {
 		if rule.Head.Assign {
-			filtered := existingRules[:0]
-			for _, prev := range existingRules {
-				if refsOverlap(prev.Head.Ref(), rule.Head.Ref()) {
-					unset[i] = true
-					continue
-				}
-				filtered = append(filtered, prev)
-			}
-			existingRules = filtered
+			n := len(existingRules)
+			existingRules = slices.DeleteFunc(existingRules, func(prev *ast.Rule) bool {
+				return refsOverlap(prev.Head.Ref(), rule.Head.Ref())
+			})
+			unset[i] = len(existingRules) < n
 		}
 		ruleCopy := rule.Copy()
 		ast.WalkRules(ruleCopy, func(rr *ast.Rule) bool {
