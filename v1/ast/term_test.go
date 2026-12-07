@@ -1736,8 +1736,9 @@ func TestEscapeTemplateStringStringPart(t *testing.T) {
 	}{
 		{inp: "", exp: ""},
 		{inp: "{", exp: "\\{"},
-		{inp: "\\{", exp: "\\{"},
-		{inp: "{\\{}", exp: "\\{\\{}"},
+		{inp: "\\{", exp: "\\\\{"},
+		{inp: "{\\{}", exp: "\\{\\\\{}"},
+		{inp: "C:\\\\{x}", exp: "C:\\\\\\{x}"},
 		{inp: "\n{", exp: "\n\\{"},
 		{inp: "}{", exp: "}\\{"},
 		{inp: "no curly!!!", exp: "no curly!!!"},
@@ -1756,6 +1757,41 @@ func TestEscapeTemplateStringStringPart(t *testing.T) {
 	}
 }
 
+func TestTemplateStringStringRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	cases := []string{
+		"$`C:\\\\{x}`",
+		"$`C:\\\\\\{x}`",
+		`$"a\\\{b"`,
+		"$`{\"C:\\\\\"}{x}`",
+		`$"{"C:\\"}{x}"`,
+	}
+
+	for _, c := range cases {
+		t.Run(c, func(t *testing.T) {
+			t.Parallel()
+
+			exp := MustParseTerm(c).Value.(*TemplateString)
+			if l := len(exp.String()); l != exp.StringLength() {
+				t.Errorf("StringLength() = %d, len(String()) = %d", exp.StringLength(), l)
+			}
+
+			act, err := ParseTerm(exp.String())
+			if err != nil {
+				t.Fatalf("failed to parse %q: %v", exp.String(), err)
+			}
+
+			// String always prints the single-line form, so compare the parts only
+			if parts := act.Value.(*TemplateString).Parts; !slices.EqualFunc(exp.Parts, parts, func(a, b Node) bool {
+				return a.(interface{ String() string }).String() == b.(interface{ String() string }).String()
+			}) {
+				t.Fatalf("\nexp %v\ngot %v", exp.Parts, parts)
+			}
+		})
+	}
+}
+
 func TestCountUnescapedLeftCurly(t *testing.T) {
 	t.Parallel()
 
@@ -1765,14 +1801,14 @@ func TestCountUnescapedLeftCurly(t *testing.T) {
 	}{
 		{inp: "", exp: 0},
 		{inp: "{", exp: 1},
-		{inp: "\\{", exp: 0},
-		{inp: "{\\{}", exp: 1},
+		{inp: "\\{", exp: 1},
+		{inp: "{\\{}", exp: 2},
 		{inp: "\n{", exp: 1},
 		{inp: "}{", exp: 1},
 		{inp: "no curly!!!", exp: 0},
 		{inp: "{unes{caped", exp: 2},
 		{inp: "{{{{{{{{{{", exp: 10},
-		{inp: "\\{{\\{{\\{{", exp: 3},
+		{inp: "\\{{\\{{\\{{", exp: 6},
 	}
 
 	for _, c := range cases {

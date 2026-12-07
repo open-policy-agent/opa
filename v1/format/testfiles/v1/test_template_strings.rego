@@ -45,3 +45,15 @@ i := $"{
 x
 
 }"
+
+# literal backslash before an escaped left curly brace
+j := $`C:\\{x}`
+
+k := $`C:\\\{x}`
+
+l := $"a\\\{b"
+
+# literal backslash before an interpolation
+m := $`{"C:\\"}{x}`
+
+n := $"{"C:\\"}{x}"

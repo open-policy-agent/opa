@@ -1082,31 +1082,20 @@ func EscapeTemplateStringStringPart(s string) string {
 }
 
 func AppendEscapedTemplateStringStringPart(buf []byte, s string) []byte {
-	if s[0] == '{' {
-		buf = append(buf, '\\', s[0])
-	} else {
-		buf = append(buf, s[0])
-	}
-
-	for i := 1; i < len(s); i++ {
-		if s[i] == '{' && s[i-1] != '\\' {
-			buf = append(buf, '\\', s[i])
-		} else {
-			buf = append(buf, s[i])
+	for i := range len(s) {
+		if s[i] == '{' {
+			buf = append(buf, '\\')
 		}
+		buf = append(buf, s[i])
 	}
 
 	return buf
 }
 
-func countUnescapedLeftCurly(s string) (n int) {
-	// Note(anders): while not the functions I'd intuitively reach for to solve this,
-	// they are hands down the fastest option here, as they're done in assembly, which
-	// performs about an order of magnitude better than a manual loop in Go.
-	if n = strings.Count(s, "{"); n > 0 {
-		n -= strings.Count(s, `\{`)
-	}
-	return n
+func countUnescapedLeftCurly(s string) int {
+	// The string parts of a template string never contain pre-escaped curly braces, so every
+	// left curly brace needs escaping, including one preceded by a (literal) backslash.
+	return strings.Count(s, "{")
 }
 
 // Var represents a variable as defined by the language.

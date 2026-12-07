@@ -107,7 +107,7 @@ func (ts *TemplateString) StringLength() (n int) {
 			n += 2 + x.StringLength() // for {}
 		case *Term:
 			if s, ok := x.Value.(String); ok {
-				n += len(s) + countUnescapedLeftCurly(string(s))
+				n += s.StringLength() - 2 + countUnescapedLeftCurly(string(s)) // no surrounding quotes
 			} else {
 				n += x.StringLength()
 			}

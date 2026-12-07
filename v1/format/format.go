@@ -2021,7 +2021,18 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 		case *ast.Term:
 			if s, ok := x.Value.(ast.String); ok {
 				if ts.MultiLine {
-					w.write(ast.EscapeTemplateStringStringPart(string(s)))
+					str := string(s)
+					// In a multi-line template string, a backslash directly before an
+					// interpolation would escape its opening brace, so such a trailing
+					// backslash can't be written as text. Write it as an expression instead.
+					trailing := ""
+					if i+1 < len(ts.Parts) && strings.HasSuffix(str, `\`) {
+						if _, ok := ts.Parts[i+1].(*ast.Expr); ok {
+							str, trailing = str[:len(str)-1], `{"\\"}`
+						}
+					}
+					w.write(ast.EscapeTemplateStringStringPart(str))
+					w.write(trailing)
 				} else {
 					str := ast.EscapeTemplateStringStringPart(s.String())
 					w.write(str[1 : len(str)-1])
