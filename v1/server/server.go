@@ -32,6 +32,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/json/patch"
 	"github.com/open-policy-agent/opa/internal/server/bodylimit"
+	"github.com/open-policy-agent/opa/internal/unknowns"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/open-policy-agent/opa/v1/config"
@@ -3000,38 +3001,6 @@ type compileRequestOptions struct {
 	NondeterminsiticBuiltins bool
 }
 
-// validateUnknownTerms mirrors the unknowns validation in the rego package so
-// that illegal unknowns fail request parsing with invalid_parameter instead of
-// surfacing as an internal error during evaluation. The rego package keeps its
-// own copy as a backstop for SDK callers.
-func validateUnknownTerms(unknowns []*ast.Term) error {
-	for _, u := range unknowns {
-		switch v := u.Value.(type) {
-		case ast.Var:
-		case ast.Ref:
-			if err := validateUnknownRef(v); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("illegal unknown %v: expected var or ref", u)
-		}
-	}
-	return nil
-}
-
-func validateUnknownRef(v ast.Ref) error {
-	if len(v) == 0 {
-		return fmt.Errorf("illegal unknown %v: empty ref", v)
-	}
-	if _, ok := v[0].Value.(ast.Var); !ok {
-		return fmt.Errorf("illegal unknown %v: ref must start with a variable", v)
-	}
-	if i := v.Dynamic(); i >= 0 {
-		return fmt.Errorf("illegal unknown %v: refs must be ground (did you mean %v?)", v, v[:i])
-	}
-	return nil
-}
-
 func readInputCompilePostV1(request types.CompileRequestV1, queryParserOptions ast.ParserOptions) (*compileRequest, *types.ErrorV1) {
 	query, err := ast.ParseBodyWithOpts(request.Query, queryParserOptions)
 	if err != nil {
@@ -3053,16 +3022,16 @@ func readInputCompilePostV1(request types.CompileRequestV1, queryParserOptions a
 		}
 	}
 
-	var unknowns []*ast.Term
+	var unknownTerms []*ast.Term
 	if request.Unknowns != nil {
-		unknowns = make([]*ast.Term, len(*request.Unknowns))
+		unknownTerms = make([]*ast.Term, len(*request.Unknowns))
 		for i, s := range *request.Unknowns {
-			unknowns[i], err = ast.ParseTerm(s)
+			unknownTerms[i], err = ast.ParseTerm(s)
 			if err != nil {
 				return nil, types.NewErrorV1(types.CodeInvalidParameter, "error(s) occurred while parsing unknowns: %v", err)
 			}
 		}
-		if err := validateUnknownTerms(unknowns); err != nil {
+		if err := unknowns.Validate(unknownTerms); err != nil {
 			return nil, types.NewErrorV1(types.CodeInvalidParameter, "%v", err)
 		}
 	}
@@ -3070,7 +3039,7 @@ func readInputCompilePostV1(request types.CompileRequestV1, queryParserOptions a
 	return &compileRequest{
 		Query:    query,
 		Input:    input,
-		Unknowns: unknowns,
+		Unknowns: unknownTerms,
 		Options: compileRequestOptions{
 			DisableInlining:          request.Options.DisableInlining,
 			NondeterminsiticBuiltins: request.Options.NondeterministicBuiltins,
