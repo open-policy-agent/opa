@@ -1972,6 +1972,16 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 	for i, p := range ts.Parts {
 		switch x := p.(type) {
 		case *ast.Expr:
+			if ts.MultiLine {
+				// A raw backslash immediately before '{' would escape the interpolation.
+				// Emit trailing backslashes as a quoted expression so the brace stays active.
+				out := w.buf.Bytes()
+				prefix := bytes.TrimRight(out, `\`)
+				if n := len(out) - len(prefix); n > 0 {
+					w.buf.Truncate(len(prefix))
+					w.write(`{"` + strings.Repeat(`\\`, n) + `"}`)
+				}
+			}
 			w.write("{")
 			w.up()
 

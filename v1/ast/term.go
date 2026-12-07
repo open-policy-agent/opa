@@ -1060,53 +1060,23 @@ func TemplateStringTerm(multiLine bool, parts ...Node) *Term {
 	return &Term{Value: &TemplateString{MultiLine: multiLine, Parts: parts}}
 }
 
-// EscapeTemplateStringStringPart escapes unescaped left curly braces in s - i.e "{" becomes "\{".
-// The internal representation of string terms within a template string does **NOT**
-// treat '{' as special, but expects code dealing with template strings to escape them when
-// required, such as when serializing the complete template string. Code that programmatically
-// constructs template strings should not pre-escape left curly braces in string term parts.
-//
-// // TODO(anders): a future optimization would be to combine this with the other escaping done
-// // for strings (e.g. escaping quotes, backslashes, and JSON control characters) in a single operation
-// // to avoid multiple passes and allocations over the same string. That's currently done by
-// // strconv.Quote, so we would need to re-implement that logic in code of our own.
-// // NOTE(anders): I would love to come up with a better name for this component than
-// // "TemplateStringStringPart"..
+// EscapeTemplateStringStringPart escapes each literal '{' for use in a
+// template string. Any backslashes already in s are preserved.
 func EscapeTemplateStringStringPart(s string) string {
-	numUnescaped := countUnescapedLeftCurly(s)
-	if numUnescaped == 0 {
-		return s
-	}
-
-	return util.ByteSliceToString(AppendEscapedTemplateStringStringPart(make([]byte, 0, len(s)+numUnescaped), s))
+	return strings.ReplaceAll(s, "{", `\{`)
 }
 
+// AppendEscapedTemplateStringStringPart appends s with each literal '{' escaped.
 func AppendEscapedTemplateStringStringPart(buf []byte, s string) []byte {
-	if s[0] == '{' {
-		buf = append(buf, '\\', s[0])
-	} else {
-		buf = append(buf, s[0])
-	}
-
-	for i := 1; i < len(s); i++ {
-		if s[i] == '{' && s[i-1] != '\\' {
-			buf = append(buf, '\\', s[i])
-		} else {
-			buf = append(buf, s[i])
+	for {
+		before, after, found := strings.Cut(s, "{")
+		buf = append(buf, before...)
+		if !found {
+			return buf
 		}
+		buf = append(buf, '\\', '{')
+		s = after
 	}
-
-	return buf
-}
-
-func countUnescapedLeftCurly(s string) (n int) {
-	// Note(anders): while not the functions I'd intuitively reach for to solve this,
-	// they are hands down the fastest option here, as they're done in assembly, which
-	// performs about an order of magnitude better than a manual loop in Go.
-	if n = strings.Count(s, "{"); n > 0 {
-		n -= strings.Count(s, `\{`)
-	}
-	return n
 }
 
 // Var represents a variable as defined by the language.

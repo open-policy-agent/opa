@@ -142,23 +142,16 @@ func (ts *TemplateString) AppendText(buf []byte) ([]byte, error) {
 			buf = append(buf, '}')
 		case *Term:
 			if str, ok := x.Value.(String); ok {
-				// TODO(anders): this is a bit of a mess, but as explained by the comment on
-				// [EscapeTemplateStringStringPart], required as long as we rely on strconv for escaping, which adds
-				// quotes around the string that we don't want here, and trying to "unappend" them is not nice at all..
 				s := string(str)
-				ulc := countUnescapedLeftCurly(s)
-				sl := str.StringLength() + ulc - 2 // no surrounding quotes
-
-				if sl == len(s) { // no escaping needed
-					buf = append(buf, s...)
-				} else { // some escaping needed
-					if sl == len(s)+ulc { // only unescaped {
-						buf = AppendEscapedTemplateStringStringPart(buf, string(str))
-					} else { // full escaping needed. this is expensive but luckily rare
-						tmp := str.appendNoQuote(make([]byte, 0, sl))
-						ets := EscapeTemplateStringStringPart(util.ByteSliceToString(tmp))
-						buf = append(buf, ets...)
-					}
+				quotedLen := str.StringLength() - 2
+				switch {
+				case quotedLen == len(s):
+					buf = AppendEscapedTemplateStringStringPart(buf, s)
+				case !strings.Contains(s, "{"):
+					buf = str.appendNoQuote(buf)
+				default:
+					quoted := str.appendNoQuote(make([]byte, 0, quotedLen+2))
+					buf = AppendEscapedTemplateStringStringPart(buf, util.ByteSliceToString(quoted))
 				}
 			} else {
 				var err error

@@ -17,7 +17,75 @@ import (
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/ast/location"
+	"github.com/open-policy-agent/opa/v1/topdown"
 )
+
+func TestTemplateStringEscapedBraces(t *testing.T) {
+	tests := []struct {
+		name     string
+		template string
+		want     string
+	}{
+		{"issue 9710 raw", "$`C:\\\\{x}`", `C:\{x}`},
+		{"issue 9710 interpreted", `$"a\\\{b"`, `a\{b`},
+		{"interpreted one backslash", `$"a\{x}"`, "a{x}"},
+		{"interpreted two backslashes", `$"a\\{x}"`, `a\v`},
+		{"interpreted four backslashes", `$"a\\\\{x}"`, `a\\v`},
+		{"interpreted repeated braces", `$"\{\\\{{x}\{"`, `{\{v{`},
+		{"raw one backslash", "$`a\\{x}`", "a{x}"},
+		{"raw three backslashes", "$`a\\\\\\{x}`", `a\\{x}`},
+		{"raw four backslashes", "$`a\\\\\\\\{x}`", `a\\\{x}`},
+		{"raw multiline", "$`a\\\\{x}\n{x}\\{`", "a\\{x}\nv{"},
+		{"raw backslash before interpolation", "$`a{\"\\\\\"}{x}`", `a\v`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			const filename = "test.rego"
+			src := "package test\n\nx := \"v\"\n\nmsg := " + tc.template + "\n"
+			eval := func(t *testing.T, src string) {
+				t.Helper()
+				module, err := ast.ParseModule(filename, src)
+				if err != nil {
+					t.Fatalf("parse policy: %v\n%s", err, src)
+				}
+				compiler := ast.NewCompiler()
+				if compiler.Compile(map[string]*ast.Module{filename: module}); compiler.Failed() {
+					t.Fatal(compiler.Errors)
+				}
+				results, err := topdown.NewQuery(ast.MustParseBody("data.test.msg = result")).WithCompiler(compiler).Run(t.Context())
+				if err != nil {
+					t.Fatalf("evaluate policy: %v", err)
+				}
+				if len(results) != 1 {
+					t.Fatalf("expected a single result, got %v", results)
+				}
+				if got := results[0]["result"]; !ast.StringTerm(tc.want).Equal(got) {
+					t.Fatalf("evaluated to %v, want %q\n%s", got, tc.want, src)
+				}
+			}
+
+			eval(t, src)
+			t.Run("format", func(t *testing.T) {
+				formatted, err := Source(filename, []byte(src))
+				if err != nil {
+					t.Fatal(err)
+				}
+				eval(t, string(formatted))
+
+				again, err := Source(filename, formatted)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !bytes.Equal(formatted, again) {
+					t.Fatalf("formatting twice changed the source:\nfirst:\n%s\nsecond:\n%s", formatted, again)
+				}
+			})
+			t.Run("serialize", func(t *testing.T) {
+				eval(t, ast.MustParseModule(src).String())
+			})
+		})
+	}
+}
 
 func TestFormatNilLocation(t *testing.T) {
 	tests := []struct {

@@ -1736,8 +1736,9 @@ func TestEscapeTemplateStringStringPart(t *testing.T) {
 	}{
 		{inp: "", exp: ""},
 		{inp: "{", exp: "\\{"},
-		{inp: "\\{", exp: "\\{"},
-		{inp: "{\\{}", exp: "\\{\\{}"},
+		{inp: `\{`, exp: `\\{`},
+		{inp: `\\{`, exp: `\\\{`},
+		{inp: `{\{}`, exp: `\{\\{}`},
 		{inp: "\n{", exp: "\n\\{"},
 		{inp: "}{", exp: "}\\{"},
 		{inp: "no curly!!!", exp: "no curly!!!"},
@@ -1751,36 +1752,6 @@ func TestEscapeTemplateStringStringPart(t *testing.T) {
 
 			if got := EscapeTemplateStringStringPart(c.inp); got != c.exp {
 				t.Fatalf("\nexp %q\ngot %q", c.exp, got)
-			}
-		})
-	}
-}
-
-func TestCountUnescapedLeftCurly(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		inp string
-		exp int
-	}{
-		{inp: "", exp: 0},
-		{inp: "{", exp: 1},
-		{inp: "\\{", exp: 0},
-		{inp: "{\\{}", exp: 1},
-		{inp: "\n{", exp: 1},
-		{inp: "}{", exp: 1},
-		{inp: "no curly!!!", exp: 0},
-		{inp: "{unes{caped", exp: 2},
-		{inp: "{{{{{{{{{{", exp: 10},
-		{inp: "\\{{\\{{\\{{", exp: 3},
-	}
-
-	for _, c := range cases {
-		t.Run(fmt.Sprintf("%q", c.inp), func(t *testing.T) {
-			t.Parallel()
-
-			if got := countUnescapedLeftCurly(c.inp); got != c.exp {
-				t.Fatalf("\nexp %d\ngot %d", c.exp, got)
 			}
 		})
 	}
