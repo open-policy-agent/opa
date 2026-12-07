@@ -13990,6 +13990,36 @@ func TestQueryCompilerRewriteTemplateStringsErrors(t *testing.T) {
 	}
 }
 
+func TestQueryCompilerRewriteTemplateStringsLogicalOperatorErrors(t *testing.T) {
+	cases := []struct {
+		note   string
+		query  string
+		expErr string
+	}{
+		{
+			note:   "or",
+			query:  `$"{true or true}"`,
+			expErr: "rego_compile_error: unexpected 'or' in template-string expression",
+		},
+		{
+			note:   "and",
+			query:  `$"{true and true}"`,
+			expErr: "rego_compile_error: unexpected 'and' in template-string expression",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.note, func(t *testing.T) {
+			c := NewCompiler().WithDefaultRegoVersion(RegoV2)
+			_, err := c.QueryCompiler().Compile(MustParseBodyWithOpts(tc.query, ParserOptions{RegoVersion: RegoV2}))
+
+			if err == nil || !strings.Contains(err.Error(), tc.expErr) {
+				t.Fatalf("expected error containing %q, got: %v", tc.expErr, err)
+			}
+		})
+	}
+}
+
 // The query compiler has no module, so the compiler's default Rego version decides
 // whether the rego_v2 feature implies template_strings.
 func TestQueryCompilerTemplateStringsCapabilities(t *testing.T) {

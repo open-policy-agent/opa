@@ -3096,6 +3096,18 @@ func rewriteTemplateStringTerm(tsr *templateStringRewriter, globals VarSet, t *T
 
 type builtinLocator func(Ref) *Builtin
 
+// templateStringExprName names a non-term expression found in a template-string,
+// using the Rego keyword for the logical operators that can reach the compiler.
+func templateStringExprName(terms any) string {
+	switch terms.(type) {
+	case *LogicalOr:
+		return "or"
+	case *LogicalAnd:
+		return "and"
+	}
+	return TypeName(terms)
+}
+
 func rewriteTemplateString(tsr *templateStringRewriter, safe VarSet, loc *Location, ts *TemplateString) (Call, Errors) {
 	if !tsr.capsSupport {
 		return nil, Errors{NewError(CompileErr, loc, "template-strings are not supported")}
@@ -3131,7 +3143,7 @@ func rewriteTemplateString(tsr *templateStringRewriter, safe VarSet, loc *Locati
 						errs = append(errs, NewError(
 							CompileErr,
 							p.Location,
-							"unexpected template-string expression type: %T", p.Terms))
+							"unexpected '%s' in template-string expression", templateStringExprName(p.Terms)))
 						continue
 					}
 				}
