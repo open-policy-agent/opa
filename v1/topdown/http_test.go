@@ -1452,6 +1452,62 @@ func TestHTTPSendInterQueryCaching(t *testing.T) {
 	}
 }
 
+func TestHTTPSendInterQueryCachingSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	body := strings.Repeat("x", 2000)
+
+	tests := []struct {
+		note             string
+		maxSizeBytes     int
+		expectedReqCount int
+	}{
+		{note: "response exceeds limit", maxSizeBytes: 1000, expectedReqCount: 3},
+		{note: "response within limit", maxSizeBytes: 10000, expectedReqCount: 1},
+	}
+
+	for _, mode := range []string{"serialized", "deserialized"} {
+		for _, tc := range tests {
+			t.Run(mode+"/"+tc.note, func(t *testing.T) {
+				t.Parallel()
+
+				var requests int
+				ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					requests++
+					_, _ = w.Write([]byte(body))
+				}))
+				defer ts.Close()
+
+				config, err := iCache.ParseCachingConfig(fmt.Appendf(nil, `{"inter_query_builtin_cache": {"max_size_bytes": %d}}`, tc.maxSizeBytes))
+				if err != nil {
+					t.Fatal(err)
+				}
+				interQueryCache := iCache.NewInterQueryCache(config)
+
+				qStr := fmt.Sprintf(`http.send({"method": "get", "url": %q, "force_cache": true, "force_cache_duration_seconds": 300, "caching_mode": %q}, x)`, ts.URL, mode)
+				store := inmem.New()
+
+				for range 3 {
+					txn := storage.NewTransactionOrDie(t.Context(), store)
+					q := NewQuery(ast.MustParseBody(qStr)).
+						WithCompiler(ast.NewCompiler()).
+						WithInterQueryBuiltinCache(interQueryCache).
+						WithStore(store).
+						WithTransaction(txn)
+					if _, err := q.Run(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					store.Abort(t.Context(), txn)
+				}
+
+				if requests != tc.expectedReqCount {
+					t.Fatalf("Expected to get %d requests, got %d", tc.expectedReqCount, requests)
+				}
+			})
+		}
+	}
+}
+
 func TestHTTPSendInterQueryForceCaching(t *testing.T) {
 	t.Parallel()
 
@@ -1687,7 +1743,7 @@ func TestHTTPSendInterQueryForceCachingRefresh(t *testing.T) {
 			request := strings.ReplaceAll(tc.request, "%URL%", ts.URL)
 			request = strings.ReplaceAll(request, "%CACHE%", strconv.Itoa(cacheTime))
 			full := fmt.Sprintf("http.send(%s, x)", request)
-			config, _ := iCache.ParseCachingConfig([]byte(`{"inter_query_builtin_cache": {"max_size_bytes": 500, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`))
+			config, _ := iCache.ParseCachingConfig([]byte(`{"inter_query_builtin_cache": {"max_size_bytes": 1000, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`))
 			interQueryCache := iCache.NewInterQueryCacheWithContext(t.Context(), config)
 			q := NewQuery(ast.MustParseBody(full)).
 				WithInterQueryBuiltinCache(interQueryCache).
@@ -1925,7 +1981,7 @@ func TestHTTPSendInterQueryCachingNewResp(t *testing.T) {
 }
 
 func newQuery(qStr string, t0 time.Time) *Query {
-	config, _ := iCache.ParseCachingConfig([]byte(`{"inter_query_builtin_cache": {"max_size_bytes": 500, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`))
+	config, _ := iCache.ParseCachingConfig([]byte(`{"inter_query_builtin_cache": {"max_size_bytes": 1000, "stale_entry_eviction_period_seconds": 1, "forced_eviction_threshold_percentage": 80},}`))
 	interQueryCache := iCache.NewInterQueryCacheWithContext(context.Background(), config)
 	ctx := context.Background()
 	store := inmem.New()
@@ -3628,6 +3684,77 @@ func TestSocketHTTPGetRequest(t *testing.T) {
 
 	for _, tc := range tests {
 		runTopDownTestCase(t, data, tc.note, append(tc.rules, httpSendHelperRules...), tc.expected)
+	}
+}
+
+// TestHTTPSendAllowNetUnix ensures an allow-listed URL authority cannot
+// authorize a unix:// destination. useSocket dials the socket query parameter
+// and ignores the host, so allow_net must reject the scheme outright.
+func TestHTTPSendAllowNetUnix(t *testing.T) {
+	t.Parallel()
+
+	tmpF, err := os.CreateTemp(t.TempDir(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	socketPath := tmpF.Name()
+	tmpF.Close()
+	_ = os.Remove(socketPath)
+
+	socket, err := net.Listen("unix", socketPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var calls int
+	rs := http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			calls++
+			w.WriteHeader(http.StatusOK)
+		}),
+	}
+
+	go func() {
+		_ = rs.Serve(socket)
+	}()
+	defer rs.Close()
+
+	rawURL := "unix://localhost/end/point?socket=" + url.PathEscape(socketPath)
+	rules := []string{fmt.Sprintf(
+		`p = x { http.send({"method": "get", "url": %q}, resp); x := remove_headers(resp) }`, rawURL)}
+
+	unixErr := &Error{
+		Code:    "eval_builtin_error",
+		Message: "http.send: disallowed unix socket destination when allow_net is set",
+	}
+
+	tests := []struct {
+		note     string
+		options  func(*Query) *Query
+		expected any
+	}{
+		{
+			"http.send unix allow_net lists decorative host",
+			setAllowNet([]string{"localhost"}),
+			unixErr,
+		},
+		{
+			"http.send unix allow_net empty",
+			setAllowNet([]string{}),
+			unixErr,
+		},
+	}
+
+	data := loadSmallTestData()
+
+	for _, tc := range tests {
+		startingCalls := calls
+		runTopDownTestCase(t, data, tc.note, append(rules, httpSendHelperRules...), tc.expected, tc.options)
+		// Error expectations run the query once (no partial-eval replay).
+		if calls != startingCalls {
+			t.Errorf("%s: expected socket not to be contacted, got %d calls", tc.note, calls-startingCalls)
+		}
 	}
 }
 

@@ -84,7 +84,10 @@ func TestBodiesToUCASTMirrorsComparison(t *testing.T) {
 		{`input.fruits.price >= 10`, "gte"},
 	} {
 		t.Run(tc.expr, func(t *testing.T) {
-			node := BodiesToUCAST([]ast.Body{ast.MustParseBody(tc.expr)}, &Opts{})
+			node, err := BodiesToUCAST([]ast.Body{ast.MustParseBody(tc.expr)}, &Opts{})
+			if err != nil {
+				t.Fatal(err)
+			}
 			if node == nil || node.Op != tc.op {
 				t.Errorf("expected operator %q, got %+v", tc.op, node)
 			}

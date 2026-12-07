@@ -242,6 +242,8 @@ func (c *Config) validateAndInjectDefaults() error {
 
 // InterQueryCacheValue defines the interface for the data that the inter-query cache holds.
 type InterQueryCacheValue interface {
+	// SizeInBytes returns the size of the value. The cache adds the size of the
+	// key on top of this when enforcing max_size_bytes.
 	SizeInBytes() int64
 	Clone() (InterQueryCacheValue, error)
 }
@@ -303,6 +305,7 @@ type cacheItem struct {
 	value      InterQueryCacheValue
 	expiresAt  time.Time
 	keyElement *list.Element
+	size       int64
 }
 
 type cache struct {
@@ -339,7 +342,7 @@ func (c *cache) Insert(k ast.Value, v InterQueryCacheValue) (dropped int) {
 func (c *cache) Get(k ast.Value) (InterQueryCacheValue, bool) {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
-	cacheItem, ok := c.unsafeGet(k)
+	cacheItem, ok := c.unsafeGet(k.String())
 
 	if ok {
 		return cacheItem.value, true
@@ -351,7 +354,7 @@ func (c *cache) Get(k ast.Value) (InterQueryCacheValue, bool) {
 func (c *cache) Delete(k ast.Value) {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
-	c.unsafeDelete(k)
+	c.unsafeDelete(k.String())
 }
 
 func (c *cache) UpdateConfig(config *Config) {
@@ -370,46 +373,49 @@ func (c *cache) Clone(value InterQueryCacheValue) (InterQueryCacheValue, error) 
 }
 
 func (c *cache) unsafeInsert(k ast.Value, v InterQueryCacheValue, expiresAt time.Time) (dropped int) {
-	size := v.SizeInBytes()
-	limit := int64(math.Ceil(float64(c.forcedEvictionThresholdPercentage())/100.0) * (float64(c.maxSizeBytes())))
+	// The key is stored in both c.items and c.l, but both share the same backing
+	// bytes, so it is counted once.
+	key := k.String()
+	size := int64(len(key)) + v.SizeInBytes()
+	limit := int64(math.Ceil(float64(c.forcedEvictionThresholdPercentage()) / 100.0 * float64(c.maxSizeBytes())))
 	if limit > 0 {
 		if size > limit {
 			dropped++
 			return dropped
 		}
 
-		for key := c.l.Front(); key != nil && (c.usage+size > limit); key = c.l.Front() {
-			dropKey := key.Value.(ast.Value)
-			c.unsafeDelete(dropKey)
+		for e := c.l.Front(); e != nil && (c.usage+size > limit); e = c.l.Front() {
+			c.unsafeDelete(e.Value.(string))
 			dropped++
 		}
 	}
 
 	// By deleting the old value, if it exists, we ensure the usage variable stays correct
-	c.unsafeDelete(k)
+	c.unsafeDelete(key)
 
-	c.items[k.String()] = cacheItem{
+	c.items[key] = cacheItem{
 		value:      v,
 		expiresAt:  expiresAt,
-		keyElement: c.l.PushBack(k),
+		keyElement: c.l.PushBack(key),
+		size:       size,
 	}
 	c.usage += size
 	return dropped
 }
 
-func (c *cache) unsafeGet(k ast.Value) (cacheItem, bool) {
-	value, ok := c.items[k.String()]
+func (c *cache) unsafeGet(k string) (cacheItem, bool) {
+	value, ok := c.items[k]
 	return value, ok
 }
 
-func (c *cache) unsafeDelete(k ast.Value) {
+func (c *cache) unsafeDelete(k string) {
 	cacheItem, ok := c.unsafeGet(k)
 	if !ok {
 		return
 	}
 
-	c.usage -= cacheItem.value.SizeInBytes()
-	delete(c.items, k.String())
+	c.usage -= cacheItem.size
+	delete(c.items, k)
 	c.l.Remove(cacheItem.keyElement)
 }
 
@@ -441,14 +447,15 @@ func (c *cache) staleEntryEvictionTimePeriodSeconds() int64 {
 func (c *cache) cleanStaleValues() (dropped int) {
 	c.mtx.Lock()
 	defer c.mtx.Unlock()
-	for key := c.l.Front(); key != nil; {
-		nextKey := key.Next()
+	for e := c.l.Front(); e != nil; {
+		next := e.Next()
+		key := e.Value.(string)
 		// if expiresAt is zero, the item doesn't have an expiry
-		if ea := c.items[(key.Value.(ast.Value)).String()].expiresAt; !ea.IsZero() && ea.Before(time.Now()) {
-			c.unsafeDelete(key.Value.(ast.Value))
+		if ea := c.items[key].expiresAt; !ea.IsZero() && ea.Before(time.Now()) {
+			c.unsafeDelete(key)
 			dropped++
 		}
-		key = nextKey
+		e = next
 	}
 	return dropped
 }

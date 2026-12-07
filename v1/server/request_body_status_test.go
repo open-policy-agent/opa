@@ -129,3 +129,39 @@ func TestRequestBodyLimitStatus(t *testing.T) {
 		}
 	}
 }
+
+func TestDiagnosticRequestBodyLimit(t *testing.T) {
+	ctx := t.Context()
+	store := inmem.New()
+	if err := storage.Txn(ctx, store, storage.WriteParams, func(txn storage.Transaction) error {
+		return store.UpsertPolicy(ctx, txn, "authz", []byte("package system.authz\nimport rego.v1\nallow := true"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	manager, err := plugins.New([]byte(`{"server":{"decoding":{"max_length":64}}}`), "test", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := manager.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { manager.Stop(ctx) })
+	srv := New().WithStore(store).WithManager(manager).WithAuthorization(AuthorizationBasic)
+	if _, err := srv.Init(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, chunked := range []bool{false, true} {
+		t.Run(fmt.Sprintf("chunked=%t", chunked), func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/v1/data/test", strings.NewReader(strings.Repeat(" ", 65)+"{}"))
+			if chunked {
+				req.ContentLength = -1
+			}
+			recorder := httptest.NewRecorder()
+			srv.DiagnosticHandler.ServeHTTP(recorder, req)
+			if recorder.Code != http.StatusBadRequest || !strings.Contains(recorder.Body.String(), "request body too large") {
+				t.Fatalf("got %d %s, want 400 request body too large", recorder.Code, recorder.Body.String())
+			}
+		})
+	}
+}

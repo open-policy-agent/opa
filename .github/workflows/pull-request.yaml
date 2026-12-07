@@ -124,6 +124,10 @@ jobs:
           run: ubuntu-24.04
           targets: ci-build-windows
           arch: amd64
+        - os: windows
+          run: ubuntu-24.04
+          targets: ci-build-windows
+          arch: arm64
         - os: darwin
           run: macos-15-intel
           targets: ci-build-darwin
@@ -146,18 +150,10 @@ jobs:
         persist-credentials: false
 
     - name: Install Go
-      uses: actions/setup-go@v7.0.0
+      uses: actions/setup-go@v7.1.0
       with:
         go-version-file: .go-version
       if: matrix.os != 'linux'
-    - uses: jdx/mise-action@v5.2.4
-      with:
-        install: true
-        cache: true
-        mise_toml: |
-          [tools]
-          zig = "0.16.0"
-      if: matrix.os == 'windows'
 
     - name: Download generated artifacts
       uses: actions/download-artifact@v8.0.2
@@ -171,9 +167,8 @@ jobs:
       timeout-minutes: 30
 
     - name: Check working copy is clean
-      # A file left behind in the checkout (the windows build installs mise,
-      # which writes mise.toml) would mark release binaries as built from a
-      # dirty tree.
+      # A file left behind in the checkout would mark release binaries as
+      # built from a dirty tree.
       run: ./build/check-working-copy.sh
 
     - name: Upload binaries - No Go tags
@@ -203,7 +198,7 @@ jobs:
         persist-credentials: false
 
     - name: Install Go
-      uses: actions/setup-go@v7.0.0
+      uses: actions/setup-go@v7.1.0
       with:
         go-version-file: .go-version
 
@@ -284,7 +279,7 @@ jobs:
           persist-credentials: false
 
       - name: buf lint and breaking
-        uses: bufbuild/buf-action@v1.6.0
+        uses: bufbuild/buf-action@v1.7.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }}
           lint: true
@@ -306,7 +301,7 @@ jobs:
           persist-credentials: false
 
       - name: Run zizmor
-        uses: zizmorcore/zizmor-action@v0.8.1
+        uses: zizmorcore/zizmor-action@v0.9.2
 
   # Fails when .github/workflows/actions.lock is out of sync with the
   # workflows or a locked pin no longer verifies upstream.
@@ -427,7 +422,7 @@ jobs:
       env:
         GOARCH: arm64
 
-  # Note(philipc): We only run the amd64 targets for windows/linux
+  # Note(philipc): We only run the amd64 targets for linux
   smoke-test-binaries:
     runs-on: ${{ matrix.run }}
     needs: [go-build, check-changes]
@@ -457,6 +452,10 @@ jobs:
           run: windows-latest
           exec: opa_windows_amd64.exe
           arch: amd64
+        - os: windows
+          run: windows-11-arm
+          exec: opa_windows_arm64.exe
+          arch: arm64
 
     steps:
     - name: Check out code
@@ -465,7 +464,7 @@ jobs:
         persist-credentials: false
 
     - name: Install Go
-      uses: actions/setup-go@v7.0.0
+      uses: actions/setup-go@v7.1.0
       with:
         go-version: stable
 
@@ -512,7 +511,7 @@ jobs:
       uses: actions/download-artifact@v8.0.2
       with:
         name: generated
-    - uses: actions/setup-go@v7.0.0
+    - uses: actions/setup-go@v7.1.0
       with:
         go-version: ${{ matrix.version }}
     - run: make build
@@ -677,12 +676,8 @@ jobs:
       with:
         persist-credentials: false
 
-    - name: Install Vale
-      run: |
-        wget -O vale.tar.gz https://github.com/errata-ai/vale/releases/download/v3.13.0/vale_3.13.0_Linux_64-bit.tar.gz
-        sudo tar xzf vale.tar.gz -C /usr/local/bin vale
-        rm vale.tar.gz
-        vale --version
+    - name: Setup Vale
+      uses: $/.github/actions/setup-vale
 
     - name: Run Vale spell check
       run: make docs-spell-check

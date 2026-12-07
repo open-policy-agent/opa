@@ -1,0 +1,55 @@
+cases:
+  - note: functions/var-in-ref
+    modules:
+      - |
+        package test
+
+        a.b[c](x) := x if c = "c"
+    want_errors:
+      - code: rego_type_error
+        row: 3
+        col: 5
+        message: "functions cannot have variables, references, or composite values in their rule ref: a.b[c]"
+    exhaustive: true
+  - note: functions/var-in-ref-with-caller
+    # The error must be reported against the definition. What, if anything, an
+    # implementation also reports against the call site is not pinned.
+    modules:
+      - |
+        package test
+
+        p := a.b.c(2)
+
+        a.b[c](x) := x if c = "c"
+    want_errors:
+      - code: rego_type_error
+        row: 5
+        col: 5
+        message: "functions cannot have variables, references, or composite values in their rule ref: a.b[c]"
+    exhaustive: false
+  - note: functions/rule-ref-in-ref
+    modules:
+      - |
+        package test
+
+        a.b[c](x) := x
+
+        c := "c"
+    want_errors:
+      - code: rego_type_error
+        row: 3
+        col: 5
+        message: "functions cannot have variables, references, or composite values in their rule ref: a.b[data.test.c]"
+    exhaustive: true
+  - note: functions/composite-in-ref
+    modules:
+      - |
+        package test
+
+        a.b[["c"]](x) := x
+    want_errors:
+      - code: rego_type_error
+        row: 3
+        col: 5
+        message: "functions cannot have variables, references, or composite values in their rule ref: a.b[[\"c\"]]"
+    exhaustive: true

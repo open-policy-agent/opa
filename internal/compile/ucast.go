@@ -17,9 +17,12 @@ type Opts struct {
 	Translations map[string]any
 }
 
-func BodiesToUCAST(bs []ast.Body, opts *Opts) *ucast.UCASTNode {
+// BodiesToUCAST converts the queries of a partial evaluation result to a UCAST
+// tree. A nil node is no error: it means the queries impose no conditions, an
+// unconditional YES. Anything that cannot be translated is an error.
+func BodiesToUCAST(bs []ast.Body, opts *Opts) (*ucast.UCASTNode, error) {
 	if len(bs) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	// If there's only one body, convert it directly
@@ -27,12 +30,15 @@ func BodiesToUCAST(bs []ast.Body, opts *Opts) *ucast.UCASTNode {
 		return bodyToUCAST(bs[0], opts)
 	}
 
-	// Multiple expressions are combined with AND
+	// Multiple bodies are combined with OR
 	nodes := make([]ucast.UCASTNode, len(bs))
 	for i := range bs {
-		u := bodyToUCAST(bs[i], opts)
-		if u == nil {
-			return nil
+		u, err := bodyToUCAST(bs[i], opts)
+		if err != nil {
+			return nil, err
+		}
+		if u == nil { // one body holds unconditionally, so the disjunction does
+			return nil, nil
 		}
 		nodes[i] = *u
 	}
@@ -40,12 +46,12 @@ func BodiesToUCAST(bs []ast.Body, opts *Opts) *ucast.UCASTNode {
 		Type:  "compound",
 		Op:    "or",
 		Value: nodes,
-	}
+	}, nil
 }
 
-func bodyToUCAST(body ast.Body, opts *Opts) *ucast.UCASTNode {
+func bodyToUCAST(body ast.Body, opts *Opts) (*ucast.UCASTNode, error) {
 	if len(body) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	// If there's only one expression, convert it directly
@@ -56,9 +62,9 @@ func bodyToUCAST(body ast.Body, opts *Opts) *ucast.UCASTNode {
 	// Multiple expressions are combined with AND
 	nodes := make([]ucast.UCASTNode, len(body))
 	for i, expr := range body {
-		u := exprToUCAST(expr, opts)
-		if u == nil {
-			return nil
+		u, err := exprToUCAST(expr, opts)
+		if err != nil {
+			return nil, err
 		}
 		nodes[i] = *u
 	}
@@ -66,15 +72,18 @@ func bodyToUCAST(body ast.Body, opts *Opts) *ucast.UCASTNode {
 		Type:  "compound",
 		Op:    "and",
 		Value: nodes,
-	}
+	}, nil
 }
 
-func exprToUCAST(expr *ast.Expr, opts *Opts) *ucast.UCASTNode {
+func exprToUCAST(expr *ast.Expr, opts *Opts) (*ucast.UCASTNode, error) {
 	if expr == nil || !expr.IsCall() {
-		return nil
+		return nil, fmt.Errorf("invalid statement %v", expr)
 	}
 
-	ref, flip := refFromCall(expr)
+	ref, flip, ok := refFromCall(expr)
+	if !ok {
+		return nil, fmt.Errorf("%v: no field operand", expr)
+	}
 	return callToNode(expr, ref, flip, opts)
 }
 
@@ -94,36 +103,37 @@ func refToField(r ast.Ref, opts *Opts) (string, error) {
 	return translateField(strings.Join(parts, "."), opts.Translations), nil
 }
 
-func toFieldNode(op string, r ast.Ref, v ast.Value, opts *Opts, refOK bool) *ucast.UCASTNode {
+func toFieldNode(op string, r ast.Ref, v ast.Value, opts *Opts, refOK bool) (*ucast.UCASTNode, error) {
 	var value any
 	switch v := v.(type) {
 	case ast.Ref:
-		if refOK {
-			f, err := refToField(v, opts)
-			if err != nil {
-				return nil
-			}
-			value = ucast.FieldRef{
-				Field: f,
-			}
+		if !refOK {
+			return nil, fmt.Errorf("%v: reference to field operand not supported: %v", op, v)
+		}
+		f, err := refToField(v, opts)
+		if err != nil {
+			return nil, err
+		}
+		value = ucast.FieldRef{
+			Field: f,
 		}
 	case ast.Var:
 		if op == ast.Equality.Name { // _ = <unknown>
 			op = "ne" // this will end up as `unknown IS NOT NULL`
-		} else { // we used to run into "var needs evaluation" below, let's just return nil here
-			return nil
+		} else {
+			return nil, fmt.Errorf("%v: var needs evaluation: %v", op, v)
 		}
 	default:
 		var err error
 		value, err = ast.ValueToInterface(v, nil)
 		if err != nil {
-			return nil
+			return nil, err
 		}
 	}
 
 	f, err := refToField(r, opts)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	if value == nil {
 		value = ucast.Null{}
@@ -133,7 +143,7 @@ func toFieldNode(op string, r ast.Ref, v ast.Value, opts *Opts, refOK bool) *uca
 		Op:    op,
 		Field: f,
 		Value: value,
-	}
+	}, nil
 }
 
 // mirrored maps a comparison to the one that holds with its operands swapped.
@@ -146,7 +156,7 @@ var mirrored = map[string]string{
 
 // callToNode converts a call expression to a UCASTNode, and flips the arguments
 // and the comparison operator if needed.
-func callToNode(e *ast.Expr, f ast.Ref, flip bool, opts *Opts) *ucast.UCASTNode {
+func callToNode(e *ast.Expr, f ast.Ref, flip bool, opts *Opts) (*ucast.UCASTNode, error) {
 	ref := e.OperatorTerm().Value.(ast.Ref)
 	op := ref.String()
 
@@ -173,7 +183,7 @@ func callToNode(e *ast.Expr, f ast.Ref, flip bool, opts *Opts) *ucast.UCASTNode 
 	case ast.AnySuffixMatch.Name:
 		op = "endswith"
 	default:
-		return nil
+		return nil, fmt.Errorf("unsupported builtin %v", op)
 	}
 
 	i := 1
@@ -182,26 +192,28 @@ func callToNode(e *ast.Expr, f ast.Ref, flip bool, opts *Opts) *ucast.UCASTNode 
 		op = cmp.Or(mirrored[op], op) // optionally replace operator
 	}
 
-	fn := toFieldNode(op, f, e.Operand(i).Value, opts, refOK)
+	fn, err := toFieldNode(op, f, e.Operand(i).Value, opts, refOK)
+	if err != nil {
+		return nil, err
+	}
 	if !e.Negated {
-		return fn
+		return fn, nil
 	}
 
-	value := make([]ucast.UCASTNode, 1)
-	value[0] = *fn
 	return &ucast.UCASTNode{
 		Type:  "compound",
 		Op:    "not",
-		Value: value,
-	}
+		Value: []ucast.UCASTNode{*fn},
+	}, nil
 }
 
-func refFromCall(e *ast.Expr) (ast.Ref, bool) {
+func refFromCall(e *ast.Expr) (ast.Ref, bool, bool) {
 	leftRef, ok := e.Operand(0).Value.(ast.Ref)
 	if ok { // lhs is unknown
-		return leftRef, false
+		return leftRef, false, true
 	}
-	return e.Operand(1).Value.(ast.Ref), true // rhs is unknown
+	rightRef, ok := e.Operand(1).Value.(ast.Ref)
+	return rightRef, true, ok // rhs is unknown
 }
 
 func translateField(field string, translations map[string]any) string {

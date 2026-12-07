@@ -87,6 +87,22 @@ test_no_warnings[tc.note] if {
 				"keys": {"my_key": {"key": "abc", "algorithm": "HS256"}},
 			},
 		},
+		{
+			"note": "polling with superseded_etag_ttl_seconds",
+			"config": {
+				"discovery": {"polling": {"superseded_etag_ttl_seconds": 5}},
+				"bundle": {"polling": {"superseded_etag_ttl_seconds": 5}},
+				"bundles": {"a": {"polling": {"superseded_etag_ttl_seconds": 5}}},
+			},
+		},
+		{
+			"note": "distributed_tracing with exclude_paths",
+			"config": {"distributed_tracing": {
+				"type": "http",
+				"address": "localhost:4318",
+				"exclude_paths": ["/health**"],
+			}},
+		},
 	]
 
 	config.warnings == set() with input as _input(tc.config)

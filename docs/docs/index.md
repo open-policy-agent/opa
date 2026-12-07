@@ -834,17 +834,26 @@ These packages are maintained by their respective communities and may not always
 </TabItem>
 
 <TabItem value="windows" label="Windows">
-Download the Windows binary using PowerShell:
+Download the Windows binary using PowerShell, or using curl (if available):
 
-```powershell
-Invoke-WebRequest -Uri "https://openpolicyagent.org/downloads/latest/opa_windows_amd64.exe" -OutFile "opa.exe"
-```
-
-Or using curl (if available):
-
-```cmd
-curl -L -o opa.exe https://openpolicyagent.org/downloads/latest/opa_windows_amd64.exe
-```
+<Tabs>
+  <TabItem value="windows_amd64" label="amd64" default>
+    ```powershell
+    Invoke-WebRequest -Uri "https://openpolicyagent.org/downloads/latest/opa_windows_amd64.exe" -OutFile "opa.exe"
+    ```
+    ```cmd
+    curl -L -o opa.exe https://openpolicyagent.org/downloads/latest/opa_windows_amd64.exe
+    ```
+  </TabItem>
+  <TabItem value="windows_arm64" label="arm64">
+    ```powershell
+    Invoke-WebRequest -Uri "https://openpolicyagent.org/downloads/latest/opa_windows_arm64.exe" -OutFile "opa.exe"
+    ```
+    ```cmd
+    curl -L -o opa.exe https://openpolicyagent.org/downloads/latest/opa_windows_arm64.exe
+    ```
+  </TabItem>
+</Tabs>
 
 Add the OPA binary to your PATH by creating a Tools directory for it:
 

@@ -1205,29 +1205,6 @@ func BenchmarkEscapeTemplateStringStringPart(b *testing.B) {
 	}
 }
 
-func BenchmarkCountUnescapedLeftCurly(b *testing.B) {
-	inputs := []string{
-		"",
-		"{",
-		"\\{",
-		"}{",
-		"no curly!!!",
-		"{unes{caped",
-		"{{{{{{{{{{",
-	}
-	repeat := 100
-
-	for _, input := range inputs {
-		b.Run(fmt.Sprintf("%s * %d", input, repeat), func(b *testing.B) {
-			s := strings.Repeat(input, repeat)
-			for b.Loop() {
-				// expected output covered in test already
-				_ = countUnescapedLeftCurly(s)
-			}
-		})
-	}
-}
-
 // 142.7 ns/op      96 B/op       8 allocs/op // original
 // 92.95 ns/op      32 B/op       1 allocs/op // using TextAppender, prealloc len, and ByteSliceToString
 func BenchmarkTemplateStringToString(b *testing.B) {

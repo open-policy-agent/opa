@@ -146,13 +146,13 @@ func (ts *TemplateString) AppendText(buf []byte) ([]byte, error) {
 				// [EscapeTemplateStringStringPart], required as long as we rely on strconv for escaping, which adds
 				// quotes around the string that we don't want here, and trying to "unappend" them is not nice at all..
 				s := string(str)
-				ulc := countUnescapedLeftCurly(s)
-				sl := str.StringLength() + ulc - 2 // no surrounding quotes
+				lc := strings.Count(s, "{")
+				sl := str.StringLength() + lc - 2 // no surrounding quotes
 
 				if sl == len(s) { // no escaping needed
 					buf = append(buf, s...)
 				} else { // some escaping needed
-					if sl == len(s)+ulc { // only unescaped {
+					if sl == len(s)+lc { // only {
 						buf = AppendEscapedTemplateStringStringPart(buf, string(str))
 					} else { // full escaping needed. this is expensive but luckily rare
 						tmp := str.appendNoQuote(make([]byte, 0, sl))

@@ -352,7 +352,12 @@ func applyPatches(source *ast.Term, operations *ast.Array) (*ast.Term, error) {
 		}
 	}
 
-	return et.Render(), nil
+	result := et.Render()
+	if result == nil {
+		return nil, errors.New("cannot remove the root document")
+	}
+
+	return result, nil
 }
 
 func builtinJSONPatch(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {

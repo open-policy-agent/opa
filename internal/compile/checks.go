@@ -233,12 +233,13 @@ func checkOperand(c *checker, op, t *ast.Term) *ast.Error {
 		}
 		return err(loc, "%v: nested call operand: %v", op, v)
 	case ast.Ref:
-		if v.HasPrefix(ast.InputRootRef) {
+		// References into the unknowns name columns: plain string keys only.
+		if v.HasPrefix(ast.InputRootRef) && slices.IndexFunc(v[1:], isNotString) < 0 {
 			if len(v) == 3 {
 				return nil
 			}
-			// input.doc.address.city: a nested field, named by plain keys only.
-			if len(v) > 3 && c.constraints.Supports("nested-fields") && slices.IndexFunc(v[1:], isNotString) < 0 {
+			// input.doc.address.city: a nested field.
+			if len(v) > 3 && c.constraints.Supports("nested-fields") {
 				return nil
 			}
 			if len(v) == 2 && c.shortUnknowns.Contains(string(v[1].Value.(ast.String))) {

@@ -55,9 +55,20 @@ func builtinReachable(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Ter
 
 	// Keep going as long as we have nodes in the queue.
 	for len(queue) > 0 {
+		node := queue[0]
+		queue = queue[1:]
+
+		// A node can be queued once per parent before it is expanded (a
+		// diamond: two routes to the same node). Expanding every copy
+		// re-queues its neighbors again, which is exponential in the number
+		// of stacked diamonds. An expanded node has queued all its neighbors
+		// already, so skipping it changes nothing in the result.
+		if reached.Contains(node) {
+			continue
+		}
+
 		// Get the edges for this node.  If the node was not in the graph,
 		// `edges` will be `nil` and we can ignore it.
-		node := queue[0]
 		if edges := graph.Get(node); edges != nil {
 			// Add all the newly discovered neighbors.
 			foreachVertex(edges, func(neighbor *ast.Term) {
@@ -68,7 +79,6 @@ func builtinReachable(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Ter
 			// Mark the node as reached.
 			reached.Add(node)
 		}
-		queue = queue[1:]
 	}
 
 	return iter(ast.NewTerm(reached))

@@ -269,8 +269,8 @@ builtin_graph_reachable,opa_value_type
 builtin_graph_reachable,opa_array
 builtin_graph_reachable,opa_array_append
 builtin_graph_reachable,opa_set
-builtin_graph_reachable,opa_value_get
 builtin_graph_reachable,opa_set_get
+builtin_graph_reachable,opa_value_get
 builtin_graph_reachable,opa_set_add
 opa_json_lex_read_number,opa_isdigit
 opa_json_lex_read_string,opa_ishex
@@ -310,6 +310,7 @@ opa_json_parse_object,opa_object
 opa_json_parse_object,opa_object_insert
 opa_json_parse,opa_json_lex_read
 opa_json_parse,opa_json_parse_token
+opa_json_parse,opa_value_free
 opa_value_parse,opa_json_lex_read
 opa_value_parse,opa_json_parse_token
 opa_json_writer_emit_boolean,opa_malloc

@@ -54,6 +54,15 @@ type NonEmptyer interface {
 	NonEmpty(context.Context, Transaction) func([]string) (bool, error)
 }
 
+// Stater allows a store implementation to describe the value at a path
+// without reading, and possibly copying, it. Stat reports whether a value
+// exists at the path and whether that value is an object. It should return
+// false, false and a nil error when no value exists at the path.
+// storage.Exists and storage.NonEmpty use it when available.
+type Stater interface {
+	Stat(context.Context, Transaction, Path) (exists, isObject bool, err error)
+}
+
 // Closer is an optional interface that storage implementations can implement
 // to perform cleanup operations when the store is being shut down.
 // If a Store implements this interface, Close will be called during

@@ -553,7 +553,17 @@ func (e *eval) evalStep(iter evalIterator, advance bool) (err error) {
 			c.bareFn = c.runBare
 		}
 
+		// A bare term must not be false, which makes a default value of false
+		// on the referenced rule inconsequential, see evalVirtualComplete.
+		if e.partial() {
+			e.inliningControl.PushDisable(c.rterm.Value, true)
+		}
+
 		err = e.unify(terms, c.rterm, c.bareFn)
+
+		if e.partial() {
+			e.inliningControl.PopDisable()
+		}
 
 		stepContPool.Put(c)
 	case *ast.Every:
@@ -4419,6 +4429,11 @@ type evalTerm struct {
 
 func (e evalTerm) eval(iter unifyIterator) error {
 	if len(e.ref) == e.pos {
+		// The concrete document holds stand-ins for the unknowns below it, so
+		// unifying with it would drop them: save the reference instead.
+		if e.e.partial() && e.e.saveSet.Below(e.ref, e.bindings) {
+			return e.e.saveUnify(ast.NewTerm(e.pluggedPrefix()), e.rterm, e.bindings, e.rbindings, iter)
+		}
 		return e.e.biunify(e.term, e.rterm, e.termbindings, e.rbindings, iter)
 	}
 
@@ -4734,8 +4749,15 @@ func (e evalEvery) eval(iter unifyIterator) error {
 			e.e.traceFail(e.expr)
 			return nil
 		}
+		if pd.Value.(interface{ Len() int }).Len() == 0 {
+			// Early (and successful) exit on empty collection in domain
+			if e.e.traceEnabled {
+				e.e.traceEnter(e.expr)
+				defer e.e.traceExit(e.expr)
+			}
+			return iter()
+		}
 	}
-
 	domain := evalPool.Get()
 	defer evalPool.Put(domain)
 

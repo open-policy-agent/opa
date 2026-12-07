@@ -500,25 +500,23 @@ func (db *Store) Commit(ctx context.Context, txn storage.Transaction) error {
 	}
 	if underlying.write {
 		db.rmu.Lock() // blocks until all readers are done
+		// Deferred so that a panic below, such as one from a trigger that the
+		// caller recovers, does not leave the store locked.
+		defer db.wmu.Unlock()
+		defer db.rmu.Unlock()
+
 		event, err := underlying.Commit(ctx)
 		if err != nil {
 			// Treat the transaction as aborted: undo what Truncate already
-			// committed and release the locks.
-			defer db.wmu.Unlock()
-			defer db.rmu.Unlock()
+			// committed.
 			if db.backupDB != nil {
 				db.restoreBackup()
 			}
 			return err
 		}
-		write := false // read only txn
-		readOnly := db.db.NewTransaction(write)
-		readTxn := newTransaction(db.xid.Add(1), write, readOnly, nil, db.pm, db.partitions, db)
-		for h := range db.triggers {
-			h.cb(ctx, readTxn, event)
-		}
 
-		// cleanup backup db
+		// cleanup backup db, before running triggers: the commit succeeded, so a
+		// panicking trigger must not leave a backup behind for Abort to restore.
 		if db.backupDB != nil {
 			if err := db.cleanup(db.backupDB); err != nil {
 				panic(err)
@@ -526,8 +524,12 @@ func (db *Store) Commit(ctx context.Context, txn storage.Transaction) error {
 			db.backupDB = nil
 		}
 
-		db.rmu.Unlock()
-		db.wmu.Unlock()
+		write := false // read only txn
+		readOnly := db.db.NewTransaction(write)
+		readTxn := newTransaction(db.xid.Add(1), write, readOnly, nil, db.pm, db.partitions, db)
+		for h := range db.triggers {
+			h.cb(ctx, readTxn, event)
+		}
 	} else { // committing read txn
 		underlying.Abort(ctx)
 		db.rmu.RUnlock()

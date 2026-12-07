@@ -5110,6 +5110,57 @@ q if { input.x = 7 }`},
 				`,
 			},
 		},
+		{
+			note:     "unknown sub-path: enumerated array element with an unknown field",
+			query:    `data.test.p = true`,
+			input:    `{"rs": [{"name": null}, {"name": "b"}]}`,
+			unknowns: []string{`input.rs[0].name`},
+			modules: []string{
+				`package test
+
+				p if {
+				  some r in input.rs
+				  r.name == "a"
+				}
+				`,
+			},
+			wantQueries: []string{`input.rs[0].name = "a"`},
+		},
+		{
+			note:     "unknown sub-path: enumerated object value with an unknown field, negated",
+			query:    `data.test.p = true`,
+			input:    `{"rs": {"x": {"name": null}, "y": {"name": "b"}}}`,
+			unknowns: []string{`input.rs.x.name`},
+			modules: []string{
+				`package test
+
+				has_a if {
+				  some r in input.rs
+				  r.name == "a"
+				}
+
+				p if not has_a
+				`,
+			},
+			wantQueries: []string{`not input.rs.x.name = "a"`},
+		},
+		{
+			// The sibling element holds no unknown: its concrete value is used.
+			note:     "unknown sub-path: enumerated element without an unknown is unified",
+			query:    `data.test.p = true`,
+			input:    `{"rs": [{"name": null}, {"name": "b"}]}`,
+			unknowns: []string{`input.rs[0].name`},
+			modules: []string{
+				`package test
+
+				p if {
+				  some r in input.rs
+				  r.name == "b"
+				}
+				`,
+			},
+			wantQueries: []string{``, `input.rs[0].name = "b"`},
+		},
 	}
 
 	runPartialEvalTests(t, tests)
@@ -7732,4 +7783,35 @@ func srv(f func(http.ResponseWriter, *http.Request) error) *httptest.Server {
 			fmt.Fprintln(w, err.Error())
 		}
 	}))
+}
+
+func TestTopDownPartialEvalBareTermDefaultFalseWithoutTracer(t *testing.T) {
+	t.Parallel()
+
+	c := ast.MustCompileModules(map[string]string{
+		"test.rego": `package test
+			default p := false
+			p if q
+			default q := false
+			q if input == 7
+		`,
+	})
+
+	// No tracer is set: the table driven tests always set one, and the
+	// traced and untraced evaluation paths must agree.
+	queries, support, err := NewQuery(ast.MustParseBody("data.test.p")).
+		WithCompiler(c).
+		WithUnknowns([]*ast.Term{ast.MustParseTerm("input")}).
+		PartialRun(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(support) != 0 {
+		t.Fatalf("expected no support rules, got: %v", support)
+	}
+
+	if len(queries) != 1 || !queries[0].Equal(ast.MustParseBody("input = 7")) {
+		t.Fatalf("expected single query `input = 7`, got: %v", queries)
+	}
 }

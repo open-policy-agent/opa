@@ -155,6 +155,24 @@ func TestCompileHandlerMultiTarget(t *testing.T) {
 	}
 }
 
+// The request body is ignored on GET.
+func TestCompileHandlerGETBodyIgnored(t *testing.T) {
+	t.Parallel()
+
+	f := setup(t, string(benchRego), roles)
+
+	for _, body := range []string{
+		`{"input": {"user": "caesar", "tenant": {"id": 2, "name": "acmecorp"}}}`, // changes the response on POST
+		`{`, // a malformed body does not fail the request either
+	} {
+		req, _ := http.NewRequest(http.MethodGet, "/v1/compile/filters/include", strings.NewReader(body))
+		req.Header.Set("Accept", "application/vnd.opa.sql.postgresql+json")
+		if err := f.executeRequest(req, http.StatusOK, "{}", ignoreMetrics); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A policy the target cannot render is a client error, not a server error.
 func TestCompileHandlerTranslationError(t *testing.T) {
 	t.Parallel()

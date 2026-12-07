@@ -37,17 +37,10 @@ jobs:
           persist-credentials: false
 
       - name: Install Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .go-version
           cache: false
-      - uses: jdx/mise-action@v5.2.4
-        with:
-          install: true
-          cache: false
-          mise_toml: |
-            [tools]
-            zig = "0.16.0"
 
       - name: Git Describe
         run: git describe --tags
@@ -56,8 +49,8 @@ jobs:
         run: make ci-build-windows ci-go-ci-build-linux ci-go-ci-build-linux-static
         timeout-minutes: 30
 
-      - name: Build Linux arm64
-        run: make ci-go-ci-build-linux ci-go-ci-build-linux-static
+      - name: Build Linux and Windows arm64
+        run: make ci-build-windows ci-go-ci-build-linux ci-go-ci-build-linux-static
         timeout-minutes: 30
         env:
           GOARCH: arm64
@@ -100,7 +93,7 @@ jobs:
         run: git describe --tags
 
       - name: Install Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .go-version
           cache: false
@@ -179,7 +172,7 @@ jobs:
           persist-credentials: false
 
       - name: Install Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@v7.1.0
         with:
           go-version-file: .go-version
           cache: false
@@ -190,7 +183,7 @@ jobs:
         run: make release-integrate VERSION="${TAG_NAME#v}"
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v8.1.1
+        uses: peter-evans/create-pull-request@v8.1.3
         with:
           token: ${{ secrets.GH_PUSH_TOKEN }} # zizmor: ignore[secrets-outside-env] a PAT is required for the PR to trigger CI
           base: main

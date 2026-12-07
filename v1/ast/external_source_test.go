@@ -2,9 +2,12 @@ package ast
 
 import (
 	"context"
+	"reflect"
 	"slices"
 	"sync/atomic"
 	"testing"
+
+	"github.com/open-policy-agent/opa/v1/types"
 )
 
 type mockExternalSource struct {
@@ -186,4 +189,61 @@ func TestExternalSourceResolverDistinguishesAbsentFromUnknown(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestCompilerInitDefaultBuiltins(t *testing.T) {
+	t.Parallel()
+
+	refs := []Ref{MustParseRef("data.a"), MustParseRef("data.b")}
+	parent := NewCompiler()
+	for _, ref := range refs {
+		parent.WithExternalSource(ref, newMockExternalSource([]Ref{ref}, nil))
+	}
+	if parent.Compile(nil); parent.Failed() {
+		t.Fatal(parent.Errors)
+	}
+	defaults := parent.RuleTree.Find(refs[0]).External.defaultBuiltins
+	if defaults == nil {
+		t.Fatal("expected the external index to hold the default built-ins")
+	}
+	if other := parent.RuleTree.Find(refs[1]).External.defaultBuiltins; other != defaults {
+		t.Fatal("expected all external indexes to share the default built-ins")
+	}
+
+	schemaSet := NewSchemaSet()
+	schemaSet.Put(SchemaRootRef, map[string]any{"type": "object"})
+	custom := &Builtin{Name: "custom.fn", Decl: types.NewFunction(types.Args(types.S), types.B)}
+
+	tests := []struct {
+		note        string
+		compiler    *Compiler
+		shared      bool
+		sharedTypes bool
+	}{
+		{note: "no configuration", compiler: NewCompiler(), shared: true, sharedTypes: true},
+		{note: "capabilities", compiler: NewCompiler().WithCapabilities(&Capabilities{Builtins: []*Builtin{Equality}})},
+		{note: "custom built-ins", compiler: NewCompiler().WithBuiltins(map[string]*Builtin{custom.Name: custom})},
+		{note: "schemas", compiler: NewCompiler().WithSchemas(schemaSet), shared: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			c := tc.compiler
+			c.defaultBuiltins = defaults
+			c.init()
+
+			if shared := reflect.ValueOf(c.builtins).UnsafePointer() == reflect.ValueOf(defaults.builtins).UnsafePointer(); shared != tc.shared {
+				t.Errorf("shared built-ins: want %v, got %v", tc.shared, shared)
+			}
+			if shared := c.TypeEnv.next == defaults.types; shared != tc.sharedTypes {
+				t.Errorf("shared built-in types: want %v, got %v", tc.sharedTypes, shared)
+			}
+			for _, bi := range append(slices.Clone(Builtins), custom) {
+				_, known := c.builtins[bi.Name]
+				if typed := c.TypeEnv.GetByRef(bi.Ref()) != nil; typed != known {
+					t.Errorf("%s: in built-ins %v, but in type env %v", bi.Name, known, typed)
+				}
+			}
+		})
+	}
 }

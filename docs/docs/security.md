@@ -431,6 +431,50 @@ identity_rights contains right if {  # Right is in the identity_rights set if...
 }
 ```
 
+### Restricting Explanations
+
+The `explain` parameter returns a trace of the evaluation (see
+[Explanations](./rest-api#explanations)). Traces can contain any value the
+policy used, such as `input`, documents under `data`, `http.send` responses, and
+the result of `opa.runtime()`, which includes OPA's environment variables. They
+also contain values computed from those, like hashes or substrings, so hiding
+individual values does not keep them private. You should only allow
+explanations for clients that may see all of this data.
+
+The policy below extends the token example to allow explanations only for the
+`admin` role. When `explain` is repeated in a request, OPA uses the first value
+it recognizes, so the policy checks every value instead of only the first.
+
+```rego
+package system.authz
+
+# Tokens may be defined in policy or pushed into OPA as data.
+tokens := {
+    "my-secret-token-foo": {
+        "roles": ["admin"]
+    },
+    "my-secret-token-bar": {
+        "roles": ["service-1"]
+    }
+}
+
+default allow := false                       # Reject requests by default.
+
+allow if {                                   # Allow request if...
+    "admin" in tokens[input.identity].roles  # Identity has the admin role.
+}
+
+allow if {                                   # Allow request if...
+    tokens[input.identity]                   # Identity exists in "tokens", and...
+    not explain_requested                    # No explanation was requested.
+}
+
+explain_requested if {                       # Explanation requested if...
+    some mode in input.params.explain        # Any "explain" value...
+    mode != "off"                            # Is not "off".
+}
+```
+
 ### TLS-based Authentication Example
 
 To set up authentication based on mutual TLS, three certificates are needed:

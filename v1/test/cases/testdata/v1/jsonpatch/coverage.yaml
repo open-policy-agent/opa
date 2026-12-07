@@ -12,3 +12,32 @@ cases:
 
         result := r if r = json.patch(doc, patch)
     want_result: []
+  - note: jsonpatch/remove-root-string-path
+    query: data.main.result = x
+    modules:
+      - |
+        package main
+
+        result := json.patch({"a": 1}, [{"op": "remove", "path": ""}])
+    want_error_code: eval_builtin_error
+    want_error: "json.patch: cannot remove the root document"
+    strict_error: true
+  - note: jsonpatch/remove-root-array-path
+    query: data.main.result = x
+    modules:
+      - |
+        package main
+
+        result := json.patch({"a": 1}, [{"op": "remove", "path": []}])
+    want_error_code: eval_builtin_error
+    want_error: "json.patch: cannot remove the root document"
+    strict_error: true
+  - note: jsonpatch/remove-root-then-add-root
+    query: data.main.result = x
+    modules:
+      - |
+        package main
+
+        result := json.patch({"a": 1}, [{"op": "remove", "path": ""}, {"op": "add", "path": "", "value": 2}])
+    want_result:
+      - x: 2

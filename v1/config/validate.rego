@@ -145,7 +145,8 @@ _core_specs := [
 	{"pattern": ["distributed_tracing"], "keys": {
 		"type", "address", "service_name", "sample_percentage", "encryption",
 		"allow_insecure_tls", "tls_cert_file", "tls_private_key_file",
-		"tls_ca_cert_file", "resource", "batch_span_processor_options",
+		"tls_ca_cert_file", "exclude_paths", "resource",
+		"batch_span_processor_options",
 	}},
 	{"pattern": ["distributed_tracing", "resource"], "keys": {
 		"service_version", "service_instance_id", "service_namespace",
@@ -162,4 +163,7 @@ _core_specs := [
 	{"pattern": ["keys", "*"], "keys": {"key", "private_key", "algorithm", "scope"}},
 ]
 
-_polling_keys := {"min_delay_seconds", "max_delay_seconds", "long_polling_timeout_seconds"}
+_polling_keys := {
+	"min_delay_seconds", "max_delay_seconds", "long_polling_timeout_seconds",
+	"superseded_etag_ttl_seconds",
+}
