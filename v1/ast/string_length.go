@@ -2,6 +2,7 @@ package ast
 
 import (
 	"fmt"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/v1/util"
@@ -107,7 +108,7 @@ func (ts *TemplateString) StringLength() (n int) {
 			n += 2 + x.StringLength() // for {}
 		case *Term:
 			if s, ok := x.Value.(String); ok {
-				n += s.StringLength() - 2 + countUnescapedLeftCurly(string(s)) // no surrounding quotes
+				n += s.StringLength() - 2 + strings.Count(string(s), "{") // no surrounding quotes
 			} else {
 				n += x.StringLength()
 			}

@@ -1060,7 +1060,7 @@ func TemplateStringTerm(multiLine bool, parts ...Node) *Term {
 	return &Term{Value: &TemplateString{MultiLine: multiLine, Parts: parts}}
 }
 
-// EscapeTemplateStringStringPart escapes unescaped left curly braces in s - i.e "{" becomes "\{".
+// EscapeTemplateStringStringPart escapes all left curly braces in s - i.e "{" becomes "\{".
 // The internal representation of string terms within a template string does **NOT**
 // treat '{' as special, but expects code dealing with template strings to escape them when
 // required, such as when serializing the complete template string. Code that programmatically
@@ -1073,12 +1073,12 @@ func TemplateStringTerm(multiLine bool, parts ...Node) *Term {
 // // NOTE(anders): I would love to come up with a better name for this component than
 // // "TemplateStringStringPart"..
 func EscapeTemplateStringStringPart(s string) string {
-	numUnescaped := countUnescapedLeftCurly(s)
-	if numUnescaped == 0 {
+	numLeftCurly := strings.Count(s, "{")
+	if numLeftCurly == 0 {
 		return s
 	}
 
-	return util.ByteSliceToString(AppendEscapedTemplateStringStringPart(make([]byte, 0, len(s)+numUnescaped), s))
+	return util.ByteSliceToString(AppendEscapedTemplateStringStringPart(make([]byte, 0, len(s)+numLeftCurly), s))
 }
 
 func AppendEscapedTemplateStringStringPart(buf []byte, s string) []byte {
@@ -1090,12 +1090,6 @@ func AppendEscapedTemplateStringStringPart(buf []byte, s string) []byte {
 	}
 
 	return buf
-}
-
-func countUnescapedLeftCurly(s string) int {
-	// The string parts of a template string never contain pre-escaped curly braces, so every
-	// left curly brace needs escaping, including one preceded by a (literal) backslash.
-	return strings.Count(s, "{")
 }
 
 // Var represents a variable as defined by the language.

@@ -1766,6 +1766,7 @@ func TestTemplateStringStringRoundTrip(t *testing.T) {
 		`$"a\\\{b"`,
 		"$`{\"C:\\\\\"}{x}`",
 		`$"{"C:\\"}{x}"`,
+		"$`{\"C:\\\\\\\\\"}{x}`",
 	}
 
 	for _, c := range cases {
@@ -1787,36 +1788,6 @@ func TestTemplateStringStringRoundTrip(t *testing.T) {
 				return a.(interface{ String() string }).String() == b.(interface{ String() string }).String()
 			}) {
 				t.Fatalf("\nexp %v\ngot %v", exp.Parts, parts)
-			}
-		})
-	}
-}
-
-func TestCountUnescapedLeftCurly(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		inp string
-		exp int
-	}{
-		{inp: "", exp: 0},
-		{inp: "{", exp: 1},
-		{inp: "\\{", exp: 1},
-		{inp: "{\\{}", exp: 2},
-		{inp: "\n{", exp: 1},
-		{inp: "}{", exp: 1},
-		{inp: "no curly!!!", exp: 0},
-		{inp: "{unes{caped", exp: 2},
-		{inp: "{{{{{{{{{{", exp: 10},
-		{inp: "\\{{\\{{\\{{", exp: 6},
-	}
-
-	for _, c := range cases {
-		t.Run(fmt.Sprintf("%q", c.inp), func(t *testing.T) {
-			t.Parallel()
-
-			if got := countUnescapedLeftCurly(c.inp); got != c.exp {
-				t.Fatalf("\nexp %d\ngot %d", c.exp, got)
 			}
 		})
 	}

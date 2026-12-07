@@ -57,3 +57,10 @@ l := $"a\\\{b"
 m := $`{"C:\\"}{x}`
 
 n := $"{"C:\\"}{x}"
+
+# several literal backslashes, or backslashes split over parts, before an interpolation
+o := $`{"C:\\\\"}{x}`
+
+p := $`{"C:\\"}{""}{x}`
+
+q := $`{"a\\"}{"\\"}{x}`
