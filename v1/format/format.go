@@ -1961,6 +1961,38 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 	return comments, nil
 }
 
+// multiLineTemplateText returns s, a string part of a multi-line template string, as it is written
+// in the template. In a multi-line template string a backslash directly before an interpolation
+// would escape its opening brace, and the text has no way of writing a literal backslash there.
+// When s is followed by an interpolation, its trailing backslashes are therefore written as an
+// interpolated string instead.
+func multiLineTemplateText(s string, beforeExpr bool) string {
+	trailing := ""
+	if beforeExpr {
+		if n := len(s) - len(strings.TrimRight(s, `\`)); n > 0 {
+			s, trailing = s[:len(s)-n], `{"`+strings.Repeat(`\\`, n)+`"}`
+		}
+	}
+
+	return ast.EscapeTemplateStringStringPart(s) + trailing
+}
+
+func isStringTerm(n ast.Node) bool {
+	t, ok := n.(*ast.Term)
+	if !ok {
+		return false
+	}
+	_, ok = t.Value.(ast.String)
+	return ok
+}
+
+func partAt(parts []ast.Node, i int) ast.Node {
+	if i < len(parts) {
+		return parts[i]
+	}
+	return nil
+}
+
 func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Comment) ([]*ast.Comment, error) {
 	w.write("$")
 	if ts.MultiLine {
@@ -1969,6 +2001,7 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 		w.write(`"`)
 	}
 
+	var text string
 	for i, p := range ts.Parts {
 		switch x := p.(type) {
 		case *ast.Expr:
@@ -2021,7 +2054,15 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 		case *ast.Term:
 			if s, ok := x.Value.(ast.String); ok {
 				if ts.MultiLine {
-					w.write(ast.EscapeTemplateStringStringPart(string(s)))
+					// Adjacent string parts are written as one piece of text, so collect them
+					// and write the text once the next part is not a string.
+					text += string(s)
+					if i+1 < len(ts.Parts) && isStringTerm(ts.Parts[i+1]) {
+						continue
+					}
+					_, beforeExpr := partAt(ts.Parts, i+1).(*ast.Expr)
+					w.write(multiLineTemplateText(text, beforeExpr))
+					text = ""
 				} else {
 					str := ast.EscapeTemplateStringStringPart(s.String())
 					w.write(str[1 : len(str)-1])
