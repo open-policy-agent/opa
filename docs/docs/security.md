@@ -438,7 +438,8 @@ The `explain` parameter returns a trace of the evaluation (see
 policy used, such as `input`, documents under `data`, `http.send` responses, and
 the result of `opa.runtime()`, which includes OPA's environment variables. They
 also contain values computed from those, like hashes or substrings, so hiding
-individual values does not keep them private. Allow explanations only for
+individual values does not keep them private. You should only allow
+explanations for clients that may see all of this data.
 clients that may see all of this data.
 
 The policy below extends the token example to allow explanations only for the
