@@ -1174,7 +1174,7 @@ void test_opa_json_parse_memory_ownership(void)
 {
     char s[] = "[1,\"a\"]";
 
-    opa_value *result = opa_json_parse(s, sizeof(s));
+    opa_value *result = opa_json_parse(s, sizeof(s) - 1);
 
     opa_value *exp = opa_array();
     opa_array_t *arr = opa_cast_array(exp);
@@ -1510,7 +1510,7 @@ void test_opa_value_shallow_copy(void)
 {
     // construct a value that has one of each type
     char str[] = "{\"a\": [1, true, null, 2.5]}";
-    opa_value *obj = opa_json_parse(str, sizeof(str));
+    opa_value *obj = opa_json_parse(str, sizeof(str) - 1);
     opa_set_t *set = opa_cast_set(opa_set());
     opa_set_add(set, obj);
 

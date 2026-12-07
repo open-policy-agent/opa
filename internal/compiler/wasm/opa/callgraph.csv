@@ -310,6 +310,7 @@ opa_json_parse_object,opa_object
 opa_json_parse_object,opa_object_insert
 opa_json_parse,opa_json_lex_read
 opa_json_parse,opa_json_parse_token
+opa_json_parse,opa_value_free
 opa_value_parse,opa_json_lex_read
 opa_value_parse,opa_json_parse_token
 opa_json_writer_emit_boolean,opa_malloc
