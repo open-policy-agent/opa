@@ -970,6 +970,10 @@ any loaded tests as benchmarks. There will be additional time for any test-speci
 will typically be longer than what is seen with `opa bench`. The primary use-case is not for absolute time, but to
 track relative time as policies change.
 
+Each case of a [parameterized test](./policy-testing#parameterized-tests-and-data-driven-testing) is benchmarked on
+its own and reported as `<test>/<case>`, for example `data.rbac.test_roles/dev`. A case that fails is reported as
+failed, and the other cases of the test are still benchmarked.
+
 #### Options for `opa test --bench`
 
 | Option       | Detail                                            | Default |
