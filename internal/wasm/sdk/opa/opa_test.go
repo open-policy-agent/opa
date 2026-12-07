@@ -335,6 +335,38 @@ a = "c" if { input > 2 }`,
 	}
 }
 
+// The wasm JSON parser used to stop after the first value token, so
+// json.unmarshal returned a result for input with trailing content ("truex")
+// where the native evaluator leaves the expression undefined.
+func TestEvalJsonUnmarshalTrailingContent(t *testing.T) {
+	policy := compileRegoToWasm("a = json.unmarshal(input)", "data.p.a = x", dump)
+	ctx := t.Context()
+
+	o := opa.New().WithPolicyBytes(policy).WithPoolSize(1)
+	if _, err := o.Init(); err != nil {
+		t.Fatal(err)
+	}
+	defer o.Close()
+
+	for _, input := range []string{`"truex"`, `"true x"`, `"[1,2] x"`} {
+		res, err := o.Eval(ctx, opa.EvalOpts{Input: parseJSON(input)})
+		if err != nil {
+			t.Fatalf("json.unmarshal(%s): %v", input, err)
+		}
+		if got, want := ast.MustParseTerm(string(res.Result)), ast.MustParseTerm(`set()`); !got.Equal(want) {
+			t.Errorf("json.unmarshal(%s):\n want: %v\n got:  %v", input, want, got)
+		}
+	}
+
+	res, err := o.Eval(ctx, opa.EvalOpts{Input: parseJSON(`"true "`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := ast.MustParseTerm(string(res.Result)), ast.MustParseTerm(`{{"x": true}}`); !got.Equal(want) {
+		t.Fatalf("json.unmarshal(\"true \"):\n want: %v\n got:  %v", want, got)
+	}
+}
+
 func TestNamedEntrypoint(t *testing.T) {
 	module := `package test
 
