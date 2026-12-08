@@ -35,6 +35,21 @@ For more details, see the [Security Advisory](https://github.com/open-policy-age
 
 Reported by [Orb Security](https://orb.security), authored by @srenatus.
 
+### Security Fix: An object comprehension could lose keys that share a hash ([GHSA-3vxw-p2w9-mgrj](https://github.com/open-policy-agent/opa/security/advisories/GHSA-3vxw-p2w9-mgrj))
+
+When an object comprehension produced a key a second time, overwriting the entry dropped other keys in the same
+hash bucket. They still printed and counted, but looking them up found nothing. Arrays, sets and objects hash as
+the sum of their elements' hashes, so `["db", "delete"]` and `["delete", "db"]` collide, and with input like
+`[decoy, key, decoy]` a lookup such as `deny if requested[["db", "delete"]]` could fail open.
+
+Affected are object comprehensions over user-controlled input with array, set or object keys, followed by a key
+lookup, in released versions `>= 1.8.0` through `1.23.2`. String keys, sets, and partial object and set rules are
+not affected.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-3vxw-p2w9-mgrj).
+
+Authored by @srenatus.
+
 ## 1.23.2
 
 This release addresses a security issue in OPA, and is otherwise the same code as v1.23.1.
