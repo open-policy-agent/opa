@@ -4445,3 +4445,37 @@ r := x if {
 		t.Errorf("partial evaluation changed a later evaluation: before %v, after %v", before, after)
 	}
 }
+
+func TestPartialDoesNotWriteSharedTerms(t *testing.T) {
+	c := ast.MustCompileModules(map[string]string{"authz.rego": `package authz
+
+# METADATA
+# title: Allow admins
+# custom:
+#   severity: high
+allow := rego.metadata.rule() if input.user.admin`})
+
+	var shared []*ast.Term
+	ast.WalkTerms(c.Modules["authz.rego"], func(term *ast.Term) bool {
+		switch term.Value.(type) {
+		case ast.Set, ast.Object:
+			shared = append(shared, term)
+		}
+		return false
+	})
+	before := make([]ast.Value, len(shared))
+	for i, term := range shared {
+		before[i] = term.Value
+	}
+
+	_, err := New(Compiler(c), Query(`x := data.authz.allow`), Unknowns([]string{"input"})).Partial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, term := range shared {
+		if term.Value != before[i] {
+			t.Errorf("partial evaluation replaced the value of module term %v", term)
+		}
+	}
+}
