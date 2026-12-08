@@ -14,68 +14,44 @@ import (
 var errBadPath = errors.New("bad document path")
 
 func mergeTermWithValues(exist *ast.Term, pairs [][2]*ast.Term) (*ast.Term, error) {
-	var result *ast.Term
-	var init bool
-
-	for i, pair := range pairs {
+	result := exist
+	for _, pair := range pairs {
 		if err := ast.IsValidImportPath(pair[0].Value); err != nil {
 			return nil, errBadPath
 		}
-
-		target := pair[0].Value.(ast.Ref)
-
-		// Copy the value if subsequent pairs in the slice would modify it.
-		for j := i + 1; j < len(pairs); j++ {
-			other := pairs[j][0].Value.(ast.Ref)
-			if len(other) > len(target) && other.HasPrefix(target) {
-				pair[1] = pair[1].Copy()
-				break
-			}
-		}
-
-		if len(target) == 1 {
-			result = pair[1]
-			init = true
-		} else {
-			if !init {
-				result = exist.Copy()
-				init = true
-			}
-			if result == nil {
-				result = makeTree(target[1:], pair[1])
-			} else {
-				node := result
-				done := false
-				for i := 1; i < len(target)-1 && !done; i++ {
-					obj, ok := node.Value.(ast.Object)
-					if !ok {
-						result = makeTree(target[i:], pair[1])
-						done = true
-						continue
-					}
-					if child := obj.Get(target[i]); !isObject(child) {
-						obj.Insert(target[i], makeTree(target[i+1:], pair[1]))
-						done = true
-					} else { // child is object
-						node = child
-					}
-				}
-				if !done {
-					if obj, ok := node.Value.(ast.Object); ok {
-						obj.Insert(target[len(target)-1], pair[1])
-					} else {
-						result = makeTree(target[len(target)-1:], pair[1])
-					}
-				}
-			}
-		}
+		result = setTermPath(result, pair[0].Value.(ast.Ref)[1:], pair[1])
 	}
-
-	if !init {
-		result = exist
-	}
-
 	return result, nil
+}
+
+func setTermPath(curr *ast.Term, path ast.Ref, val *ast.Term) *ast.Term {
+	if len(path) == 0 {
+		return val
+	}
+	if curr == nil {
+		return makeTree(path, val)
+	}
+	obj, ok := curr.Value.(ast.Object)
+	if !ok {
+		return makeTree(path, val)
+	}
+	nextVal := setTermPath(obj.Get(path[0]), path[1:], val)
+	return ast.NewTerm(shallowCopyObjectWith(obj, path[0], nextVal))
+}
+
+func shallowCopyObjectWith(obj ast.Object, key, val *ast.Term) ast.Object {
+	elems := make([][2]*ast.Term, 0, obj.Len()+1)
+	replaced := false
+	obj.Foreach(func(k, v *ast.Term) {
+		if !replaced && ast.KeyHashEqual(k.Value, key.Value) {
+			v, replaced = val, true
+		}
+		elems = append(elems, ast.Item(k, v))
+	})
+	if !replaced {
+		elems = append(elems, ast.Item(key, val))
+	}
+	return ast.NewObject(elems...)
 }
 
 // makeTree returns an object that represents a document where the value v is
@@ -85,12 +61,4 @@ func makeTree(k ast.Ref, v *ast.Term) *ast.Term {
 		v = ast.ObjectTerm(ast.Item(v0, v))
 	}
 	return v
-}
-
-func isObject(x *ast.Term) bool {
-	if x == nil {
-		return false
-	}
-	_, ok := x.Value.(ast.Object)
-	return ok
 }
