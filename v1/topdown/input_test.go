@@ -157,10 +157,6 @@ func TestMergeTermWithValuesRefreshesHashesAndPreservesLazyStoreObjects(t *testi
 	initial := ast.MustParseTerm(`{"o": {"k": 1}}`)
 	want := ast.MustParseTerm(`{"o": {"k": 9}}`)
 
-	// Precompute hashes before merging, matching set/membership lookups.
-	_ = initial.Hash()
-	_ = want.Hash()
-
 	result, err := mergeTermWithValues(nil, [][2]*ast.Term{
 		{ast.MustParseTerm("input"), initial},
 		{ast.MustParseTerm("input.o.k"), ast.MustParseTerm("9")},
@@ -178,6 +174,30 @@ func TestMergeTermWithValuesRefreshesHashesAndPreservesLazyStoreObjects(t *testi
 	set := ast.NewSet(result, want)
 	if set.Len() != 1 {
 		t.Fatalf("expected set {result, want} to have length 1, got %d (%v)", set.Len(), set)
+	}
+
+	// Keys 0 and false hash to the same value; replacing one of them must not
+	// leave the object with a stale hash.
+	colliding := ast.MustParseTerm(`{"k": 1, 0: "a", false: "b"}`)
+	wantColliding := ast.MustParseTerm(`{"k": 9, 0: "a", false: "b"}`)
+
+	replaced, err := mergeTermWithValues(nil, [][2]*ast.Term{
+		{ast.MustParseTerm("input"), colliding},
+		{ast.MustParseTerm("input.k"), ast.MustParseTerm("9")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !replaced.Equal(wantColliding) {
+		t.Fatalf("expected %v, got %v", wantColliding, replaced)
+	}
+	if replaced.Hash() != wantColliding.Hash() {
+		t.Fatalf("expected hash %d to match %d", replaced.Hash(), wantColliding.Hash())
+	}
+	collidingSet := ast.NewSet(replaced, wantColliding)
+	if collidingSet.Len() != 1 {
+		t.Fatalf("expected set {result, want} to have length 1, got %d (%v)", collidingSet.Len(), collidingSet)
 	}
 
 	// Verify LazyObject backing store data is not mutated when overridden via nested `with`.

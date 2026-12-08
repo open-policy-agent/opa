@@ -40,13 +40,18 @@ func setTermPath(curr *ast.Term, path ast.Ref, val *ast.Term) *ast.Term {
 }
 
 func shallowCopyObjectWith(obj ast.Object, key, val *ast.Term) ast.Object {
-	elems := make([][2]*ast.Term, 0, obj.Len())
+	elems := make([][2]*ast.Term, 0, obj.Len()+1)
+	replaced := false
 	obj.Foreach(func(k, v *ast.Term) {
+		if !replaced && ast.KeyHashEqual(k.Value, key.Value) {
+			v, replaced = val, true
+		}
 		elems = append(elems, ast.Item(k, v))
 	})
-	cpy := ast.NewObject(elems...)
-	cpy.Insert(key, val)
-	return cpy
+	if !replaced {
+		elems = append(elems, ast.Item(key, val))
+	}
+	return ast.NewObject(elems...)
 }
 
 // makeTree returns an object that represents a document where the value v is
