@@ -50,6 +50,23 @@ For more details, see the [Security Advisory](https://github.com/open-policy-age
 
 Authored by @srenatus.
 
+### Security Fix: `object.subset` could accept an array that repeats elements instead of containing all of them ([GHSA-j899-53v3-qr3r](https://github.com/open-policy-agent/opa/security/advisories/GHSA-j899-53v3-qr3r))
+
+With an array as `super` and a set as `sub`, `object.subset` counted every array element that is in the set,
+repeats included, so a repeated element stood in for one that is missing:
+`object.subset(["security", "security"], {"security", "legal"})` was `true`. A policy checking a caller-supplied
+array against a required set, like `allow if object.subset(input.approvals, {"security", "legal"})`, could be
+bypassed by repeating an element.
+
+Affected are `object.subset` calls with an array and a set, in released versions `>= 0.43.0` through `1.23.2`.
+Two objects, two sets or two arrays are not affected. Until you upgrade, convert the array to a set first:
+`object.subset({x | some x in input.approvals}, {"security", "legal"})`. With the fix, `object.subset([], set())`
+returns `true`, as it already did for any non-empty array.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-j899-53v3-qr3r).
+
+Reported by @alech, authored by @sspaink.
+
 ## 1.23.2
 
 This release addresses a security issue in OPA, and is otherwise the same code as v1.23.1.
