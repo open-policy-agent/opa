@@ -1,0 +1,26 @@
+---
+cases:
+  - note: providers-aws-sign_req/request from base data is left alone
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        aws_config := {
+        	"aws_access_key": "MYAWSACCESSKEYGOESHERE",
+        	"aws_secret_access_key": "MYAWSSECRETACCESSKEYGOESHERE",
+        	"aws_service": "s3",
+        	"aws_region": "us-east-1",
+        }
+
+        p := object.keys(data.req.headers) if {
+        	providers.aws.sign_req(data.req, aws_config, 1451311705000000000)
+        }
+    data:
+      req:
+        method: get
+        url: http://example.com
+        headers:
+          foo: bar
+    want_result:
+      - x: ["foo"]

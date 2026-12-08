@@ -1632,11 +1632,16 @@ func TestLazyObjectCopy(t *testing.T) {
 		},
 	})
 	y := x.Copy()
-	_, ok := y.(*lazyObj)
-	if !ok {
-		t.Errorf("expected Get() to return another lazy object, got %v %[1]T", y)
-	}
+	y.Insert(StringTerm("d"), BooleanTerm(true))
+	y.Get(StringTerm("a")).Value.(Object).Insert(StringTerm("e"), BooleanTerm(true))
 	assertForced(t, x, false)
+
+	if exp, act := `{"a": {"b": {"c": true}}}`, x.String(); act != exp {
+		t.Errorf("expected copy to leave the original as %v, got %v", exp, act)
+	}
+	if exp, act := `{"a": {"b": {"c": true}, "e": true}, "d": true}`, y.String(); act != exp {
+		t.Errorf("expected copy %v, got %v", exp, act)
+	}
 }
 
 func TestLazyObjectLen(t *testing.T) {
