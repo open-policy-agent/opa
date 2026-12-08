@@ -57,24 +57,54 @@ func TestIgnoreBody(t *testing.T) {
 func TestServerGETBodyIgnored(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t)
+	const body = `{"input": "dropped"}`
 
-	tests := []struct {
-		name, path string
-		exec       func(req *http.Request, code int, resp string, opts ...executeOpts) error
+	f := newFixture(t, func(s *Server) { s.WithMetrics(echoBodyMetrics{}) })
+
+	for _, chain := range []struct {
+		name    string
+		handler http.Handler
 	}{
-		{"main", "/v1/data/test", f.executeRequest},
-		{"diagnostic", "/health", f.executeDiagnosticRequest},
-	}
+		{"main", f.server.Handler},
+		{"diagnostic", f.server.DiagnosticHandler},
+	} {
+		for _, tc := range []struct {
+			method string
+			want   string
+		}{
+			{http.MethodPost, body},
+			{http.MethodGet, ""},
+			{http.MethodDelete, ""},
+		} {
+			t.Run(chain.name+"/"+tc.method, func(t *testing.T) {
+				t.Parallel()
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
+				req := httptest.NewRequest(tc.method, "/echo", strings.NewReader(body))
+				rec := httptest.NewRecorder()
+				chain.handler.ServeHTTP(rec, req)
 
-			req := httptest.NewRequest(http.MethodGet, tc.path, strings.NewReader(`{"input": "dropped"}`))
-			if err := tc.exec(req, http.StatusOK, `{}`); err != nil {
-				t.Fatal(err)
-			}
-		})
+				if rec.Code != http.StatusOK || rec.Body.String() != tc.want {
+					t.Errorf("got %d %q, want %d %q", rec.Code, rec.Body.String(), http.StatusOK, tc.want)
+				}
+			})
+		}
 	}
+}
+
+// echoBodyMetrics registers a handler that echoes the request body. A metrics
+// provider is the only way to put a handler on both the main and the
+// diagnostic router.
+type echoBodyMetrics struct{}
+
+func (echoBodyMetrics) RegisterEndpoints(registrar func(path, method string, handler http.Handler)) {
+	echo := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(w, r.Body)
+	})
+	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
+		registrar("/echo", method, echo)
+	}
+}
+
+func (echoBodyMetrics) InstrumentHandler(h http.Handler, _ string) http.Handler {
+	return h
 }
