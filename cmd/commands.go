@@ -44,6 +44,7 @@ func Command(rootCommand *cobra.Command, brand string) *cobra.Command {
 	initOracle(rootCommand)
 	initParse(rootCommand, brand)
 	initRefactor(rootCommand)
+	initREPL(rootCommand, brand)
 	initRun(rootCommand, brand)
 	initSign(rootCommand, brand)
 	initTest(rootCommand, brand)
