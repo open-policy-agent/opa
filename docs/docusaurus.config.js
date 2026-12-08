@@ -234,7 +234,7 @@ See the <a href="${
             path.join(baseUrl, "/docs/contributing")
           }">contributing documentation</a> for information about contributing.
 
-The Linux Foundation has registered trademarks and uses trademarks. For a list of trademarks of The Linux Foundation, please see our Trademark Usage page.`,
+Copyright Open Policy Agent a Series of LF Projects, LLC. For website terms of use, trademark policy and other project policies please see <a href="https://lfprojects.org/policies/">lfprojects.org/policies/</a>`,
       },
       prism: {
         theme: lightCodeTheme,

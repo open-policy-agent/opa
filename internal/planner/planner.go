@@ -147,6 +147,12 @@ func (p *Planner) Plan() (*ir.Policy, error) {
 		p.buildUnplannedRules()
 	}
 
+	// Statements planned without a source location, like the rules generated
+	// by the optimizer, keep the zero ir.Location, so file index 0 must exist.
+	if len(p.policy.Static.Files) == 0 {
+		p.getFileConst(`<query>`)
+	}
+
 	return p.policy, nil
 }
 

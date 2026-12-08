@@ -53,7 +53,6 @@ Speaker: Charles Daniels, Backend Software Engineer, Styra Inc.
 - [Rego — The unified policy language for better policy management](https://web.archive.org/web/https://amazic.com/rego-the-unified-policy-language-for-better-policy-management/)
 - [Creating Custom OPA Policies with Azure Policy](https://jfarrell.net/2022/09/16/creating-custom-opa-policies-with-azure-policy/)
 - [Use OPA Gatekeeper to prohibit specific IAM users from creating resources in a specific Namespace](https://qiita.com/ipppppei/items/07cb80329bd3a9d1732a)
-- [\[Copy and paste OK\] Procedure for linking Open Policy Agent with Python](http://kakedashi-xx.com:25214/index.php/2021/08/15/post-3024/)
 
 ## Events 📆
 

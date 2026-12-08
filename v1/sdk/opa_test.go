@@ -1668,6 +1668,12 @@ package system
 #   severity: high
 #   team: platform
 main := true if input.role == "admin"
+
+# METADATA
+# labels:
+#   severity: low
+#   team: platform
+main := true if input.role == "viewer"
 `,
 		}),
 	)
@@ -1701,30 +1707,39 @@ main := true if input.role == "admin"
 
 	defer opa.Stop(ctx)
 
-	if _, err := opa.Decision(ctx, sdk.DecisionOptions{
-		Input: map[string]any{"role": "admin"},
-	}); err != nil {
-		t.Fatal(err)
+	// The second decision reuses the first's prepared query.
+	roles := []string{"admin", "viewer"}
+	for _, role := range roles {
+		if _, err := opa.Decision(ctx, sdk.DecisionOptions{
+			Input: map[string]any{"role": role},
+		}); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	entries := testLogger.Entries()
-	if len(entries) != 1 {
-		t.Fatalf("expected 1 log entry, got %d", len(entries))
+	if len(entries) != len(roles) {
+		t.Fatalf("expected %d log entries, got %d", len(roles), len(entries))
 	}
 
-	labels, ok := entries[0].Fields["rule_labels"]
-	if !ok {
-		t.Fatal("expected rule_labels field in decision log entry")
+	exp := [][]any{
+		{map[string]any{"severity": "high", "team": "platform"}},
+		{map[string]any{"severity": "low", "team": "platform"}},
 	}
+	for i, entry := range entries {
+		labels, ok := entry.Fields["rule_labels"]
+		if !ok {
+			t.Fatalf("expected rule_labels field in decision log entry %d", i)
+		}
 
-	labelsSlice, ok := labels.([]any)
-	if !ok {
-		t.Fatalf("expected rule_labels to be a slice, got %T", labels)
-	}
+		labelsSlice, ok := labels.([]any)
+		if !ok {
+			t.Fatalf("expected rule_labels to be a slice, got %T", labels)
+		}
 
-	exp := []any{map[string]any{"severity": "high", "team": "platform"}}
-	if diff := cmp.Diff(exp, labelsSlice); diff != "" {
-		t.Errorf("unexpected rule_labels (-want, +got):\n%s", diff)
+		if diff := cmp.Diff(exp[i], labelsSlice); diff != "" {
+			t.Errorf("unexpected rule_labels of %s (-want, +got):\n%s", roles[i], diff)
+		}
 	}
 }
 

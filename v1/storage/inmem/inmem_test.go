@@ -1670,6 +1670,7 @@ func TestNonEmpty(t *testing.T) {
 			"appTenants": map[string]any{"t": map[string]any{"role": "keep"}},
 			"keep":       "x",
 			"nums":       []any{json.Number("1")},
+			"objs":       []any{map[string]any{"k": "v"}},
 		},
 	}
 
@@ -1689,6 +1690,9 @@ func TestNonEmpty(t *testing.T) {
 			if err := db.Write(ctx, txn, storage.AddOp, storage.Path{"dcdp", "appTenants", "t", "updated"}, "v"); err != nil {
 				t.Fatal(err)
 			}
+			if err := db.Write(ctx, txn, storage.AddOp, storage.Path{"dcdp", "objs", "0", "k2"}, "v"); err != nil {
+				t.Fatal(err)
+			}
 
 			// A rule path beside the write shares the dcdp object. That object
 			// is not a conflict, and answering the question must not depend on
@@ -1700,6 +1704,8 @@ func TestNonEmpty(t *testing.T) {
 			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "keep", "child"}, true)
 			// An array prefix cannot contain a rule.
 			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "nums", "child"}, true)
+			// Nor can an array prefix with a pending write beneath it.
+			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "objs", "child"}, true)
 			// A missing path under an object prefix is not a conflict.
 			assertNonEmpty(t, ctx, db, txn, []string{"dcdp", "missing", "child"}, false)
 
@@ -1719,5 +1725,122 @@ func assertNonEmpty(t *testing.T, ctx context.Context, db storage.Store, txn sto
 	}
 	if got != want {
 		t.Errorf("NonEmpty(%v) = %v, want %v", path, got, want)
+	}
+}
+
+func TestInMemoryStat(t *testing.T) {
+	ctx := t.Context()
+	data := map[string]any{
+		"obj":    map[string]any{"a": map[string]any{"b": json.Number("1")}},
+		"arr":    []any{map[string]any{"k": json.Number("1")}},
+		"byid":   map[string]any{"0": map[string]any{"k": json.Number("1")}},
+		"scalar": "s",
+	}
+
+	// base is the answer without pending writes, pending the answer after
+	// the writes below.
+	cases := []struct {
+		path          string
+		base, pending bool
+	}{
+		{path: "/", base: true, pending: true},
+		{path: "/obj", base: true, pending: true},
+		{path: "/obj/a", base: true, pending: true},
+		{path: "/obj/a/b", base: true, pending: false},
+		{path: "/obj/new", base: false, pending: true},
+		{path: "/obj/new/deep", base: false, pending: true},
+		{path: "/obj/new/deep/x", base: false, pending: false},
+		{path: "/obj/missing", base: false, pending: false},
+		{path: "/arr", base: true, pending: true},
+		{path: "/arr/0", base: true, pending: true},
+		{path: "/arr/0/k2", base: false, pending: true},
+		{path: "/arr/1", base: false, pending: false},
+		{path: "/arr/x", base: false, pending: false},
+		{path: "/byid", base: true, pending: true},
+		{path: "/byid/0/k2", base: false, pending: true},
+		{path: "/scalar", base: true, pending: true},
+		{path: "/scalar/x", base: false, pending: false},
+		{path: "/missing/x", base: false, pending: false},
+	}
+
+	for _, astValues := range []bool{false, true} {
+		t.Run(fmt.Sprintf("ast=%v", astValues), func(t *testing.T) {
+			db := NewFromObjectWithOpts(data, OptReturnASTValuesOnRead(astValues))
+
+			check := func(t *testing.T, txn storage.Transaction, pending bool) {
+				t.Helper()
+				for _, tc := range cases {
+					want := tc.base
+					if pending {
+						want = tc.pending
+					}
+					path := storage.MustParsePath(tc.path)
+					got, err := storage.Exists(ctx, db, txn, path)
+					if err != nil {
+						t.Fatalf("Exists(%v): %v", tc.path, err)
+					}
+					if got != want {
+						t.Errorf("Exists(%v) = %v, want %v", tc.path, got, want)
+					}
+					// Stat must agree with Read.
+					exists, isObject, err := db.(storage.Stater).Stat(ctx, txn, path)
+					if err != nil {
+						t.Fatalf("Stat(%v): %v", tc.path, err)
+					}
+					val, err := db.Read(ctx, txn, path)
+					if (err == nil) != exists {
+						t.Errorf("Stat(%v) exists = %v, but Read returned error %v", tc.path, exists, err)
+					}
+					var readObject bool
+					switch val.(type) {
+					case map[string]any, ast.Object:
+						readObject = true
+					}
+					if isObject != readObject {
+						t.Errorf("Stat(%v) isObject = %v, but Read returned %T", tc.path, isObject, val)
+					}
+				}
+			}
+
+			t.Run("read txn", func(t *testing.T) {
+				txn := storage.NewTransactionOrDie(ctx, db)
+				defer db.Abort(ctx, txn)
+				check(t, txn, false)
+			})
+
+			t.Run("write txn", func(t *testing.T) {
+				txn := storage.NewTransactionOrDie(ctx, db, storage.WriteParams)
+				defer db.Abort(ctx, txn)
+				check(t, txn, false)
+
+				if err := storage.MakeDir(ctx, db, txn, storage.MustParsePath("/obj/new")); err != nil {
+					t.Fatal(err)
+				}
+				writes := []struct {
+					op    storage.PatchOp
+					path  string
+					value any
+				}{
+					{storage.AddOp, "/obj/new/deep", "v"},
+					{storage.RemoveOp, "/obj/a/b", nil},
+					{storage.AddOp, "/arr/0/k2", json.Number("2")},
+					{storage.AddOp, "/byid/0/k2", json.Number("2")},
+				}
+				for _, w := range writes {
+					if err := db.Write(ctx, txn, w.op, storage.MustParsePath(w.path), w.value); err != nil {
+						t.Fatal(err)
+					}
+				}
+				check(t, txn, true)
+			})
+
+			t.Run("stale txn", func(t *testing.T) {
+				txn := storage.NewTransactionOrDie(ctx, db)
+				db.Abort(ctx, txn)
+				if _, err := storage.Exists(ctx, db, txn, storage.MustParsePath("/obj")); !storage.IsInvalidTransaction(err) {
+					t.Fatalf("got %v, want InvalidTransactionErr", err)
+				}
+			})
+		})
 	}
 }

@@ -1174,7 +1174,7 @@ void test_opa_json_parse_memory_ownership(void)
 {
     char s[] = "[1,\"a\"]";
 
-    opa_value *result = opa_json_parse(s, sizeof(s));
+    opa_value *result = opa_json_parse(s, sizeof(s) - 1);
 
     opa_value *exp = opa_array();
     opa_array_t *arr = opa_cast_array(exp);
@@ -1510,7 +1510,7 @@ void test_opa_value_shallow_copy(void)
 {
     // construct a value that has one of each type
     char str[] = "{\"a\": [1, true, null, 2.5]}";
-    opa_value *obj = opa_json_parse(str, sizeof(str));
+    opa_value *obj = opa_json_parse(str, sizeof(str) - 1);
     opa_set_t *set = opa_cast_set(opa_set());
     opa_set_add(set, obj);
 
@@ -2957,6 +2957,29 @@ void test_builtin_graph_reachable(void)
     opa_set_add(expected4, opa_string_terminated("a"));
 
     test("reachable/null edge", opa_value_compare(builtin_graph_reachable(&graph4->hdr, &initial3->hdr), &expected4->hdr) == 0);
+
+    // 25 stacked diamonds, t(i+1) -> {l(i), r(i)} -> t(i), with t(i) = 3i,
+    // l(i) = 3i+1, r(i) = 3i+2: 2^25 paths from t25 to t0, 76 nodes.
+    opa_object_t *graph5 = opa_cast_object(opa_object());
+    opa_object_insert(graph5, opa_number_int(0), opa_set());
+
+    for (int i = 0; i < 25; i++)
+    {
+        opa_set_t *down = opa_cast_set(opa_set());
+        opa_set_add(down, opa_number_int(3 * i));
+        opa_object_insert(graph5, opa_number_int(3 * i + 1), &down->hdr);
+        opa_object_insert(graph5, opa_number_int(3 * i + 2), &down->hdr);
+
+        opa_set_t *sides = opa_cast_set(opa_set());
+        opa_set_add(sides, opa_number_int(3 * i + 1));
+        opa_set_add(sides, opa_number_int(3 * i + 2));
+        opa_object_insert(graph5, opa_number_int(3 * (i + 1)), &sides->hdr);
+    }
+
+    opa_set_t *initial5 = opa_cast_set(opa_set());
+    opa_set_add(initial5, opa_number_int(75));
+
+    test("reachable/stacked diamonds", opa_value_length(builtin_graph_reachable(&graph5->hdr, &initial5->hdr)) == 76);
 }
 
 static int test_replace_n(const char *s, const char *want, int n, ...)

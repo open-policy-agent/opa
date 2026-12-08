@@ -1,0 +1,83 @@
+---
+cases:
+  - note: "jsonbuiltins/json is_valid trailing content"
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        documents := [
+        	`truex`,
+        	`falsex`,
+        	`true x`,
+        	`nullx`,
+        	`123abc`,
+        	`1 2`,
+        	`"a" "b"`,
+        	`[1,2] x`,
+        	`{} {}`,
+        	`123 [`,
+        	`[] {`,
+        ]
+
+        p := [x | doc = documents[_]; json.is_valid(doc, x)]
+    want_result:
+      - x:
+          - false
+          - false
+          - false
+          - false
+          - false
+          - false
+          - false
+          - false
+          - false
+          - false
+          - false
+    strict_error: true
+  - note: "jsonbuiltins/json unmarshal trailing content"
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := json.unmarshal(input.doc)
+    input:
+      doc: "truex"
+    want_error_code: eval_builtin_error
+    strict_error: true
+  - note: "jsonbuiltins/json unmarshal surrounding whitespace"
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := json.unmarshal(input.doc)
+    input:
+      doc: " [1, 2] "
+    want_result:
+      - x:
+          - 1
+          - 2
+    strict_error: true
+  - note: "jsonbuiltins/json is_valid surrounding whitespace"
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        documents := [
+        	" null ",
+        	" [1, 2]\t",
+        	"\n\"hi\" ",
+        	" 42 ",
+        ]
+
+        p := [x | doc = documents[_]; json.is_valid(doc, x)]
+    want_result:
+      - x:
+          - true
+          - true
+          - true
+          - true
+    strict_error: true

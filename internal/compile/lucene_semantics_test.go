@@ -170,8 +170,8 @@ func translate(t *testing.T, c luceneCase) (node *ucast.UCASTNode, all, none boo
 	if errs := Check(pq, NewConstraintSet(cons), nil).ASTErrors(); errs != nil {
 		return nil, false, false, errs[0]
 	}
-	node = BodiesToUCAST(qs, &Opts{})
-	return node, node == nil, false, nil
+	node, err = BodiesToUCAST(qs, &Opts{})
+	return node, node == nil, false, err
 }
 
 func luceneModule(c luceneCase) string {
@@ -332,6 +332,8 @@ func TestLuceneMatchesRego(t *testing.T) {
 		{note: "not in", rego: `not input.doc.name in {"a", "b"}`},
 		{note: "null", rego: `input.doc.name == null`, reject: "missing, not null"},
 		{note: "not null", rego: `input.doc.name != null`},
+		{note: "numeric key", rego: `input.doc[0] == "a"`, reject: "invalid ref operand"},
+		{note: "boolean key", rego: `input.doc[true] == "a"`, reject: "invalid ref operand"},
 		{note: "not not null", rego: `not input.doc.name != null`},
 		{note: "every known, ne", rego: `every g in input.groups { g != input.doc.name }`, groups: []string{"a", "b"}},
 		{note: "single in field", rego: `"a" in input.doc.name`, reject: "input.doc.name is a single value"},

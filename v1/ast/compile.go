@@ -157,6 +157,7 @@ type Compiler struct {
 	after                      map[string][]CompilerStageDefinition
 	metrics                    metrics.Metrics
 	capabilities               *Capabilities                 // user-supplied capabilities
+	defaultBuiltins            *defaultBuiltins              // built-in function state to start from, see ExternalIndex.Tree
 	imports                    map[string][]*Import          // saved imports from stripping
 	builtins                   map[string]*Builtin           // universe of built-in functions
 	customBuiltins             map[string]*Builtin           // user-supplied custom built-in functions (deprecated: use capabilities)
@@ -2452,19 +2453,32 @@ func (c *Compiler) init() {
 		}
 	}
 
-	if c.capabilities == nil {
-		c.capabilities = CapabilitiesForThisVersion()
+	// The default built-in function state only fits a compiler that doesn't
+	// bring capabilities or built-ins of its own.
+	defaults := c.defaultBuiltins
+	if c.capabilities != nil || len(c.customBuiltins) > 0 {
+		defaults = nil
 	}
 
-	c.builtins = make(map[string]*Builtin, len(c.capabilities.Builtins)+len(c.customBuiltins))
-	for _, bi := range c.capabilities.Builtins {
-		c.builtins[bi.Name] = bi
-		if bi.IsDeprecated() {
-			c.deprecatedBuiltinsMap[bi.Name] = struct{}{}
+	if defaults != nil {
+		c.capabilities = defaults.capabilities
+		c.builtins = defaults.builtins
+		c.deprecatedBuiltinsMap = defaults.deprecated
+	} else {
+		if c.capabilities == nil {
+			c.capabilities = CapabilitiesForThisVersion()
 		}
-	}
 
-	maps.Copy(c.builtins, c.customBuiltins)
+		c.builtins = make(map[string]*Builtin, len(c.capabilities.Builtins)+len(c.customBuiltins))
+		for _, bi := range c.capabilities.Builtins {
+			c.builtins[bi.Name] = bi
+			if bi.IsDeprecated() {
+				c.deprecatedBuiltinsMap[bi.Name] = struct{}{}
+			}
+		}
+
+		maps.Copy(c.builtins, c.customBuiltins)
+	}
 
 	// Load the global input schema if one was provided.
 	if c.schemaSet != nil {
@@ -2480,10 +2494,14 @@ func (c *Compiler) init() {
 		}
 	}
 
-	c.TypeEnv = newTypeChecker().
-		WithSchemaSet(c.schemaSet).
-		WithInputType(c.inputType).
-		Env(c.builtins)
+	if defaults != nil && c.schemaSet == nil && c.inputType == nil {
+		c.TypeEnv = defaults.types.wrap()
+	} else {
+		c.TypeEnv = newTypeChecker().
+			WithSchemaSet(c.schemaSet).
+			WithInputType(c.inputType).
+			Env(c.builtins)
+	}
 
 	// Configure default stage skips based on existing configuration
 	if c.evalMode == EvalModeIR {
@@ -2800,6 +2818,21 @@ func (c *Compiler) rewriteRuleHeadRefs() {
 				return true
 			}
 
+			// Calls resolve a function by its exact ref, so a non-scalar term in it
+			// (composites are rewritten into vars below) leaves the function uncallable.
+			if len(rule.Head.Args) > 0 {
+				for _, term := range ref[1:] {
+					if !IsScalar(term.Value) {
+						loc := term.Location
+						if loc == nil {
+							loc = rule.Loc()
+						}
+						c.err(NewError(TypeErr, loc, "functions cannot have variables, references, or composite values in their rule ref: %v", rule.Head.Reference))
+						return true
+					}
+				}
+			}
+
 			for i := 1; i < len(ref); i++ {
 				if cannotSpeakGeneralRefs && (rule.Head.RuleKind() == MultiValue || i != len(ref)-1) { // last
 					if _, ok := ref[i].Value.(String); !ok {
@@ -3063,6 +3096,18 @@ func rewriteTemplateStringTerm(tsr *templateStringRewriter, globals VarSet, t *T
 
 type builtinLocator func(Ref) *Builtin
 
+// templateStringExprName names a non-term expression found in a template-string,
+// using the Rego keyword for the logical operators that can reach the compiler.
+func templateStringExprName(terms any) string {
+	switch terms.(type) {
+	case *LogicalOr:
+		return "or"
+	case *LogicalAnd:
+		return "and"
+	}
+	return TypeName(terms)
+}
+
 func rewriteTemplateString(tsr *templateStringRewriter, safe VarSet, loc *Location, ts *TemplateString) (Call, Errors) {
 	if !tsr.capsSupport {
 		return nil, Errors{NewError(CompileErr, loc, "template-strings are not supported")}
@@ -3098,7 +3143,7 @@ func rewriteTemplateString(tsr *templateStringRewriter, safe VarSet, loc *Locati
 						errs = append(errs, NewError(
 							CompileErr,
 							p.Location,
-							"unexpected template-string expression type: %T", p.Terms))
+							"unexpected '%s' in template-string expression", templateStringExprName(p.Terms)))
 						continue
 					}
 				}
@@ -4155,6 +4200,7 @@ func (c *Compiler) setRuleTree() {
 	c.RuleTree = NewRuleTree(c.ModuleTree)
 
 	// Add tree nodes for external source paths so evaluation knows to look there
+	var defaults *defaultBuiltins
 	c.externalSources.Iter(func(pkgRef Ref, source ExternalRuleSource) bool {
 		ri, err := source.Init(context.TODO(), pkgRef)
 		if err != nil {
@@ -4162,8 +4208,35 @@ func (c *Compiler) setRuleTree() {
 			return true
 		}
 		c.RuleTree.add(pkgRef, ri)
+		if defaults == nil {
+			defaults = newDefaultBuiltins()
+		}
+		if node := c.RuleTree.Find(pkgRef); node != nil && node.External != nil {
+			node.External.defaultBuiltins = defaults
+		}
 		return false
 	})
+}
+
+// defaultBuiltins is the built-in function state Compiler.init sets up for a
+// compiler without capabilities or built-ins of its own, like the ones
+// ExternalIndex.Tree creates. Compilers only read it, so they can share it.
+type defaultBuiltins struct {
+	capabilities *Capabilities
+	builtins     map[string]*Builtin
+	deprecated   map[string]struct{}
+	types        *TypeEnv
+}
+
+func newDefaultBuiltins() *defaultBuiltins {
+	c := NewCompiler()
+	c.init()
+	return &defaultBuiltins{
+		capabilities: c.capabilities,
+		builtins:     c.builtins,
+		deprecated:   c.deprecatedBuiltinsMap,
+		types:        c.TypeEnv,
+	}
 }
 
 func (c *Compiler) setGraph() {
@@ -4918,6 +4991,10 @@ func (n *TreeNode) add(path Ref, val any) {
 type ExternalIndex struct {
 	Index ExternalRuleIndex
 	Ref   Ref
+
+	// defaultBuiltins holds the built-in function state for the compiler of
+	// each lookup to start from. Without it, that compiler sets it up itself.
+	defaultBuiltins *defaultBuiltins
 }
 
 // Tree resolves external rules for prefix, using resolver to resolve references
@@ -4962,6 +5039,7 @@ func (ei *ExternalIndex) Tree(ctx context.Context, rt *TreeNode, prefix Ref, par
 		return nil, nil, err
 	}
 	c0 := NewCompiler()
+	c0.defaultBuiltins = ei.defaultBuiltins
 
 	if o != nil {
 		if len(o.SkippedStages) > 0 {
