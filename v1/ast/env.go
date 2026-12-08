@@ -6,6 +6,7 @@ package ast
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/open-policy-agent/opa/v1/types"
@@ -423,16 +424,20 @@ func mergeTypes(a, b types.Type) types.Type {
 			return types.NewObject(nil, dynProps)
 		} else if bAny, ok := b.(types.Any); ok && len(a.StaticProperties()) == 0 && aDynProps != nil {
 			// If a is an object type with no static components ...
-			for _, t := range bAny {
+			for i, t := range bAny {
 				if tObj, ok := t.(*types.Object); ok && len(tObj.StaticProperties()) == 0 {
 					// ... and b is a types.Any containing an object with no static components, we merge them.
 					tDynProps := tObj.DynamicProperties()
 					if tDynProps == nil {
 						continue
 					}
-					tDynProps.Key = types.Or(tDynProps.Key, aDynProps.Key)
-					tDynProps.Value = types.Or(tDynProps.Value, aDynProps.Value)
-					return bAny
+					// tObj can be the type of another document, so merge into a copy.
+					merged := slices.Clone(bAny)
+					merged[i] = types.NewObject(nil, types.NewDynamicProperty(
+						types.Or(tDynProps.Key, aDynProps.Key),
+						types.Or(tDynProps.Value, aDynProps.Value),
+					))
+					return merged
 				}
 			}
 		}
