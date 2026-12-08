@@ -46,6 +46,7 @@ func Command(rootCommand *cobra.Command, brand string) *cobra.Command {
 	initRefactor(rootCommand)
 	initREPL(rootCommand, brand)
 	initRun(rootCommand, brand)
+	initServe(rootCommand, brand)
 	initSign(rootCommand, brand)
 	initTest(rootCommand, brand)
 	initVersion(rootCommand, brand)

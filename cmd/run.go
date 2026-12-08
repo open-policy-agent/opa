@@ -100,12 +100,13 @@ expressions interactively. When the runtime is started as a server, ` + brand + 
 an HTTP API for managing policies, reading and writing data, and executing
 queries.
 
-The 'repl' command starts the interactive shell on its own, with only the flags
-that apply to it.
+The 'serve' and 'repl' commands start the server and the interactive shell on
+their own, with only the flags that apply to each. 'serve' also turns off
+features with security implications unless they are enabled with a flag.
 
 ` + loadingHelp(brand) + replInputHelp(run) + pathsHelp(run) +
 			remoteBundleHelp(run+" -s") + verificationHelp(brand, "run", run) + watchHelp() +
-			watchConfigHelp() + knownSchemaHelp() +
+			watchConfigHelp(" Only supported with --server.") + knownSchemaHelp() +
 			v0CompatibleHelp(true) + cipherSuitesHelp(),
 		PreRunE: func(cmd *cobra.Command, _ []string) error {
 			return env.CmdFlags.CheckEnvironmentVariables(cmd)
@@ -332,12 +333,12 @@ updates might cause them to be dropped by OPA.
 `
 }
 
-func watchConfigHelp() string {
+func watchConfigHelp(suffix string) string {
 	return `The --watch-config flag watches the file given by --config-file and, when it changes, restarts the server under the
 new configuration without the process exiting. In-flight requests are drained and bundles are downloaded again unless
 "persistence_directory" is set. An invalid configuration is reported and the running one keeps serving. Changes to
 "server.metrics" and "server.logger_plugin" still need a process restart, and the file is not watched when discovery
-is enabled. Only supported with --server.
+is enabled.` + suffix + `
 
 `
 }

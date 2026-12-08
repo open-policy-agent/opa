@@ -2236,6 +2236,22 @@ OPA will respond with a 405 Error (Method Not Allowed) if the method used to
 access the URL is not supported. For example, if a client uses the _HEAD_ method
 to access any path within `/v1/data/{path:.*}`, a 405 will be returned.
 
+### Disabled APIs
+
+When OPA is started with [`opa serve`](./security#locked-down-server), the
+Policy API, writes through the Data API, the Query API, `POST /v1/compile`, the
+Config API and the Status API respond with a 403 Error (Forbidden) unless they
+are enabled with a flag, and requests that set the `explain`, `instrument`,
+`metrics` or `provenance` query parameters respond with a 400 Error (Bad
+Request). `GET /` always responds with a 403 Error.
+
+```json
+{
+  "code": "invalid_operation",
+  "message": "Policy API is disabled"
+}
+```
+
 ## Explanations
 
 OPA supports query explanations that describe (in detail) the steps taken to
