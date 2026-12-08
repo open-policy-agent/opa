@@ -2342,3 +2342,25 @@ func TestFormatComprehensionTermWithInfixCall(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatArithmeticParens(t *testing.T) {
+	src := `package test
+
+result := $"{(1 + 2) * 3}"
+negative := $"{2 * -a}"
+`
+
+	want := `package test
+
+result := $"{(1 + 2) * 3}"
+negative := $"{2 * (0 - a)}"
+`
+
+	formatted, err := Source("repro.rego", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(formatted) != want {
+		t.Fatalf("expected %q, got %q", want, formatted)
+	}
+}

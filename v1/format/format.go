@@ -1683,11 +1683,19 @@ func (w *writer) writeFunctionCall(expr *ast.Expr, comments []*ast.Comment) ([]*
 	var err error
 	switch numCallArgs {
 	case numDeclArgs: // Print infix where result is unassigned (e.g., x != y)
-		writeOperand := w.writeRelationOperand
+		left, right := w.writeRelationOperand, w.writeRelationOperand
 		if operator == ast.Assign.Name {
-			writeOperand = w.writeTerm
+			left, right = w.writeTerm, w.writeTerm
 		}
-		comments, err = writeOperand(terms[1], comments)
+		if arithmeticPrecedence(bi.Infix) > 0 {
+			left = func(term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
+				return w.writeArithmeticOperand(bi.Infix, false, term, comments)
+			}
+			right = func(term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
+				return w.writeArithmeticOperand(bi.Infix, true, term, comments)
+			}
+		}
+		comments, err = left(terms[1], comments)
 		if err != nil {
 			return nil, err
 		}
@@ -1697,19 +1705,19 @@ func (w *writer) writeFunctionCall(expr *ast.Expr, comments []*ast.Comment) ([]*
 			// Parentheses here add churn to ordinary `x = a == b` cases.
 			return w.writeTerm(terms[2], comments)
 		}
-		return writeOperand(terms[2], comments)
+		return right(terms[2], comments)
 	case numDeclArgs + 1: // Print infix where result is assigned (e.g., z = x + y)
 		comments, err = w.writeTerm(terms[3], comments)
 		if err != nil {
 			return nil, err
 		}
 		w.write(" " + ast.Equality.Infix + " ")
-		comments, err = w.writeRelationOperand(terms[1], comments)
+		comments, err = w.writeArithmeticOperand(bi.Infix, false, terms[1], comments)
 		if err != nil {
 			return nil, err
 		}
 		w.write(" " + bi.Infix + " ")
-		comments, err = w.writeRelationOperand(terms[2], comments)
+		comments, err = w.writeArithmeticOperand(bi.Infix, true, terms[2], comments)
 		if err != nil {
 			return nil, err
 		}
@@ -1797,6 +1805,32 @@ func (w *writer) writeRelationOperand(term *ast.Term, comments []*ast.Comment) (
 		}
 	}
 	return w.writeTerm(term, comments)
+}
+
+func arithmeticPrecedence(op string) int {
+	switch op {
+	case ast.Multiply.Infix, ast.Divide.Infix:
+		return 2
+	case ast.Plus.Infix, ast.Minus.Infix:
+		return 1
+	}
+	return 0
+}
+
+func (w *writer) writeArithmeticOperand(parent string, right bool, term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
+	parentPrec := arithmeticPrecedence(parent)
+	if parentPrec == 0 {
+		return w.writeRelationOperand(term, comments)
+	}
+	if call, ok := term.Value.(ast.Call); ok {
+		if bi, found := ast.BuiltinMap[call[0].String()]; found {
+			childPrec := arithmeticPrecedence(bi.Infix)
+			if childPrec > 0 && (childPrec < parentPrec || (childPrec == parentPrec && right && parent != ast.Plus.Infix && parent != ast.Multiply.Infix)) {
+				return w.writeTermWithParens(true, term, comments)
+			}
+		}
+	}
+	return w.writeRelationOperand(term, comments)
 }
 
 func (w *writer) writeTermWithParens(parens bool, term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
