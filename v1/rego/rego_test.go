@@ -4393,3 +4393,23 @@ func TestPartialEvalIndexedLookups(t *testing.T) {
 		})
 	}
 }
+
+func TestPartialDisableInliningRefHeadSetLeaf(t *testing.T) {
+	t.Parallel()
+
+	_, err := New(
+		Module("b.rego", `package b
+
+r["a"].f contains 1
+
+f(_) := {}
+
+r[k].f := f(1) if k := "a"`),
+		Query("x := data.b.r.a.f"),
+		Unknowns([]string{"input"}),
+		DisableInlining([]string{"data.b"}),
+	).Partial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
