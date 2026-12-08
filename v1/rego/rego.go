@@ -735,6 +735,7 @@ type Rego struct {
 	loadPaths                   loadPaths
 	bundlePaths                 []string
 	bundles                     map[string]*bundle.Bundle
+	bundleVerificationConfig    *bundle.VerificationConfig
 	skipBundleVerification      bool
 	bundleActivationPlugin      string
 	enableBundleLazyLoadingMode bool
@@ -1291,6 +1292,13 @@ func PrintTraceWithLocation(w io.Writer, r *Rego) {
 func UnsafeBuiltins(unsafeBuiltins map[string]struct{}) func(r *Rego) {
 	return func(r *Rego) {
 		r.unsafeBuiltins = unsafeBuiltins
+	}
+}
+
+// BundleVerificationConfig sets the key configuration used to verify a signed bundle.
+func BundleVerificationConfig(bvc *bundle.VerificationConfig) func(r *Rego) {
+	return func(r *Rego) {
+		r.bundleVerificationConfig = bvc
 	}
 }
 
@@ -2152,6 +2160,7 @@ func (r *Rego) loadBundles(_ context.Context, _ storage.Transaction, m metrics.M
 			WithMetrics(m).
 			WithProcessAnnotation(true).
 			WithBundleLazyLoadingMode(bundle.HasExtension()).
+			WithBundleVerificationConfig(r.bundleVerificationConfig).
 			WithSkipBundleVerification(r.skipBundleVerification).
 			WithRegoVersion(r.regoVersion).
 			WithCapabilities(r.capabilities).
