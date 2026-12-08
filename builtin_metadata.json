@@ -17254,7 +17254,7 @@
       "v1.23.0",
       "edge"
     ],
-    "description": "Checks that the document matches the JSON schema. The `pattern` keyword is enforced using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected.",
+    "description": "Checks that the document matches the JSON schema. The `pattern` keyword is enforced using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected. A `file://` `$ref` in the schema is not loaded unless capabilities set `allow_filesystem`.",
     "implementations": {
       "java": "0.4.0"
     },
@@ -17911,7 +17911,7 @@
       "v1.23.0",
       "edge"
     ],
-    "description": "Checks that the input is a valid JSON schema object. The schema can be either a JSON string or an JSON object. The `pattern` keyword, if present, is compiled using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected.",
+    "description": "Checks that the input is a valid JSON schema object. The schema can be either a JSON string or an JSON object. The `pattern` keyword, if present, is compiled using Go's RE2 regex dialect; schemas relying on ECMA-262 features that RE2 does not support (e.g. negative lookahead) will be rejected. A `file://` `$ref` is not loaded unless capabilities set `allow_filesystem`.",
     "implementations": {
       "java": "0.4.0"
     },
