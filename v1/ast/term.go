@@ -372,6 +372,8 @@ func CopyValue(v Value) Value {
 		return v.Copy()
 	case *object:
 		return v.Copy()
+	case *lazyObj:
+		return v.Copy()
 	case *ArrayComprehension:
 		return v.Copy()
 	case *ObjectComprehension:
@@ -2144,8 +2146,12 @@ func (lob *lazyObj) Compare(other Value) int {
 	return lob.force().Compare(other)
 }
 
+// Copy returns an AST object independent of lob, without forcing lob.
 func (lob *lazyObj) Copy() Object {
-	return lob
+	if lob.strict != nil {
+		return lob.strict.Copy()
+	}
+	return MustInterfaceToValue(lob.native).(Object)
 }
 
 func (lob *lazyObj) Diff(other Object) Object {
