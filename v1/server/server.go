@@ -136,6 +136,15 @@ type Server struct {
 	logger                      func(context.Context, *Info) error
 	errLimit                    int
 	pprofEnabled                bool
+	policyAPIDisabled           bool
+	dataWriteAPIDisabled        bool
+	queryAPIDisabled            bool
+	partialEvalAPIDisabled      bool
+	configAPIDisabled           bool
+	statusAPIDisabled           bool
+	indexPageDisabled           bool
+	debugParamsDisabled         bool
+	mainMetricsDisabled         bool
 	runtime                     *ast.Term
 	httpListeners               []httpListener
 	metrics                     Metrics
@@ -420,6 +429,79 @@ func (s *Server) WithPprofEnabled(pprofEnabled bool) *Server {
 // WithH2CEnabled sets whether h2c ("HTTP/2 cleartext") is enabled for the http listener
 func (s *Server) WithH2CEnabled(enabled bool) *Server {
 	s.h2cEnabled = enabled
+	return s
+}
+
+// WithPolicyAPIEnabled sets whether the Policy API (/v1/policies) is served.
+// When disabled, requests to it get a 403 response. Enabled by default.
+func (s *Server) WithPolicyAPIEnabled(enabled bool) *Server {
+	s.policyAPIDisabled = !enabled
+	return s
+}
+
+// WithDataWriteAPIEnabled sets whether the Data API accepts writes (PUT, PATCH
+// and DELETE on /v1/data). When disabled, writes get a 403 response and reads
+// are unaffected. Enabled by default.
+func (s *Server) WithDataWriteAPIEnabled(enabled bool) *Server {
+	s.dataWriteAPIDisabled = !enabled
+	return s
+}
+
+// WithQueryAPIEnabled sets whether clients can evaluate queries of their own
+// through the Query API (/v1/query). When disabled, requests to it get a 403
+// response. Policy decisions through the Data API are unaffected. Enabled by
+// default.
+func (s *Server) WithQueryAPIEnabled(enabled bool) *Server {
+	s.queryAPIDisabled = !enabled
+	return s
+}
+
+// WithPartialEvalAPIEnabled sets whether clients can partially evaluate queries
+// of their own through POST /v1/compile. With the nondeterministicBuiltins
+// option, it can evaluate the same queries as the Query API. When disabled,
+// requests to it get a 403 response. /v1/compile/{path} is unaffected. Enabled
+// by default.
+func (s *Server) WithPartialEvalAPIEnabled(enabled bool) *Server {
+	s.partialEvalAPIDisabled = !enabled
+	return s
+}
+
+// WithConfigAPIEnabled sets whether the Config API (/v1/config) is served.
+// When disabled, requests to it get a 403 response. Enabled by default.
+func (s *Server) WithConfigAPIEnabled(enabled bool) *Server {
+	s.configAPIDisabled = !enabled
+	return s
+}
+
+// WithStatusAPIEnabled sets whether the Status API (/v1/status) is served.
+// When disabled, requests to it get a 403 response. Enabled by default.
+func (s *Server) WithStatusAPIEnabled(enabled bool) *Server {
+	s.statusAPIDisabled = !enabled
+	return s
+}
+
+// WithIndexPageEnabled sets whether GET / serves the page that shows OPA's
+// version and build information. When disabled, it gets a 403 response.
+// Policy decisions through POST / are unaffected. Enabled by default.
+func (s *Server) WithIndexPageEnabled(enabled bool) *Server {
+	s.indexPageDisabled = !enabled
+	return s
+}
+
+// WithDebugParamsEnabled sets whether the explain, instrument, metrics and
+// provenance query parameters are honored on OPA's API endpoints. When
+// disabled, requests that set any of them get a 400 response. Enabled by
+// default.
+func (s *Server) WithDebugParamsEnabled(enabled bool) *Server {
+	s.debugParamsDisabled = !enabled
+	return s
+}
+
+// WithMainMetricsEnabled sets whether the endpoints registered by the Metrics
+// provider (WithMetrics) are served on the main listeners (WithAddresses).
+// They are always served on the diagnostic listeners. Enabled by default.
+func (s *Server) WithMainMetricsEnabled(enabled bool) *Server {
+	s.mainMetricsDisabled = !enabled
 	return s
 }
 
@@ -838,7 +920,7 @@ func (s *Server) initRouters() (*http.ServeMux, *http.ServeMux) {
 
 	// All routers get the same base configuration *and* diagnostic API's
 	for _, router := range []*http.ServeMux{mainRouter, diagRouter} {
-		if s.metrics != nil {
+		if s.metrics != nil && (router == diagRouter || !s.mainMetricsDisabled) {
 			s.metrics.RegisterEndpoints(func(path, method string, handler http.Handler) {
 				router.Handle(method+" "+path, handler)
 			})
@@ -867,31 +949,55 @@ func (s *Server) initRouters() (*http.ServeMux, *http.ServeMux) {
 		mainRouter.HandleFunc("GET /debug/pprof/trace", pprof.Trace)
 	}
 
+	// api instruments a handler of OPA's own API and, if debug parameters are
+	// turned off, rejects requests that set them. Plugin routes are not covered.
+	api := func(h http.HandlerFunc, label string) http.Handler {
+		if s.debugParamsDisabled {
+			h = rejectDebugParams(h)
+		}
+		return s.instrumentHandler(h, label)
+	}
+	gated := func(disabled bool, msg, label string) func(http.HandlerFunc) http.Handler {
+		return func(h http.HandlerFunc) http.Handler {
+			if disabled {
+				return s.instrumentHandler(apiDisabled(msg), label)
+			}
+			return api(h, label)
+		}
+	}
+	dataWrite := gated(s.dataWriteAPIDisabled, "Data API writes are disabled", PromHandlerV1Data)
+	policy := gated(s.policyAPIDisabled, "Policy API is disabled", PromHandlerV1Policies)
+	query := gated(s.queryAPIDisabled, "Query API is disabled", PromHandlerV1Query)
+	partialEval := gated(s.partialEvalAPIDisabled, "partial evaluation API is disabled", PromHandlerV1Compile)
+	configAPI := gated(s.configAPIDisabled, "Config API is disabled", PromHandlerV1Config)
+	statusAPI := gated(s.statusAPIDisabled, "Status API is disabled", PromHandlerV1Status)
+	indexPage := gated(s.indexPageDisabled, "index page is disabled", PromHandlerIndex)
+
 	// Only the main mainRouter gets the OPA API's (data, policies, query, etc)
-	mainRouter.Handle("POST /v0/data/{path...}", s.instrumentHandler(s.v0DataPost, PromHandlerV0Data))
-	mainRouter.Handle("POST /v0/data", s.instrumentHandler(s.v0DataPost, PromHandlerV0Data))
-	mainRouter.Handle("DELETE /v1/data/{path...}", s.instrumentHandler(s.v1DataDelete, PromHandlerV1Data))
-	mainRouter.Handle("PUT /v1/data/{path...}", s.instrumentHandler(s.v1DataPut, PromHandlerV1Data))
-	mainRouter.Handle("PUT /v1/data", s.instrumentHandler(s.v1DataPut, PromHandlerV1Data))
-	mainRouter.Handle("GET /v1/data/{path...}", s.instrumentHandler(s.v1DataGet, PromHandlerV1Data))
-	mainRouter.Handle("GET /v1/data", s.instrumentHandler(s.v1DataGet, PromHandlerV1Data))
-	mainRouter.Handle("PATCH /v1/data/{path...}", s.instrumentHandler(s.v1DataPatch, PromHandlerV1Data))
-	mainRouter.Handle("PATCH /v1/data", s.instrumentHandler(s.v1DataPatch, PromHandlerV1Data))
-	mainRouter.Handle("POST /v1/data/{path...}", s.instrumentHandler(s.v1DataPost, PromHandlerV1Data))
-	mainRouter.Handle("POST /v1/data", s.instrumentHandler(s.v1DataPost, PromHandlerV1Data))
-	mainRouter.Handle("GET /v1/policies", s.instrumentHandler(s.v1PoliciesList, PromHandlerV1Policies))
-	mainRouter.Handle("DELETE /v1/policies/{path...}", s.instrumentHandler(s.v1PoliciesDelete, PromHandlerV1Policies))
-	mainRouter.Handle("GET /v1/policies/{path...}", s.instrumentHandler(s.v1PoliciesGet, PromHandlerV1Policies))
-	mainRouter.Handle("PUT /v1/policies/{path...}", s.instrumentHandler(s.v1PoliciesPut, PromHandlerV1Policies))
-	mainRouter.Handle("GET /v1/query", s.instrumentHandler(s.v1QueryGet, PromHandlerV1Query))
-	mainRouter.Handle("POST /v1/query", s.instrumentHandler(s.v1QueryPost, PromHandlerV1Query))
-	mainRouter.Handle("POST /v1/compile", s.instrumentHandler(s.v1CompilePost, PromHandlerV1Compile))
-	mainRouter.Handle("POST /v1/compile/{path...}", s.instrumentHandler(s.v1CompileFilters, PromHandlerV1Compile))
-	mainRouter.Handle("GET /v1/compile/{path...}", s.instrumentHandler(s.v1CompileFilters, PromHandlerV1Compile))
-	mainRouter.Handle("GET /v1/config", s.instrumentHandler(s.v1ConfigGet, PromHandlerV1Config))
-	mainRouter.Handle("GET /v1/status", s.instrumentHandler(s.v1StatusGet, PromHandlerV1Status))
-	mainRouter.Handle("POST /{$}", s.instrumentHandler(s.unversionedPost, PromHandlerIndex))
-	mainRouter.Handle("GET /{$}", s.instrumentHandler(s.indexGet, PromHandlerIndex))
+	mainRouter.Handle("POST /v0/data/{path...}", api(s.v0DataPost, PromHandlerV0Data))
+	mainRouter.Handle("POST /v0/data", api(s.v0DataPost, PromHandlerV0Data))
+	mainRouter.Handle("DELETE /v1/data/{path...}", dataWrite(s.v1DataDelete))
+	mainRouter.Handle("PUT /v1/data/{path...}", dataWrite(s.v1DataPut))
+	mainRouter.Handle("PUT /v1/data", dataWrite(s.v1DataPut))
+	mainRouter.Handle("GET /v1/data/{path...}", api(s.v1DataGet, PromHandlerV1Data))
+	mainRouter.Handle("GET /v1/data", api(s.v1DataGet, PromHandlerV1Data))
+	mainRouter.Handle("PATCH /v1/data/{path...}", dataWrite(s.v1DataPatch))
+	mainRouter.Handle("PATCH /v1/data", dataWrite(s.v1DataPatch))
+	mainRouter.Handle("POST /v1/data/{path...}", api(s.v1DataPost, PromHandlerV1Data))
+	mainRouter.Handle("POST /v1/data", api(s.v1DataPost, PromHandlerV1Data))
+	mainRouter.Handle("GET /v1/policies", policy(s.v1PoliciesList))
+	mainRouter.Handle("DELETE /v1/policies/{path...}", policy(s.v1PoliciesDelete))
+	mainRouter.Handle("GET /v1/policies/{path...}", policy(s.v1PoliciesGet))
+	mainRouter.Handle("PUT /v1/policies/{path...}", policy(s.v1PoliciesPut))
+	mainRouter.Handle("GET /v1/query", query(s.v1QueryGet))
+	mainRouter.Handle("POST /v1/query", query(s.v1QueryPost))
+	mainRouter.Handle("POST /v1/compile", partialEval(s.v1CompilePost))
+	mainRouter.Handle("POST /v1/compile/{path...}", api(s.v1CompileFilters, PromHandlerV1Compile))
+	mainRouter.Handle("GET /v1/compile/{path...}", api(s.v1CompileFilters, PromHandlerV1Compile))
+	mainRouter.Handle("GET /v1/config", configAPI(s.v1ConfigGet))
+	mainRouter.Handle("GET /v1/status", statusAPI(s.v1StatusGet))
+	mainRouter.Handle("POST /{$}", api(s.unversionedPost, PromHandlerIndex))
+	mainRouter.Handle("GET /{$}", indexPage(s.indexGet))
 
 	// These are catch all handlers that respond http.StatusMethodNotAllowed for resources that exist but the method is not allowed
 	mainRouter.Handle("/v0/data/{path...}", s.methodNotAllowedHandler())
@@ -908,6 +1014,35 @@ func (s *Server) initRouters() (*http.ServeMux, *http.ServeMux) {
 
 func (s *Server) methodNotAllowedHandler() http.Handler {
 	return s.instrumentHandler(writer.HTTPStatus(http.StatusMethodNotAllowed), PromHandlerCatch)
+}
+
+func apiDisabled(msg string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		writer.Error(w, http.StatusForbidden, types.NewErrorV1(types.CodeInvalidOperation, "%s", msg))
+	}
+}
+
+func rejectDebugParams(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if p := debugParam(r.URL); p != "" {
+			writer.Error(w, http.StatusBadRequest, types.NewErrorV1(types.CodeInvalidParameter, "%s parameter is disabled", p))
+			return
+		}
+		h(w, r)
+	}
+}
+
+// debugParam returns the first debug parameter that u turns on, if any.
+func debugParam(u *url.URL) string {
+	if getExplain(u) != types.ExplainOffV1 {
+		return types.ParamExplainV1
+	}
+	for _, p := range []string{types.ParamInstrumentV1, types.ParamMetricsV1, types.ParamProvenanceV1} {
+		if getBoolParam(u, p) {
+			return p
+		}
+	}
+	return ""
 }
 
 func (s *Server) execQuery(ctx context.Context, br bundleRevisions, txn storage.Transaction, parsedQuery ast.Body, input ast.Value, rawInput *any, m metrics.Metrics, explainMode types.ExplainModeV1, includeMetrics, includeInstrumentation, includeRuleLabels, pretty bool) (*types.QueryResponseV1, error) {

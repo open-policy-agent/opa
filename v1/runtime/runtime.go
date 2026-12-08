@@ -204,6 +204,41 @@ type Params struct {
 	// PprofEnabled flag controls whether pprof endpoints are enabled
 	PprofEnabled bool
 
+	// DisablePolicyAPI turns off the server's Policy API (/v1/policies).
+	DisablePolicyAPI bool
+
+	// DisableDataWriteAPI turns off writes (PUT, PATCH, DELETE) through the
+	// server's Data API. Reads and policy decisions are unaffected.
+	DisableDataWriteAPI bool
+
+	// DisableQueryAPI turns off the server's Query API (/v1/query), which
+	// evaluates queries supplied by the client.
+	DisableQueryAPI bool
+
+	// DisablePartialEvalAPI turns off POST /v1/compile, which partially
+	// evaluates queries supplied by the client. /v1/compile/{path} is
+	// unaffected.
+	DisablePartialEvalAPI bool
+
+	// DisableConfigAPI turns off the server's Config API (/v1/config).
+	DisableConfigAPI bool
+
+	// DisableStatusAPI turns off the server's Status API (/v1/status).
+	DisableStatusAPI bool
+
+	// DisableIndexPage turns off the page with version and build information
+	// that the server serves on GET /. Policy decisions through POST / are
+	// unaffected.
+	DisableIndexPage bool
+
+	// DisableDebugParams makes the server reject the explain, instrument,
+	// metrics and provenance query parameters.
+	DisableDebugParams bool
+
+	// DisableMainMetrics stops the server from serving /metrics on Addrs. It
+	// is still served on DiagnosticAddrs.
+	DisableMainMetrics bool
+
 	// DecisionIDFactory generates decision IDs to include in API responses
 	// sent by the server (in response to Data API queries.)
 	DecisionIDFactory func() string
@@ -1063,6 +1098,15 @@ func (rt *Runtime) buildServer(ctx context.Context) (*server.Server, error) {
 		WithManager(rt.Manager).
 		WithCompilerErrorLimit(rt.Params.ErrorLimit).
 		WithPprofEnabled(rt.Params.PprofEnabled).
+		WithPolicyAPIEnabled(!rt.Params.DisablePolicyAPI).
+		WithDataWriteAPIEnabled(!rt.Params.DisableDataWriteAPI).
+		WithQueryAPIEnabled(!rt.Params.DisableQueryAPI).
+		WithPartialEvalAPIEnabled(!rt.Params.DisablePartialEvalAPI).
+		WithConfigAPIEnabled(!rt.Params.DisableConfigAPI).
+		WithStatusAPIEnabled(!rt.Params.DisableStatusAPI).
+		WithIndexPageEnabled(!rt.Params.DisableIndexPage).
+		WithDebugParamsEnabled(!rt.Params.DisableDebugParams).
+		WithMainMetricsEnabled(!rt.Params.DisableMainMetrics).
 		WithAddresses(*rt.Params.Addrs).
 		WithH2CEnabled(rt.Params.H2CEnabled).
 		// always use the initial values for the certificate and ca pool, reloading behavior is configured below

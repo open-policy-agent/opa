@@ -6610,6 +6610,164 @@ func TestDiagnosticRoutes(t *testing.T) {
 	}
 }
 
+func TestPolicyAPIDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithPolicyAPIEnabled(false) })
+	disabled := `{"code": "invalid_operation", "message": "Policy API is disabled"}`
+
+	if err := f.v1TestRequests([]tr{
+		{http.MethodPut, "/policies/test", "package test\np := 1", 403, disabled},
+		{http.MethodGet, "/policies", "", 403, disabled},
+		{http.MethodGet, "/policies/test", "", 403, disabled},
+		{http.MethodDelete, "/policies/test", "", 403, disabled},
+		{http.MethodPut, "/data/x", "1", 204, ""},
+		{http.MethodGet, "/data/x", "", 200, `{"result": 1}`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDataWriteAPIDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithDataWriteAPIEnabled(false) })
+	disabled := `{"code": "invalid_operation", "message": "Data API writes are disabled"}`
+
+	if err := f.v1TestRequests([]tr{
+		{http.MethodPut, "/data", `{"x": 1}`, 403, disabled},
+		{http.MethodPut, "/data/x", "1", 403, disabled},
+		{http.MethodPatch, "/data", `[{"op": "add", "path": "/x", "value": 1}]`, 403, disabled},
+		{http.MethodPatch, "/data/x", `[{"op": "add", "path": "/y", "value": 1}]`, 403, disabled},
+		{http.MethodDelete, "/data/x", "", 403, disabled},
+		{http.MethodPut, "/policies/test", "package test\np := 1", 200, ""},
+		{http.MethodGet, "/data/test/p", "", 200, `{"result": 1}`},
+		{http.MethodPost, "/data/test/p", `{"input": {}}`, 200, `{"result": 1}`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestQueryAPIDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithQueryAPIEnabled(false) })
+	disabled := `{"code": "invalid_operation", "message": "Query API is disabled"}`
+
+	if err := f.v1TestRequests([]tr{
+		{http.MethodGet, "/query?q=opa.runtime()", "", 403, disabled},
+		{http.MethodPost, "/query", `{"query": "opa.runtime()"}`, 403, disabled},
+		{http.MethodPost, "/compile", `{"query": "x = 1"}`, 200, ""},
+		{http.MethodPut, "/policies/test", "package test\np if input.x == 1", 200, ""},
+		{http.MethodPost, "/data/test/p", `{"input": {"x": 1}}`, 200, `{"result": true}`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPartialEvalAPIDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithPartialEvalAPIEnabled(false) })
+	disabled := `{"code": "invalid_operation", "message": "partial evaluation API is disabled"}`
+
+	if err := f.v1TestRequests([]tr{
+		{http.MethodPost, "/compile", `{"query": "data.test.p == x", "unknowns": ["input"]}`, 403, disabled},
+		{http.MethodGet, "/query?q=x=1", "", 200, `{"result": [{"x": 1}]}`},
+		{http.MethodPut, "/policies/test", "package test\np if input.x == 1", 200, ""},
+		{http.MethodPost, "/data/test/p", `{"input": {"x": 1}}`, 200, `{"result": true}`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := newReqV1(http.MethodPost, "/compile/test/p", `{"unknowns": ["input"]}`)
+	f.reset()
+	f.server.Handler.ServeHTTP(f.recorder, req)
+	if f.recorder.Code == http.StatusForbidden {
+		t.Fatalf("expected /v1/compile/{path} to stay enabled, got: %v", f.recorder)
+	}
+}
+
+func TestConfigAPIDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithConfigAPIEnabled(false) })
+
+	if err := f.v1(http.MethodGet, "/config", "", 403, `{"code": "invalid_operation", "message": "Config API is disabled"}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStatusAPIDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithStatusAPIEnabled(false) })
+
+	if err := f.v1(http.MethodGet, "/status", "", 403, `{"code": "invalid_operation", "message": "Status API is disabled"}`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestIndexPageDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithIndexPageEnabled(false) })
+
+	if err := f.executeRequest(newReqUnversioned(http.MethodGet, "/", ""), 403, `{"code": "invalid_operation", "message": "index page is disabled"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.v1(http.MethodPut, "/policies/test", "package system\nmain := 1", 200, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.executeRequest(newReqUnversioned(http.MethodPost, "/", ""), 200, "1"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDebugParamsDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) { s.WithDebugParamsEnabled(false) })
+	disabled := func(p string) string {
+		return fmt.Sprintf(`{"code": "invalid_parameter", "message": "%s parameter is disabled"}`, p)
+	}
+
+	if err := f.v1TestRequests([]tr{
+		{http.MethodPut, "/policies/test", "package test\np := 1", 200, ""},
+		{http.MethodPost, "/data/test/p?explain=full", "", 400, disabled("explain")},
+		{http.MethodGet, "/data/test/p?explain=notes", "", 400, disabled("explain")},
+		{http.MethodPost, "/data/test/p?metrics", "", 400, disabled("metrics")},
+		{http.MethodGet, "/data/test/p?instrument=true", "", 400, disabled("instrument")},
+		{http.MethodGet, "/data/test/p?provenance", "", 400, disabled("provenance")},
+		{http.MethodGet, "/query?q=data.test.p&explain=full", "", 400, disabled("explain")},
+		{http.MethodPost, "/compile?metrics", `{"query": "data.test.p"}`, 400, disabled("metrics")},
+		{http.MethodPut, "/data/x?metrics", "1", 400, disabled("metrics")},
+		{http.MethodGet, "/data/test/p?explain=off&metrics=false&pretty", "", 200, `{"result": 1}`},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.executeRequest(newReqUnversioned(http.MethodPost, "/?metrics", ""), 400, disabled("metrics")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMainMetricsDisabled(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, func(s *Server) {
+		s.WithMetrics(new(mockMetricsProvider))
+		s.WithMainMetricsEnabled(false)
+	})
+
+	if err := f.executeRequest(newReqUnversioned(http.MethodGet, "/metrics", ""), 404, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.executeDiagnosticRequest(newReqUnversioned(http.MethodGet, "/metrics", ""), 200, ""); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestDistributedTracingEnabled(t *testing.T) {
 	t.Parallel()
 
