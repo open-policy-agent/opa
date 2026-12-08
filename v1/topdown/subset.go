@@ -198,15 +198,22 @@ func arraySubset(super, sub *ast.Array) bool {
 // For the same rationale as setSubset(), we do not attempt
 // to recurse into values.
 func arraySetSubset(super *ast.Array, sub ast.Set) bool {
-	unmatched := sub.Len()
+	if sub.Len() == 0 {
+		return true
+	}
+
+	if sub.Len() > super.Len() {
+		return false
+	}
+
+	// Collect the distinct matches, so that an element repeated in super
+	// is only counted once.
+	matched := ast.NewSetWithCapacity(sub.Len())
 	return super.Until(func(t *ast.Term) bool {
 		if sub.Contains(t) {
-			unmatched--
+			matched.Add(t)
 		}
-		if unmatched == 0 {
-			return true
-		}
-		return false
+		return matched.Len() == sub.Len()
 	})
 }
 
