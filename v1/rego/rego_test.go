@@ -4413,3 +4413,35 @@ r[k].f := f(1) if k := "a"`),
 		t.Fatal(err)
 	}
 }
+
+func TestPartialKeepsFunctionMocksInCompiledModule(t *testing.T) {
+	t.Parallel()
+
+	c := ast.MustCompileModules(map[string]string{"p.rego": `package p
+
+mock_count(_) := 100
+
+r := x if {
+	x := count([1]) with input.a as input.b with count as mock_count
+}`})
+
+	eval := func() any {
+		t.Helper()
+		rs, err := New(Compiler(c), Query("data.p.r"), Input(map[string]any{"b": 1})).Eval(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rs[0].Expressions[0].Value
+	}
+
+	before, module := eval(), c.Modules["p.rego"].String()
+	if _, err := New(Compiler(c), Query("data.p.r = y"), Unknowns([]string{"input"})).Partial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if after := c.Modules["p.rego"].String(); after != module {
+		t.Errorf("partial evaluation changed the compiled module:\n%s\nto\n%s", module, after)
+	}
+	if after := eval(); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("partial evaluation changed a later evaluation: before %v, after %v", before, after)
+	}
+}

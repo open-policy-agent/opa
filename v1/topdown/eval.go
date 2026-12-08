@@ -852,7 +852,8 @@ func (e *eval) evalWith(iter evalIterator) error {
 
 			// with target is data or input (not built-in)
 			if e.saveSet.ContainsRecursive(with.Value, e.bindings) {
-				return e.saveExprMarkUnknowns(expr, e.bindings, func() error {
+				// Copied: saving replaces With and Location, and expr is the module's.
+				return e.saveExprMarkUnknowns(expr.Copy(), e.bindings, func() error {
 					return e.next(iter)
 				})
 			}
