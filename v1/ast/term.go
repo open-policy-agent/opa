@@ -2846,6 +2846,8 @@ func filterObject(o Value, filter Value) (Value, error) {
 			return nil
 		})
 		return values, err
+	case *lazyObj:
+		return v.Filter(filteredObj)
 	default:
 		return nil, fmt.Errorf("invalid object value type %q", v)
 	}
