@@ -1,0 +1,41 @@
+---
+cases:
+  - note: "withkeyword/input: merging into input taken from base data leaves base data alone"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := z if {
+        	x := data.x
+        	input.y with input as x with input.y as 1
+        	z := data.x
+        }
+    data:
+      x:
+        a: 1
+    want_result:
+      - x:
+          a: 1
+  - note: "withkeyword/input: merging a nested path into input taken from base data leaves base data alone"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [y, z] if {
+        	x := data.x
+        	y := input with input as x with input.a.b as 1
+        	z := data.x
+        }
+    data:
+      x:
+        a:
+          c: 1
+    want_result:
+      - x:
+          - a:
+              b: 1
+              c: 1
+          - a:
+              c: 1

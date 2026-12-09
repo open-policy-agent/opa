@@ -27,6 +27,7 @@ workflows:
         - 'lycheeverse/lychee-action@v2.9.0'
         - 'peter-evans/create-issue-from-file@v6.0.0'
     '.github/workflows/nightly.yaml':
+        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
         - 'slackapi/slack-github-action@v4.1.0'
@@ -47,6 +48,7 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'open-policy-agent/setup-opa@v2.4.0'
     '.github/workflows/pull-request.yaml':
+        - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/download-artifact@v8.0.2'
         - 'actions/setup-go@v6.4.0'

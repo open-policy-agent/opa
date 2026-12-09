@@ -2253,6 +2253,94 @@ func TestParseLogical_BraceLedOperandKeepsAbandonedErrorsOut(t *testing.T) {
 	}
 }
 
+func TestParseLogical_BraceLedRuleBody(t *testing.T) {
+	// With and/or active, the braces after `if` are first read as a possible operand
+	// body. When no and/or follows, the rule must parse as it does without and/or.
+	rules := []struct {
+		note string
+		rule string
+	}{
+		{note: "body", rule: "p if { # c1\n\tx := input.x # c2\n\t_ = x\n\t_ = [_ | _ = x]\n} # c3"},
+		{note: "set literal", rule: "p if {x}"},
+		{note: "object literal", rule: `p if {"a": 1}`},
+		{note: "set operand", rule: "p if {1, 2} == input.x"},
+		{note: "brace-led literal in body", rule: "p if { {x | x := 1} == {1} }"},
+		{note: "else", rule: "p := 1 if { input.x } else := 2 if { input.y }"},
+		{note: "multi-value", rule: "p contains x if { some x in input }"},
+		{note: "function", rule: "f(x) := y if { y := x }"},
+		{note: "followed by rule", rule: "p if { input.x }\nq if { input.y }"},
+	}
+
+	// Each route enables and/or; ref is the same module without them.
+	routes := []struct {
+		note     string
+		imp, ref string
+		opts     ParserOptions
+	}{
+		{note: "rego.v2 import", imp: "import rego.v2", ref: "import rego.v1"},
+		{note: "future import", imp: "import future.keywords.and", ref: "import future.keywords.in"},
+		{note: "v2", opts: ParserOptions{RegoVersion: RegoV2}},
+	}
+
+	for _, r := range routes {
+		for _, tc := range rules {
+			t.Run(r.note+"/"+tc.note, func(t *testing.T) {
+				exp, err := ParseModuleWithOpts("x.rego", "package p\n"+r.ref+"\n"+tc.rule+"\n", ParserOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				act, err := ParseModuleWithOpts("x.rego", "package p\n"+r.imp+"\n"+tc.rule+"\n", r.opts)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				if !slices.EqualFunc(act.Rules, exp.Rules, (*Rule).Equal) {
+					t.Fatalf("expected rules:\n%v\ngot:\n%v", exp.Rules, act.Rules)
+				}
+
+				for i, rule := range act.Rules {
+					assertLocRowColText(t, rule.Location, exp.Rules[i].Location)
+					for j, expr := range rule.Body {
+						assertLocRowColText(t, expr.Location, exp.Rules[i].Body[j].Location)
+					}
+				}
+
+				if len(act.Comments) != len(exp.Comments) {
+					t.Fatalf("expected comments %v, got %v", exp.Comments, act.Comments)
+				}
+				for i, c := range act.Comments {
+					assertLocRowColText(t, c.Location, exp.Comments[i].Location)
+				}
+			})
+		}
+	}
+}
+
+func assertLocRowColText(t *testing.T, act, exp *Location) {
+	t.Helper()
+	if act.Row != exp.Row || act.Col != exp.Col || !bytes.Equal(act.Text, exp.Text) {
+		t.Fatalf("expected location %v %q, got %v %q", exp, exp.Text, act, act.Text)
+	}
+}
+
+func TestParseLogical_BraceLedRuleBodyParsedOnce(t *testing.T) {
+	body := strings.Repeat("\tinput.x == input.y\n", 50)
+	allocs := func(imp string) float64 {
+		src := "package p\n\n" + imp + "\n\np if {\n" + body + "}\n"
+		return testing.AllocsPerRun(10, func() {
+			if _, err := ParseModule("x.rego", src); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
+	// Reading the body a second time would double the allocations.
+	if v1, v2 := allocs("import rego.v1"), allocs("import rego.v2"); v2 > v1*1.1 {
+		t.Fatalf("expected rego.v2 to parse the rule body once: %v allocs, rego.v1: %v", v2, v1)
+	}
+}
+
 func TestParseLogical_EmptyBraceOperand(t *testing.T) {
 	opts := logicalParserOpts("not")
 

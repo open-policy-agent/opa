@@ -836,3 +836,31 @@ func TestNumberCompareBeyondFloat64Precision(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareNilTermsOrderFirst(t *testing.T) {
+	tests := []struct {
+		note          string
+		lower, higher *Rule
+	}{
+		{
+			note:   "head without key",
+			lower:  &Rule{Head: &Head{Reference: MustParseRef("r.a.f"), Value: IntNumberTerm(1)}},
+			higher: &Rule{Head: &Head{Reference: MustParseRef("r.a.f"), Key: IntNumberTerm(1)}},
+		},
+		{
+			note:   "every without key",
+			lower:  MustParseRule(`p if { every x in input.a { x > 0 } }`),
+			higher: MustParseRule(`p if { every k, v in input.a { v > k } }`),
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			if c := tc.lower.Compare(tc.higher); c != -1 {
+				t.Errorf("expected -1, got %d", c)
+			}
+			if c := tc.higher.Compare(tc.lower); c != 1 {
+				t.Errorf("expected 1, got %d", c)
+			}
+		})
+	}
+}

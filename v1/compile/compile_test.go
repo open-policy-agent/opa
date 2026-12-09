@@ -2656,6 +2656,23 @@ func TestCompilerWasmTargetOptimizeDynamicBuiltin(t *testing.T) {
 					WithPaths(root).
 					WithTarget(TargetWasm).
 					WithEntrypoints("authz/allow").
+func TestCompilerWasmTargetOptimizedWithoutLocations(t *testing.T) {
+	files := map[string]string{
+		"test.rego": `package test
+
+# METADATA
+# entrypoint: true
+p := true`,
+	}
+
+	for _, level := range []int{1, 2, 3} {
+		t.Run(fmt.Sprintf("O%d", level), func(t *testing.T) {
+			test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+				compiler := New().
+					WithFS(fsys).
+					WithPaths(root).
+					WithTarget(TargetWasm).
+					WithRegoAnnotationEntrypoints(true).
 					WithOptimizationLevel(level).
 					WithCapabilities(wasmABIVersions(ast.WasmABIVersion{Version: 1}))
 				if err := compiler.Build(t.Context()); err != nil {
@@ -2667,6 +2684,12 @@ func TestCompilerWasmTargetOptimizeDynamicBuiltin(t *testing.T) {
 				if len(compiler.bundle.WasmModules) != 1 {
 					t.Fatalf("expected 1 Wasm module, got %d", len(compiler.bundle.WasmModules))
 				}
+
+				if len(compiler.bundle.WasmModules) == 0 {
+					t.Fatal("expected to find compiled wasm module")
+				}
+
+				ensureEntrypointRemoved(t, compiler.bundle, "test/p")
 			})
 		})
 	}

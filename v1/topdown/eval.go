@@ -852,7 +852,8 @@ func (e *eval) evalWith(iter evalIterator) error {
 
 			// with target is data or input (not built-in)
 			if e.saveSet.ContainsRecursive(with.Value, e.bindings) {
-				return e.saveExprMarkUnknowns(expr, e.bindings, func() error {
+				// Copied: saving replaces With and Location, and expr is the module's.
+				return e.saveExprMarkUnknowns(expr.Copy(), e.bindings, func() error {
 					return e.next(iter)
 				})
 			}
@@ -4436,6 +4437,11 @@ type evalTerm struct {
 
 func (e evalTerm) eval(iter unifyIterator) error {
 	if len(e.ref) == e.pos {
+		// The concrete document holds stand-ins for the unknowns below it, so
+		// unifying with it would drop them: save the reference instead.
+		if e.e.partial() && e.e.saveSet.Below(e.ref, e.bindings) {
+			return e.e.saveUnify(ast.NewTerm(e.pluggedPrefix()), e.rterm, e.bindings, e.rbindings, iter)
+		}
 		return e.e.biunify(e.term, e.rterm, e.termbindings, e.rbindings, iter)
 	}
 

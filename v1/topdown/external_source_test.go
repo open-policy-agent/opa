@@ -10,6 +10,7 @@ import (
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/metrics"
+	"github.com/open-policy-agent/opa/v1/storage"
 	"github.com/open-policy-agent/opa/v1/storage/inmem"
 )
 
@@ -724,5 +725,67 @@ check if data.authz.allowed with input as {"user": "alice"}`)
 
 	if len(qrs) != 1 {
 		t.Errorf("Expected 1 result, got %d", len(qrs))
+	}
+}
+
+// BenchmarkExternalSourceLookup evaluates a query reaching an external source
+// that returns one rule, so it measures the lookup's fixed cost.
+//
+// Sharing the built-in function state, not just the types, across lookups
+// (benchstat, n=8):
+//
+//	            before     after
+//	sec/op      22.69µ     13.03µ   -42.58%
+//	B/op        33.13Ki    23.96Ki  -27.68%
+//	allocs/op   370        358       -3.24%
+func BenchmarkExternalSourceLookup(b *testing.B) {
+	externalModule := ast.MustParseModule(`package authz
+allowed if input.user == "alice"`)
+	packageRef := ast.MustParseRef("data.authz")
+	source := &countingExternalSource{refs: []ast.Ref{packageRef}, rules: externalModule.Rules}
+	compiler := ast.NewCompiler()
+	compiler.WithExternalSource(packageRef, source)
+	if compiler.Compile(nil); compiler.Failed() {
+		b.Fatal(compiler.Errors)
+	}
+	store := inmem.New()
+	query := ast.MustParseBody("data.authz.allowed")
+	input := ast.MustParseTerm(`{"user": "alice"}`)
+	ctx := b.Context()
+
+	b.ReportAllocs()
+	for b.Loop() {
+		txn := storage.NewTransactionOrDie(ctx, store)
+		qrs, err := NewQuery(query).WithCompiler(compiler).WithStore(store).WithTransaction(txn).WithInput(input).Run(ctx)
+		store.Abort(ctx, txn)
+		if err != nil || len(qrs) != 1 {
+			b.Fatal(qrs, err)
+		}
+	}
+}
+
+// The compiler of each lookup type-checks the rules against the built-in
+// function types the first lookup set up.
+func TestExternalSourceTypeErrorEveryLookup(t *testing.T) {
+	t.Parallel()
+
+	externalModule := ast.MustParseModule(`package authz
+allow if count(1) > 0`)
+	packageRef := ast.MustParseRef("data.authz")
+	source := &countingExternalSource{refs: []ast.Ref{packageRef}, rules: externalModule.Rules}
+	compiler := setupCompiler(t, packageRef, source, nil)
+	store := inmem.New()
+
+	for range 2 {
+		txn := storage.NewTransactionOrDie(t.Context(), store)
+		_, err := NewQuery(ast.MustParseBody("data.authz.allow")).WithCompiler(compiler).WithStore(store).WithTransaction(txn).Run(t.Context())
+		store.Abort(t.Context(), txn)
+		errs, ok := errors.AsType[ast.Errors](err)
+		if !ok || !slices.ContainsFunc(errs, func(e *ast.Error) bool { return e.Code == ast.TypeErr }) {
+			t.Fatalf("expected a type error, got %v", err)
+		}
+	}
+	if n := source.getCallCount(); n != 2 {
+		t.Errorf("expected 2 lookups, got %d", n)
 	}
 }

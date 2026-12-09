@@ -7,7 +7,7 @@ labels:
 inventors:
 - independent
 code:
-- https://github.com/kanywst/opa-authzen-plugin
+- https://github.com/dyokto/opa-authzen-plugin
 docs_features:
   go-integration:
     note: |

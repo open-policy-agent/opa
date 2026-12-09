@@ -376,7 +376,7 @@ func (t *tarballLoader) NextFile() (*Descriptor, error) {
 						continue
 					}
 
-					basePath := strings.Trim(filepath.Dir(filepath.ToSlash(header.Name)), "/")
+					basePath := strings.Trim(path.Dir(filepath.ToSlash(header.Name)), "/")
 
 					// check if the directory is to be skipped
 					if _, ok := t.skipDir[basePath]; ok {
@@ -385,7 +385,7 @@ func (t *tarballLoader) NextFile() (*Descriptor, error) {
 
 					match := false
 					for p := range t.skipDir {
-						if strings.HasPrefix(basePath, p) {
+						if p == "" || strings.HasPrefix(basePath, p+"/") {
 							match = true
 							break
 						}
@@ -414,7 +414,7 @@ func (t *tarballLoader) NextFile() (*Descriptor, error) {
 			} else if header.Typeflag == tar.TypeDir {
 				cleanedPath := filepath.ToSlash(header.Name)
 				if t.filter != nil && t.filter(cleanedPath, header.FileInfo(), getdepth(header.Name, true)) {
-					t.skipDir[strings.Trim(cleanedPath, "/")] = struct{}{}
+					t.skipDir[strings.Trim(path.Clean(cleanedPath), "/")] = struct{}{}
 				}
 			}
 		}

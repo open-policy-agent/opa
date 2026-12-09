@@ -364,7 +364,10 @@ func (p *Prepared) Compile(ctx context.Context, eo ...rego.EvalOption) (*Filters
 		}
 		switch target {
 		case "ucast":
-			query := compile.QueriesToUCAST(pq.Queries, mappings)
+			query, err := compile.QueriesToUCAST(pq.Queries, mappings)
+			if err != nil {
+				return nil, compile.TranslationErrors(err)
+			}
 			ret.push(target, dialect, query.Map(), maskResult)
 		case "sql":
 			sql, err := compile.QueriesToSQL(pq.Queries, mappings, dialect)
