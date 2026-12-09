@@ -22,6 +22,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/ir"
 	opatypes "github.com/open-policy-agent/opa/v1/types"
+	"github.com/open-policy-agent/opa/v1/version"
 )
 
 // Record Wasm ABI version in exported global variable
@@ -322,6 +323,10 @@ func (c *Compiler) Compile() (*module.Module, error) {
 		}
 	}
 
+	c.module.Customs = append(c.module.Customs, module.CustomSection{
+		Name: "opa_version",
+		Data: []byte(version.Version),
+	})
 	return c.module, nil
 }
 
