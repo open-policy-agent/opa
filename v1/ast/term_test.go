@@ -946,6 +946,48 @@ func TestSetOperations(t *testing.T) {
 	}
 }
 
+func TestSetInternedEmptyImmutable(t *testing.T) {
+	s := MustParseTerm(`{1,2,3}`).Value.(Set)
+
+	// Diff of a set with itself yields the shared interned empty set.
+	empty := s.Diff(s)
+	if empty.Len() != 0 {
+		t.Fatalf("expected empty set from Diff, got %v", empty)
+	}
+	if Value(empty) != InternedEmptySetValue {
+		t.Fatalf("expected Diff to return the interned empty set singleton")
+	}
+
+	// Mutating the shared singleton must fail loudly rather than corrupt it.
+	assertSetMutationPanics(t, empty)
+
+	// A separately obtained empty result is still empty, proving the attempted
+	// mutation did not leak into the process-wide singleton.
+	other := MustParseTerm(`{4,5}`).Value.(Set)
+	stillEmpty := other.Diff(other)
+	if stillEmpty.Len() != 0 {
+		t.Fatalf("interned empty set was corrupted, got %v", stillEmpty)
+	}
+
+	// The exported interned values guard mutation directly as well.
+	assertSetMutationPanics(t, InternedEmptySetValue.(Set))
+	assertSetMutationPanics(t, InternedEmptySet.Value.(Set))
+}
+
+func assertSetMutationPanics(t *testing.T, s Set) {
+	t.Helper()
+	defer func() {
+		r := recover()
+		if r == nil {
+			t.Fatalf("expected mutating the interned empty set to panic")
+		}
+		if msg, ok := r.(string); !ok || !strings.Contains(msg, "interned set") {
+			t.Fatalf("unexpected panic value: %v", r)
+		}
+	}()
+	s.Add(StringTerm("admin"))
+}
+
 func TestSetCopy(t *testing.T) {
 	orig := MustParseTerm("{1,2,3}")
 	cpy := orig.Copy()
