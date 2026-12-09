@@ -305,10 +305,6 @@ func (fl fileLoader) AsBundle(path string) (*bundle.Bundle, error) {
 		WithLazyLoadingMode(fl.bundleLazyLoading).
 		WithBundleName(path)
 
-	if fl.sizeLimitBytes > 0 {
-		br = br.WithSizeLimitBytes(fl.sizeLimitBytes)
-	}
-
 	// For bundle directories add the full path in front of module file names
 	// to simplify debugging.
 	if isDir {
