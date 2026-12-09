@@ -200,6 +200,12 @@ func TestActiveConfig(t *testing.T) {
 			"some-plugin": {}
 		},
 		"server": {
+			"apis": {
+				"policy": {
+					"protected_packages": ["system"],
+					"allowed_packages": ["system.log"]
+				}
+			},
 			"decoding": {
 				"max_length": 134217728,
 				"gzip": {
@@ -274,6 +280,12 @@ func TestActiveConfig(t *testing.T) {
 			"some-plugin": {}
 		},
 		"server": {
+			"apis": {
+				"policy": {
+					"protected_packages": ["system"],
+					"allowed_packages": ["system.log"]
+				}
+			},
 			"decoding": {
 				"max_length": 134217728,
 				"gzip": {
