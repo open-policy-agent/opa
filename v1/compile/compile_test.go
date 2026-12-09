@@ -26,6 +26,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/format"
 	"github.com/open-policy-agent/opa/v1/ir"
 	"github.com/open-policy-agent/opa/v1/loader"
+	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/util"
 	"github.com/open-policy-agent/opa/v1/util/test"
 )
@@ -4650,5 +4651,99 @@ func TestPruneAnnotationsAndCommentsWithoutLocations(t *testing.T) {
 	}
 	if len(comments) != len(mod.Comments) {
 		t.Errorf("comments: %v", comments)
+	}
+}
+
+func TestCompilerOptimizationMocksPerEntrypoint(t *testing.T) {
+	tests := []struct {
+		note        string
+		files       map[string]string
+		inputs      []string
+		rules       []string
+		entrypoints [][]string
+	}{
+		{
+			note: "function mocks",
+			files: map[string]string{
+				"test.rego": `
+					package test
+
+					f(x) := x * 2
+
+					p if { q with f as 1 }
+					s if { q with f as 100 }
+					r if { q }
+					q if {
+						input.n > 3
+						f(input.n) == input.m
+					}
+				`,
+			},
+			inputs:      []string{`{"n": 5, "m": 1}`, `{"n": 5, "m": 10}`, `{"n": 5, "m": 100}`},
+			rules:       []string{"p", "s", "r"},
+			entrypoints: [][]string{{"test/p", "test/s", "test/r"}, {"test/r", "test/s", "test/p"}},
+		},
+		{
+			note: "data mocks",
+			files: map[string]string{
+				"test.rego": `
+					package test
+
+					p if { q with data.max as 100 }
+					s if { q with data.max as 1000 }
+					r if { q }
+					q if input.n < data.max
+				`,
+				"data.json": `{"max": 10}`,
+			},
+			inputs:      []string{`{"n": 5}`, `{"n": 50}`, `{"n": 500}`},
+			rules:       []string{"p", "s", "r"},
+			entrypoints: [][]string{{"test/p", "test/s", "test/r"}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			query := func(t *testing.T, opts ...func(*rego.Rego)) map[string]bool {
+				t.Helper()
+				got := map[string]bool{}
+				for _, in := range tc.inputs {
+					for _, rule := range tc.rules {
+						rs, err := rego.New(append(opts,
+							rego.Query("data.test."+rule),
+							rego.Input(util.MustUnmarshalJSON([]byte(in))),
+						)...).Eval(t.Context())
+						if err != nil {
+							t.Fatal(err)
+						}
+						got[in+" "+rule] = rs.Allowed()
+					}
+				}
+				return got
+			}
+
+			for _, level := range []int{1, 2} {
+				for _, eps := range tc.entrypoints {
+					test.WithTempFS(tc.files, func(root string) {
+						compiler := New().
+							WithRegoVersion(ast.RegoV1).
+							WithPaths(root).
+							WithOptimizationLevel(level).
+							WithEntrypoints(eps...)
+						if err := compiler.Build(t.Context()); err != nil {
+							t.Fatal(err)
+						}
+
+						want := query(t, rego.Load([]string{root}, nil))
+						got := query(t, rego.ParsedBundle("optimized", compiler.Bundle()))
+						for k, w := range want {
+							if got[k] != w {
+								t.Errorf("%v (-O=%d, entrypoints %v): optimized %v, unoptimized %v", k, level, eps, got[k], w)
+							}
+						}
+					})
+				}
+			}
+		})
 	}
 }
