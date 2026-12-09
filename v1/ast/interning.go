@@ -70,7 +70,7 @@ var (
 	InternedEmptyArrayValue   Value = NewArray()
 	InternedEmptyRefValue     Value = Ref{}
 	InternedEmptyObjectValue  Value = NewObject()
-	InternedEmptySetValue     Value = NewSet()
+	InternedEmptySetValue     Value = internedEmptySet
 
 	InternedBooleanTrue  = NewTerm(InternedBooleanTrueValue)
 	InternedBooleanFalse = NewTerm(InternedBooleanFalseValue)
@@ -340,7 +340,7 @@ func InternedIntegerString(i int) *Term {
 	}
 
 	// Next cheapest option — the string could still be interned if the store
-	// has been extended with more terms than we cucrrently intern.
+	// has been extended with more terms than we currently intern.
 	s := strconv.Itoa(i)
 	if interned, ok := internedStringTerms[s]; ok {
 		return interned
