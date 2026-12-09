@@ -1082,6 +1082,7 @@ The `server` configuration sets:
 - the gzip compression settings for responses from the `/v0/data`, `/v1/data` and `/v1/compile` HTTP `POST` endpoints
   The gzip compression settings are used when the client sends `Accept-Encoding: gzip`
 - buckets for `http_request_duration_seconds` histogram
+- which packages the [Policy API](./rest-api#policy-api) may not access
 
 Requests that exceed a body-size limit return HTTP 400 by default. When v2
 compatibility is enabled (`--v2-compatible`), they return HTTP 413; the error
@@ -1090,13 +1091,54 @@ response body is unchanged.
 Go integrations constructing an authorizer directly can enable this behavior with
 the `authorizer.V2Compatible(true)` option to `authorizer.NewBasic`.
 
-| Field                                                       | Type        | Required                                                                 | Description                                                                                                                                                                                                                          |
-| ----------------------------------------------------------- | ----------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `server.decoding.max_length`                                | `int`       | No, (default: 268435456)                                                 | Specifies the maximum allowed number of bytes to read from a request body.                                                                                                                                                           |
-| `server.decoding.gzip.max_length`                           | `int`       | No, (default: 536870912)                                                 | Specifies the maximum allowed number of bytes to read from the gzip decompressor for gzip-encoded requests.                                                                                                                          |
-| `server.encoding.gzip.min_length`                           | `int`       | No, (default: 1024)                                                      | Specifies the minimum length of the response to compress.                                                                                                                                                                            |
-| `server.encoding.gzip.compression_level`                    | `int`       | No, (default: 9)                                                         | Specifies the compression level. Accepted values: a value of either 0 (no compression), 1 (best speed, lowest compression) or 9 (slowest, best compression). See [Go documentation](https://pkg.go.dev/compress/flate#pkg-constants) |
-| `server.metrics.prom.http_request_duration_seconds.buckets` | `[]float64` | No, (default: [1e-6, 5e-6, 1e-5, 5e-5, 1e-4, 5e-4, 1e-3, 0.01, 0.1, 1 ]) | Specifies the buckets for the `http_request_duration_seconds` metric. Each value is a float, it is expressed in seconds and subdivisions of it. E.g `1e-6` is 1 microsecond, `1e-3` 1 millisecond, `0.01` 10 milliseconds            |
+| Field                                                       | Type        | Required                                                                 | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------- | ----------- | ------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `server.decoding.max_length`                                | `int`       | No, (default: 268435456)                                                 | Specifies the maximum allowed number of bytes to read from a request body.                                                                                                                                                                                                                                                                                                                                                                                   |
+| `server.decoding.gzip.max_length`                           | `int`       | No, (default: 536870912)                                                 | Specifies the maximum allowed number of bytes to read from the gzip decompressor for gzip-encoded requests.                                                                                                                                                                                                                                                                                                                                                  |
+| `server.encoding.gzip.min_length`                           | `int`       | No, (default: 1024)                                                      | Specifies the minimum length of the response to compress.                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `server.encoding.gzip.compression_level`                    | `int`       | No, (default: 9)                                                         | Specifies the compression level. Accepted values: a value of either 0 (no compression), 1 (best speed, lowest compression) or 9 (slowest, best compression). See [Go documentation](https://pkg.go.dev/compress/flate#pkg-constants)                                                                                                                                                                                                                         |
+| `server.metrics.prom.http_request_duration_seconds.buckets` | `[]float64` | No, (default: [1e-6, 5e-6, 1e-5, 5e-5, 1e-4, 5e-4, 1e-3, 0.01, 0.1, 1 ]) | Specifies the buckets for the `http_request_duration_seconds` metric. Each value is a float, it is expressed in seconds and subdivisions of it. E.g `1e-6` is 1 microsecond, `1e-3` 1 millisecond, `0.01` 10 milliseconds                                                                                                                                                                                                                                    |
+| `server.apis.policy.protected_packages`                     | `[]string`  | No, (default: `["system"]`)                                              | Packages the Policy API refuses to create, read, update or delete modules in. Matching is by package path segment prefix (`system` covers `system.authz`, not `systemx`). Setting this field **replaces** the default: `["authz"]` leaves `system` unprotected. `[]` disables protection. Entries are packages as written after `package`, without the `data` root: `data.example` protects package `data.example` (ref `data.data.example`), not `example`. |
+| `server.apis.policy.allowed_packages`                       | `[]string`  | No, (default: `[]`)                                                      | Carve-outs from `protected_packages`. The longest matching entry across both lists wins and a tie goes to `protected_packages`, so `["system.log"]` allows `system.log.mask` but keeps `system.authz` protected. Never grants access on its own.                                                                                                                                                                                                             |
+
+### Policy API protected packages
+
+By default, the [Policy API](./rest-api#policy-api) rejects every request that
+would create, read, update or delete a module whose package is `system` or below
+(for example `system.authz`, `system.log` or `system.main`), and `GET /v1/policies`
+omits such modules. Rejected requests return HTTP 400 with a fixed message that
+does not name the package or the configuration. Requests that name a package by
+its stored module id are checked against the package of the stored module, not
+against the id.
+
+```yaml
+server:
+  apis:
+    policy:
+      protected_packages: [system, authz]
+      allowed_packages: [system.log]
+```
+
+- `protected_packages` **replaces** the default. Include `system` unless you
+  intend to unprotect it. OPA logs a warning at startup if `system` is not
+  protected.
+- Entries are packages as written in the `package` statement, without the
+  `data` root. `data.system` is the package `data.system`, not `system`, so it
+  leaves `system` unprotected.
+- Entries match a package and everything below it. The longest matching entry
+  across `protected_packages` and `allowed_packages` wins; a tie goes to
+  `protected_packages`. A package that matches no entry is not protected.
+- The options are read once at startup. A change, including one delivered by
+  discovery, takes effect after a restart.
+- Invalid entries (empty, or with an empty or invalid segment) fail startup.
+- Modules loaded from files and bundles are not affected: only the Policy API is
+  restricted. Bundle roots that cover a package still make the Policy API reject
+  writes to it.
+- The same defaults apply to Go programs embedding the server.
+
+Protection only covers the Policy API (policy source and AST). Evaluated values
+under `data.system` remain readable through the Data, Query and Compile APIs,
+subject to your authorization policy.
 
 ## Miscellaneous
 
