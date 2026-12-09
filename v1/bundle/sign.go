@@ -10,6 +10,7 @@ import (
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
+	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
 )
 
@@ -70,7 +71,9 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 	// the key as a JWK from the start)
 	jwkKey, err := jwk.Import(privateKey)
 	if err != nil {
-		return "", fmt.Errorf("failed to import private key: %w", err)
+		// jwx has no JWK form for some key types, such as ML-DSA, so sign with
+		// the raw key and carry the key ID in the protected header instead.
+		return signWithRawKey(token, alg, privateKey, keyID)
 	}
 	if err := jwkKey.Set(jwk.KeyIDKey, keyID); err != nil {
 		return "", fmt.Errorf("failed to set key ID on JWK: %w", err)
@@ -79,6 +82,18 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 	// Since v3.0.6, jwx will take the fast path for signing the token if
 	// there's exactly one WithKey in the options with no sub-options
 	signed, err := jwt.Sign(token, jwt.WithKey(alg, jwkKey))
+	if err != nil {
+		return "", err
+	}
+	return string(signed), nil
+}
+
+func signWithRawKey(token jwt.Token, alg jwa.SignatureAlgorithm, privateKey any, keyID string) (string, error) {
+	headers := jws.NewHeaders()
+	if err := headers.Set(jws.KeyIDKey, keyID); err != nil {
+		return "", fmt.Errorf("failed to set key ID header: %w", err)
+	}
+	signed, err := jwt.Sign(token, jwt.WithKey(alg, privateKey, jws.WithProtectedHeaders(headers)))
 	if err != nil {
 		return "", err
 	}
