@@ -917,7 +917,12 @@ func (r *Reader) Read() (Bundle, error) {
 	var compiled *compiledrules.Use
 	if r.compiledRules && len(bundle.CompiledRules) > 0 {
 		var unusable error
-		if compiled, unusable = compiledrules.Usable(bundle.CompiledRules, moduleSources(modules)); unusable != nil {
+		compiled, unusable = compiledrules.Usable(bundle.CompiledRules, moduleSources(modules))
+		if unusable == nil {
+			unusable = compiledUnderRoots(compiled.Sets, bundle.Manifest.Roots)
+		}
+		if unusable != nil {
+			compiled = nil
 			bundle.compiled = &compiledState{unused: unusable}
 		} else {
 			parse = compiled.Parser(parseModule)
@@ -1861,6 +1866,28 @@ func RootPathsOverlap(pathA string, pathB string) bool {
 }
 
 // RootPathsContain takes a set of bundle root paths and returns true if the path is contained.
+// compiledUnderRoots fails if a compiled rule set is outside roots, which nil
+// leaves unrestricted.
+func compiledUnderRoots(sets []*ast.LazyRuleSet, roots *[]string) error {
+	if roots == nil {
+		return nil
+	}
+	for _, s := range sets {
+		segments := make([]string, 0, len(s.Summary.Path)-1)
+		for _, t := range s.Summary.Path[1:] {
+			if str, ok := t.Value.(ast.String); ok {
+				segments = append(segments, string(str))
+			} else {
+				segments = append(segments, t.Value.String())
+			}
+		}
+		if !rootPathsContainSegments(*roots, segments) {
+			return fmt.Errorf("compiled rules: rule set %v is outside the bundle's roots", s.Summary.Path)
+		}
+	}
+	return nil
+}
+
 func RootPathsContain(roots []string, path string) bool {
 	return rootPathsContainSegments(roots, rootPathSegments(path))
 }

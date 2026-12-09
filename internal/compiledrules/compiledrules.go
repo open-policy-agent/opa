@@ -222,17 +222,26 @@ func Read(bs []byte, sources Sources) (Key, []*ast.LazyRuleSet, error) {
 		if d.err != nil {
 			return key, nil, d.err
 		}
-		pkg := summary.Path[:len(summary.Path)-len(summary.Head.Ref())]
+		builtins := make([]ast.Ref, 0, len(summary.Builtins))
+		for _, name := range summary.Builtins {
+			builtins = append(builtins, (&ast.Builtin{Name: name}).Ref())
+		}
+		head := len(summary.Head.Ref())
+		if len(summary.Path) <= head || !summary.Path.HasPrefix(ast.DefaultRootRef) {
+			return key, nil, errors.New("compiled rules: malformed rule set summary")
+		}
+		pkg := summary.Path[:len(summary.Path)-head]
 		sets = append(sets, &ast.LazyRuleSet{
 			Summary: summary,
 			Rules: &lazyRules{
-				located: located,
-				sources: sources,
-				strings: d.strings,
-				offsets: offsets,
-				block:   block,
-				module:  &ast.Module{Package: &ast.Package{Path: pkg}},
-				keys:    keys,
+				located:  located,
+				sources:  sources,
+				strings:  d.strings,
+				offsets:  offsets,
+				block:    block,
+				module:   &ast.Module{Package: &ast.Package{Path: pkg}},
+				keys:     keys,
+				builtins: builtins,
 			},
 		})
 	}
@@ -260,6 +269,8 @@ type lazyRules struct {
 	block   []byte
 	module  *ast.Module
 	keys    []ast.RuleKey
+	// builtins are the built-in functions the summary says the rules call.
+	builtins []ast.Ref
 }
 
 // Keys returns the keys of the source of the rules of a rule set Read returned,
@@ -296,7 +307,7 @@ func (l *lazyRules) IndexRule(i int) (*ast.Rule, error) { return l.rule(i, true)
 func (l *lazyRules) rule(i int, bare bool) (*ast.Rule, error) {
 	start := binary.LittleEndian.Uint32(l.offsets[4*i:])
 	end := binary.LittleEndian.Uint32(l.offsets[4*(i+1):])
-	d := &decoder{b: l.block[start:end], strings: l.strings, located: l.located, bare: bare, sources: l.sources}
+	d := &decoder{b: l.block[start:end], strings: l.strings, located: l.located, bare: bare, sources: l.sources, builtins: l.builtins, checkCalls: true}
 	r := d.rootRule(l.module)
 	return r, d.err
 }
@@ -762,6 +773,11 @@ type decoder struct {
 	pos     int
 	strings []string
 	err     error
+
+	// checkCalls fails calls of built-in functions other than builtins: the
+	// compiler checks those are available and allowed, not what the rules call.
+	checkCalls bool
+	builtins   []ast.Ref
 }
 
 func (d *decoder) fail(err error) {
@@ -1115,6 +1131,9 @@ func (d *decoder) expr() *ast.Expr {
 		for range n {
 			w := &ast.With{Location: d.loc()}
 			w.Target, w.Value = d.term(), d.term()
+			if op, ok := w.Value.Value.(ast.Ref); ok {
+				d.checkCall(op)
+			}
 			x.With = append(x.With, w)
 		}
 	}
@@ -1141,7 +1160,21 @@ func (d *decoder) call() []*ast.Term {
 		d.fail(errors.New("compiled rules: call without an operator"))
 		return []*ast.Term{ast.NullTerm()}
 	}
+	if d.checkCalls && d.err == nil {
+		if op, ok := ts[0].Value.(ast.Ref); !ok {
+			d.fail(errors.New("compiled rules: call of a non-reference"))
+		} else {
+			d.checkCall(op)
+		}
+	}
 	return ts
+}
+
+// checkCall fails a call of a built-in function the rule set doesn't list.
+func (d *decoder) checkCall(op ast.Ref) {
+	if d.checkCalls && d.err == nil && !op.HasPrefix(ast.DefaultRootRef) && !slices.ContainsFunc(d.builtins, func(b ast.Ref) bool { return b.Equal(op) }) {
+		d.fail(fmt.Errorf("compiled rules: call of %v, a built-in function its rule set doesn't list", op))
+	}
 }
 
 func (d *decoder) ref() ast.Ref {

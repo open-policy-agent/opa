@@ -129,6 +129,11 @@ func (c *Compiler) Summarize(path Ref) (*RuleSetSummary, error) {
 				return false
 			})
 			WalkExprs(rule, func(e *Expr) bool {
+				for _, w := range e.With {
+					if op, ok := w.Value.Value.(Ref); ok {
+						addBuiltin(op)
+					}
+				}
 				if e.IsCall() {
 					addBuiltin(e.Operator())
 					if op := e.Operator(); c.isExternalCall(op) {
