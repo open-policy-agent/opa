@@ -67,6 +67,10 @@ import (
 	prom "github.com/prometheus/client_golang/prometheus"
 )
 
+// unprotectedPolicyAPIConfig lets tests PUT policies in package 'system' through
+// the Policy API, which is protected by default.
+const unprotectedPolicyAPIConfig = `{"server": {"apis": {"policy": {"protected_packages": []}}}}`
+
 func TestMain(m *testing.M) {
 	ast.RegisterBuiltin(&ast.Builtin{
 		Name: "test.set_outgoing",
@@ -2122,7 +2126,7 @@ input:
 ---
 req1: 2`
 
-	f := newFixture(t)
+	f := newFixtureWithConfig(t, unprotectedPolicyAPIConfig)
 
 	if err := f.v1(http.MethodPut, "/policies/test", testMod1, 200, ""); err != nil {
 		t.Fatalf("Unexpected error from PUT /policies/test: %v", err)
@@ -4812,7 +4816,7 @@ func TestDecisionLoggingWithCancelledRequestContext(t *testing.T) {
 func TestDecisionLogging(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t)
+	f := newFixtureWithConfig(t, unprotectedPolicyAPIConfig)
 
 	decisions := []*Info{}
 
@@ -5266,7 +5270,7 @@ func TestQueryV1UnsafeBuiltin(t *testing.T) {
 func TestUnversionedPost(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t)
+	f := newFixtureWithConfig(t, unprotectedPolicyAPIConfig)
 
 	post := func() *http.Request {
 		return newReqUnversioned(http.MethodPost, "/", `
@@ -5422,7 +5426,7 @@ func TestAuthorization(t *testing.T) {
 
 	ctx := t.Context()
 	store := inmem.New()
-	m, err := plugins.New([]byte{}, "test", store)
+	m, err := plugins.New([]byte(unprotectedPolicyAPIConfig), "test", store)
 	if err != nil {
 		panic(err)
 	}
@@ -6711,7 +6715,7 @@ func TestStatusAPIDisabled(t *testing.T) {
 func TestIndexPageDisabled(t *testing.T) {
 	t.Parallel()
 
-	f := newFixture(t, func(s *Server) { s.WithIndexPageEnabled(false) })
+	f := newFixtureWithConfig(t, unprotectedPolicyAPIConfig, func(s *Server) { s.WithIndexPageEnabled(false) })
 
 	if err := f.executeRequest(newReqUnversioned(http.MethodGet, "/", ""), 403, `{"code": "invalid_operation", "message": "index page is disabled"}`); err != nil {
 		t.Fatal(err)

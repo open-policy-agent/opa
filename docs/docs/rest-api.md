@@ -58,6 +58,13 @@ unsure of a value to use, you can use the name of the file containing the
 policy, e.g. `authz.rego`. Note that `opa run -s file.rego` will have
 `file.rego` as the ID in the Policy API.
 
+Modules in the `system` package namespace are protected by default: the
+endpoints below reject them with HTTP 400 and `GET /v1/policies` omits them. For
+requests on an existing `<id>` this is decided by the package of the stored
+module, and for `PUT` also by the package of the request body. See
+[Policy API protected packages](./configuration#policy-api-protected-packages) to
+change this.
+
 ### List Policies
 
 ```http

@@ -682,6 +682,32 @@ curl: (56) LibreSSL SSL_read: error:1404C412:SSL routines:ST_OK:sslv3 alert bad 
 
 As you can see, TLS-based authentication disallows these request before even invoking the `system.authz` policy.
 
+### Policy API access
+
+A client that may write policies through the [Policy API](./rest-api#policy-api)
+can define rules in any package that is not owned by a bundle. Granting
+`PUT /v1/policies/<id>` is therefore effectively an admin grant, whatever the
+policy id: the id is unrelated to the package, and the policy decides nothing
+about what the module defines.
+
+To limit this:
+
+- The Policy API rejects the `system` packages by default (`system.authz`,
+  `system.log`, `system.main`, ...), so a policy writer cannot replace the
+  authorization policy or decision log masking. See
+  [`server.apis.policy`](./configuration#policy-api-protected-packages).
+- Packages the authorization policy imports or queries (for example
+  `data.roles.admins`) are **not** covered by the default. Add them to
+  `protected_packages`, or cover them with
+  [bundle roots](./management-bundles): the Policy API rejects writes to paths
+  owned by a bundle.
+- Do not disable protection (`protected_packages: []`) or leave `system` out of
+  it unless every client able to write policies is trusted with authorization
+  itself.
+- Don't store secrets in policy source or rule values. The default hides
+  policy source of `system` from the Policy API, but evaluated `data.system.*`
+  values stay readable through the Data, Query and Compile APIs.
+
 ## Secure Health and Monitoring
 
 Often OPA is deployed locally to the host where the client resides (side-car or
