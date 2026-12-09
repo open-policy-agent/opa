@@ -21,6 +21,7 @@ import (
 	"github.com/open-policy-agent/opa/internal/future"
 	"github.com/open-policy-agent/opa/internal/planner"
 	"github.com/open-policy-agent/opa/internal/rego/opa"
+	"github.com/open-policy-agent/opa/internal/unknowns"
 	"github.com/open-policy-agent/opa/internal/wasm/encoding"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
@@ -2642,23 +2643,27 @@ func (r *Rego) partialResult(ctx context.Context, pCfg *PrepareConfig) (PartialR
 }
 
 func (r *Rego) partial(ctx context.Context, ectx *EvalContext) (*PartialQueries, error) {
-	var unknowns []*ast.Term
+	var unknownTerms []*ast.Term
 
 	switch {
 	case ectx.parsedUnknowns != nil:
-		unknowns = ectx.parsedUnknowns
+		unknownTerms = ectx.parsedUnknowns
 	case ectx.unknowns != nil:
-		unknowns = make([]*ast.Term, len(ectx.unknowns))
+		unknownTerms = make([]*ast.Term, len(ectx.unknowns))
 		for i := range ectx.unknowns {
 			var err error
-			unknowns[i], err = ast.ParseTerm(ectx.unknowns[i])
+			unknownTerms[i], err = ast.ParseTerm(ectx.unknowns[i])
 			if err != nil {
 				return nil, err
 			}
 		}
 	default:
 		// Use input document as unknown if caller has not specified any.
-		unknowns = []*ast.Term{ast.NewTerm(ast.InputRootRef)}
+		unknownTerms = []*ast.Term{ast.NewTerm(ast.InputRootRef)}
+	}
+
+	if err := unknowns.Validate(unknownTerms); err != nil {
+		return nil, err
 	}
 
 	q := topdown.NewQuery(ectx.compiledQuery.query).
@@ -2669,7 +2674,7 @@ func (r *Rego) partial(ctx context.Context, ectx *EvalContext) (*PartialQueries,
 		WithBuiltins(r.builtinFuncs).
 		WithMetrics(ectx.metrics).
 		WithInstrumentation(ectx.instrumentation).
-		WithUnknowns(unknowns).
+		WithUnknowns(unknownTerms).
 		WithDisableInlining(ectx.disableInlining).
 		WithNondeterministicBuiltins(ectx.nondeterministicBuiltins).
 		WithRuntime(r.runtime).

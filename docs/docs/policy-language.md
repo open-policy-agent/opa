@@ -2952,10 +2952,10 @@ The `compile` annotation configures how the annotation target is processed by th
 [Compile API](./rest-api#compile-api) when [compiling a policy into data filters](./rest-api#compiling-a-rego-policy-and-query-into-data-filters). It is a
 mapping supporting the following fields:
 
-| Field       | Type            | Description                                                                                                                                                                                           |
-| ----------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `unknowns`  | list of strings | References, each prefixed with `input` or `data`, to treat as unknown during partial evaluation. Used when the Compile API request does not provide its own `unknowns`.                               |
-| `mask_rule` | string          | A reference to the rule evaluated to produce column masks. A relative reference (not prefixed with `data`) is resolved against the enclosing package. Overridden by the request's `options.maskRule`. |
+| Field       | Type            | Description                                                                                                                                                                                                                   |
+| ----------- | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `unknowns`  | list of strings | References, each prefixed with `input` or `data`, to treat as unknown during partial evaluation. Used when the Compile API request does not provide its own `unknowns`. Refs must be ground (`input.x[0]`, not `input.x[_]`). |
+| `mask_rule` | string          | A reference to the rule evaluated to produce column masks. A relative reference (not prefixed with `data`) is resolved against the enclosing package. Overridden by the request's `options.maskRule`.                         |
 
 The annotation is read through the chain of annotations of the compiled rule, so it
 may be declared at `rule`, `document`, `package`, or `subpackages` scope. Values

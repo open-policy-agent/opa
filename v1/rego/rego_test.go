@@ -1783,6 +1783,143 @@ func TestPartialNamespace(t *testing.T) {
 	}
 }
 
+func TestPartialIllegalUnknowns(t *testing.T) {
+
+	module := `package test
+
+import rego.v1
+
+p if input.x[0].a == 1`
+
+	tests := []struct {
+		note     string
+		unknowns []string
+		expErr   string
+	}{
+		{
+			note:     "wildcard in ref position",
+			unknowns: []string{"input.x[_]"},
+			expErr:   "illegal unknown input.x[_]: refs must be ground (did you mean input.x?)",
+		},
+		{
+			note:     "variable in ref position",
+			unknowns: []string{"input.x[i]"},
+			expErr:   "illegal unknown input.x[i]",
+		},
+		{
+			note:     "wildcard deep in ref",
+			unknowns: []string{"input.x[0].a[_].b"},
+			expErr:   "illegal unknown input.x[0].a[_].b",
+		},
+		{
+			note:     "nested ref operand",
+			unknowns: []string{"input[x.y]"},
+			expErr:   "illegal unknown input[x.y]: refs must be ground (did you mean input?)",
+		},
+		{
+			note:     "nested data ref operand",
+			unknowns: []string{"input[data.x]"},
+			expErr:   "illegal unknown input[data.x]: refs must be ground (did you mean input?)",
+		},
+		{
+			note:     "nested ref with input head",
+			unknowns: []string{"input[input.y]"},
+			expErr:   "illegal unknown input[input.y]: refs must be ground (did you mean input?)",
+		},
+		{
+			note:     "call operand",
+			unknowns: []string{"input[f(1)]"},
+			expErr:   "illegal unknown input[f(1)]: refs must be ground (did you mean input?)",
+		},
+		{
+			note:     "string instead of ref",
+			unknowns: []string{`"x"`},
+			expErr:   `illegal unknown "x": expected var or ref`,
+		},
+		{
+			note:     "ref starting with array",
+			unknowns: []string{"[1][0]"},
+			expErr:   "illegal unknown [1][0]: ref must start with a variable",
+		},
+		{
+			note:     "ref starting with object",
+			unknowns: []string{`{"a":1}.a`},
+			expErr:   `illegal unknown {"a": 1}.a: ref must start with a variable`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			_, err := New(
+				Query("data.test.p = true"),
+				Module("test.rego", module),
+				Unknowns(tc.unknowns),
+			).Partial(t.Context())
+			if err == nil {
+				t.Fatalf("expected error containing %q, got nil", tc.expErr)
+			}
+			if !strings.Contains(err.Error(), tc.expErr) {
+				t.Fatalf("expected error containing %q, got: %v", tc.expErr, err)
+			}
+		})
+	}
+
+	t.Run("parsed unknowns validated too", func(t *testing.T) {
+		_, err := New(
+			Query("data.test.p = true"),
+			Module("test.rego", module),
+			ParsedUnknowns([]*ast.Term{ast.MustParseTerm("input.x[_]")}),
+		).Partial(t.Context())
+		if err == nil {
+			t.Fatal("expected error for non-ground parsed unknown, got nil")
+		}
+		if !strings.Contains(err.Error(), "illegal unknown input.x[_]") {
+			t.Fatalf("expected illegal unknown error, got: %v", err)
+		}
+	})
+
+	t.Run("empty ref rejected", func(t *testing.T) {
+		_, err := New(
+			Query("data.test.p = true"),
+			Module("test.rego", module),
+			ParsedUnknowns([]*ast.Term{ast.NewTerm(ast.Ref{})}),
+		).Partial(t.Context())
+		if err == nil {
+			t.Fatal("expected error for empty ref unknown, got nil")
+		}
+		if !strings.Contains(err.Error(), "empty ref") {
+			t.Fatalf("expected empty ref error, got: %v", err)
+		}
+	})
+
+	t.Run("vars and ground refs still accepted", func(t *testing.T) {
+		pq, err := New(
+			Query("data.test.p = true"),
+			Module("test.rego", module),
+			Unknowns([]string{"input", "input.x[0].a"}),
+		).Partial(t.Context())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(pq.Queries) == 0 {
+			t.Fatal("expected at least one residual query")
+		}
+	})
+
+	t.Run("var unknowns still accepted", func(t *testing.T) {
+		pq, err := New(
+			Query("x = 1"),
+			ParsedUnknowns([]*ast.Term{ast.VarTerm("x")}),
+		).Partial(t.Context())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(pq.Queries) != 1 || pq.Queries[0].String() != "x = 1" {
+			t.Fatalf("expected residual x = 1, got: %v", pq.Queries)
+		}
+	})
+}
+
 func TestPrepareAndCompile(t *testing.T) {
 	module := `
 	package test

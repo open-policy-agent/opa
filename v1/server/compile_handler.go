@@ -14,6 +14,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/compile"
 	"github.com/open-policy-agent/opa/internal/server/bodylimit"
+	"github.com/open-policy-agent/opa/internal/unknowns"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/metrics"
 	"github.com/open-policy-agent/opa/v1/rego"
@@ -542,13 +543,16 @@ func readInputCompileFiltersV1(comp *ast.Compiler, request CompileFiltersRequest
 		}
 	}
 
-	var unknowns []ast.Ref
+	var unknownRefs []ast.Ref
 	if request.Unknowns != nil {
-		unknowns = make([]ast.Ref, len(*request.Unknowns))
+		unknownRefs = make([]ast.Ref, len(*request.Unknowns))
 		for i, s := range *request.Unknowns {
-			unknowns[i], err = ast.ParseRef(s)
+			unknownRefs[i], err = ast.ParseRef(s)
 			if err != nil {
 				return nil, nil, types.NewErrorV1(types.CodeInvalidParameter, "error(s) occurred while parsing unknowns: %v", err)
+			}
+			if err := unknowns.ValidateRef(unknownRefs[i]); err != nil {
+				return nil, nil, types.NewErrorV1(types.CodeInvalidParameter, "%v", err)
 			}
 		}
 	}
@@ -571,7 +575,7 @@ func readInputCompileFiltersV1(comp *ast.Compiler, request CompileFiltersRequest
 	return &request, &compileFiltersRequest{
 		Query:    query,
 		Input:    input,
-		Unknowns: unknowns,
+		Unknowns: unknownRefs,
 		Options: compileFiltersRequestOptions{
 			MaskRule: maskRuleRef,
 		},
