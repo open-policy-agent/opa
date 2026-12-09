@@ -129,7 +129,7 @@ _core_specs := [
 		"trigger", "polling",
 	}},
 	{"pattern": ["bundles", "*", "polling"], "keys": _polling_keys},
-	{"pattern": ["server"], "keys": {"metrics", "encoding", "decoding", "logger_plugin"}},
+	{"pattern": ["server"], "keys": {"metrics", "encoding", "decoding", "apis", "logger_plugin"}},
 	{"pattern": ["storage"], "keys": {"disk"}},
 	{"pattern": ["storage", "disk"], "keys": {"directory", "auto_create", "partitions", "badger"}},
 	{"pattern": ["caching"], "keys": {"inter_query_builtin_cache", "inter_query_builtin_value_cache"}},

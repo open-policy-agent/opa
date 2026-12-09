@@ -125,6 +125,21 @@ For more details, see the [Security Advisory](https://github.com/open-policy-age
 
 Reported by @sspaink, authored by @srenatus.
 
+### Security: the Policy API rejects the `system` packages by default ([GHSA-vr2q-gvqr-8546](https://github.com/open-policy-agent/opa/security/advisories/GHSA-vr2q-gvqr-8546))
+
+`PUT`, `DELETE` and `GET` on `/v1/policies/<id>` now return HTTP 400 for modules in package `system` or below, and
+`GET /v1/policies` omits them. Before, a client allowed to `PUT /v1/policies/<id>` could define `system.authz` and take
+over authorization, or change `system.log` decision log masking.
+
+Deployments that manage `system.*` modules through the Policy API, and Go programs using `server.New()`, now get
+HTTP 400. Configure `server.apis.policy.protected_packages` and `server.apis.policy.allowed_packages` to change this;
+`protected_packages` replaces the default, and `[]` restores the old behavior. The options are read at startup. See
+[Policy API protected packages](https://www.openpolicyagent.org/docs/configuration#policy-api-protected-packages).
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-vr2q-gvqr-8546).
+
+Authored by @johanfylling, reported by @korosuke587.
+
 ## 1.23.2
 
 This release addresses a security issue in OPA, and is otherwise the same code as v1.23.1.
