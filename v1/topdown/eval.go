@@ -1085,12 +1085,21 @@ func (e *eval) evalNotPartial(expr *ast.Expr, unNegateFn unNegateFn, complementF
 	})
 }
 
+func copyLocation(loc *ast.Location) *ast.Location {
+	if loc == nil {
+		return nil
+	}
+	cpy := *loc
+	return &cpy
+}
+
 func (e *eval) evalNotPartialSupport(negationID uint64, expr *ast.Expr, supportTermsFn supportTermsFn, unknowns ast.VarSet, queries []ast.Body, iter evalIterator) error {
 	// Prepare support rule head.
 	supportName := fmt.Sprintf("__not%d_%d_%d__", e.queryID, e.index, negationID)
 	term := ast.RefTerm(ast.DefaultRootDocument, e.saveNamespace, ast.StringTerm(supportName))
 	path := term.Value.(ast.Ref)
 	head := ast.NewHead(ast.Var(supportName), nil, ast.BooleanTerm(true))
+	head.Location = copyLocation(expr.Location)
 
 	bodyVars := ast.NewVarSet()
 
@@ -1106,7 +1115,7 @@ func (e *eval) evalNotPartialSupport(negationID uint64, expr *ast.Expr, supportT
 
 	// Save support rules.
 	for _, query := range queries {
-		e.saveSupport.Insert(path, &ast.Rule{Head: head, Body: query})
+		e.saveSupport.Insert(path, &ast.Rule{Location: copyLocation(expr.Location), Head: head, Body: query})
 	}
 
 	// Save expression that refers to support rule set.
@@ -2860,6 +2869,7 @@ func (e *evalFunc) partialEvalSupportRule(rule *ast.Rule, path ast.Ref) error {
 		if e.e.compiler.PassesTypeCheck(plugged) {
 			e.e.evaluated.Record(rule)
 			head := &ast.Head{
+				Location:  copyLocation(rule.Head.Location),
 				Name:      rule.Head.Name,
 				Reference: rule.Head.Reference,
 				Value:     child.bindings.PlugNamespaced(rule.Head.Value, e.e.caller.bindings),
@@ -2870,9 +2880,10 @@ func (e *evalFunc) partialEvalSupportRule(rule *ast.Rule, path ast.Ref) error {
 			}
 
 			e.e.saveSupport.Insert(path, &ast.Rule{
-				Head:    head,
-				Body:    plugged,
-				Default: rule.Default,
+				Location: copyLocation(rule.Location),
+				Head:     head,
+				Body:     plugged,
+				Default:  rule.Default,
 			})
 		}
 		child.traceRedo(rule)
@@ -3752,6 +3763,7 @@ func (e evalVirtualPartial) partialEvalSupportRule(rule *ast.Rule, _ ast.Ref) (b
 			pkg, ruleRef := splitPackageAndRule(ref)
 
 			head := ast.RefHead(ruleRef, value)
+			head.Location = copyLocation(rule.Head.Location)
 
 			// key is also part of ref in single-value rules, and can be dropped
 			if rule.Head.Key != nil && rule.Head.RuleKind() == ast.MultiValue {
@@ -3774,9 +3786,10 @@ func (e evalVirtualPartial) partialEvalSupportRule(rule *ast.Rule, _ ast.Ref) (b
 			}
 
 			e.e.saveSupport.InsertByPkg(pkg, &ast.Rule{
-				Head:    head,
-				Body:    plugged,
-				Default: rule.Default,
+				Location: copyLocation(rule.Location),
+				Head:     head,
+				Body:     plugged,
+				Default:  rule.Default,
 			})
 		}
 		child.traceRedo(rule)
@@ -4380,6 +4393,7 @@ func (e evalVirtualComplete) partialEvalSupportRule(rule *ast.Rule, packagePath 
 		if e.e.compiler.PassesTypeCheck(plugged) {
 			e.e.evaluated.Record(rule)
 			head := ast.RefHead(ruleRef, child.bindings.PlugNamespaced(rule.Head.Value, e.e.caller.bindings))
+			head.Location = copyLocation(rule.Head.Location)
 
 			if !e.e.inliningControl.shallow {
 				cp := copypropagation.New(head.Vars()).
@@ -4389,9 +4403,10 @@ func (e evalVirtualComplete) partialEvalSupportRule(rule *ast.Rule, packagePath 
 			}
 
 			e.e.saveSupport.InsertByPkg(packagePath, &ast.Rule{
-				Head:    head,
-				Body:    plugged,
-				Default: rule.Default,
+				Location: copyLocation(rule.Location),
+				Head:     head,
+				Body:     plugged,
+				Default:  rule.Default,
 			})
 		}
 		child.traceRedo(rule)

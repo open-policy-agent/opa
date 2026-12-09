@@ -2984,7 +2984,9 @@ allow if {
 
 default allow := false
 
-allow if __local2__1 = input[__local1__1]
+allow if {
+	__local2__1 = input[__local1__1]
+}
 `,
 			},
 		},
