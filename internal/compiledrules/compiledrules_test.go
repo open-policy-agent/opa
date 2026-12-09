@@ -485,3 +485,69 @@ func BenchmarkLazyIndexBuild(b *testing.B) {
 		})
 	}
 }
+
+// Rules calling a built-in function that their summary doesn't list, which the
+// compiler checks against the capabilities, fail to decode.
+func TestUnlistedBuiltin(t *testing.T) {
+	src := "package test\n\np if startswith(input.x, \"a\")\n"
+	c := ast.MustCompileModules(map[string]string{"test.rego": src})
+	sources := mapSources(map[string][]byte{"test.rego": []byte(src)})
+	path := ast.MustParseRef("data.test.p")
+	s, err := c.Summarize(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Builtins = slices.DeleteFunc(s.Builtins, func(name string) bool { return name == "startswith" })
+	var buf bytes.Buffer
+	if err := Write(&buf, Key{Version: "1.0.0"}, []Set{{Summary: s, Rules: c.RuleTree.Find(path).Values}}, sources); err != nil {
+		t.Fatal(err)
+	}
+	_, sets, err := Read(buf.Bytes(), sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, read := range []func(int) (*ast.Rule, error){sets[0].Rules.Rule, sets[0].Rules.IndexRule} {
+		if _, err := read(0); err == nil || !strings.Contains(err.Error(), "call of startswith") {
+			t.Errorf("expected the call of startswith to fail, got %v", err)
+		}
+	}
+}
+
+// A built-in function used as a function mock must be listed too, and a
+// summary whose path is shorter than its head fails to read.
+func TestUnlistedMockedBuiltin(t *testing.T) {
+	src := "package test\n\np := r if { r := time.now_ns() with time.now_ns as opa.runtime }\n"
+	c := ast.MustCompileModules(map[string]string{"test.rego": src})
+	sources := mapSources(map[string][]byte{"test.rego": []byte(src)})
+	path := ast.MustParseRef("data.test.p")
+	s, err := c.Summarize(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(s.Builtins, "opa.runtime") {
+		t.Fatalf("expected opa.runtime in %v", s.Builtins)
+	}
+	write := func(s *ast.RuleSetSummary) []byte {
+		var buf bytes.Buffer
+		if err := Write(&buf, Key{Version: "1.0.0"}, []Set{{Summary: s, Rules: c.RuleTree.Find(path).Values}}, sources); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	unlisted := *s
+	unlisted.Builtins = slices.DeleteFunc(slices.Clone(s.Builtins), func(name string) bool { return name == "opa.runtime" })
+	_, sets, err := Read(write(&unlisted), sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sets[0].Rules.Rule(0); err == nil || !strings.Contains(err.Error(), "call of opa.runtime") {
+		t.Errorf("expected the mock of opa.runtime to fail, got %v", err)
+	}
+
+	short := *s
+	short.Path = ast.MustParseRef("data")
+	if _, _, err := Read(write(&short), sources); err == nil || !strings.Contains(err.Error(), "malformed rule set summary") {
+		t.Errorf("expected a malformed summary, got %v", err)
+	}
+}

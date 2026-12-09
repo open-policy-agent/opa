@@ -889,11 +889,18 @@ OPA uses a bundle's compiled rule sets when:
   compile the policies from source,
 - a compatible OPA built them: this version or an older one,
 - the modules their rules come from are those they were compiled from, byte for
-  byte.
+  byte,
+- their paths are within the bundle's roots.
 
 Otherwise it falls back to compiling the bundle's policies from source, as
 without compiled rule sets, and the bundle plugin logs a warning saying why
 (see [Monitoring](#monitoring)).
+
+OPA doesn't check that the compiled rules match the source of the modules, only
+that the modules are the ones they were compiled from. It does check that a
+rule calls only the built-in functions its rule set lists, and fails to
+evaluate any rule that calls others. `compiled_rules.bin` is part of a bundle's
+policy, just like its `.rego` files: sign bundles to detect changes to either.
 
 Rule sets are compiled with `print` statements kept. If OPA drops them, as `opa
 run` does with `--log-level` `warn` or `error`, it erases them from the rules it

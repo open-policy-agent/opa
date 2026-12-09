@@ -260,6 +260,42 @@ func TestReadCompiledRules(t *testing.T) {
 			},
 			unused: "/authz.rego isn't the module they were compiled from",
 		},
+		{
+			// Rules of package authz, encoded as a rule set elsewhere.
+			note: "outside the roots",
+			bundle: func(t *testing.T) *Bundle {
+				b := compiled(t, false, "")
+				b.Manifest.Roots = &[]string{"main", "authz"}
+				_, sets, err := compiledrules.Read(b.CompiledRules, moduleSources(b.Modules))
+				if err != nil {
+					t.Fatal(err)
+				}
+				c := ast.MustCompileModules(map[string]string{"/authz.rego": string(b.Modules[0].Raw)})
+				path := ast.MustParseRef("data.authz.allow")
+				s, err := c.Summarize(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.Path = ast.MustParseRef("data.elsewhere.allow")
+				key := compiledrules.Key{Version: version.Version, Modules: map[string]string{"/authz.rego": compiledrules.SourceHash(b.Modules[0].Raw)}}
+				var buf bytes.Buffer
+				if err := compiledrules.Write(&buf, key, []compiledrules.Set{{Summary: s, Rules: c.RuleTree.Find(path).Values, Keys: compiledrules.Keys(sets[0])}}, moduleSources(b.Modules)); err != nil {
+					t.Fatal(err)
+				}
+				b.CompiledRules = buf.Bytes()
+				return b
+			},
+			unused: "rule set data.elsewhere.allow is outside the bundle's roots",
+		},
+		{
+			note: "within the roots",
+			bundle: func(t *testing.T) *Bundle {
+				b := compiled(t, false, "")
+				b.Manifest.Roots = &[]string{"main", "authz"}
+				return b
+			},
+			lazy: true,
+		},
 	} {
 		t.Run(tc.note, func(t *testing.T) {
 			m := metrics.New()
