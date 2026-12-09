@@ -5,6 +5,58 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Security Fix: A policy could mutate the shared interned empty set and change unrelated decisions ([GHSA-3286-9922-cjp3](https://github.com/open-policy-agent/opa/security/advisories/GHSA-3286-9922-cjp3))
+
+A loaded policy with a particular mix of rule shapes could make OPA mutate an interned, shared set value in-place during
+evaluation instead of copying it. When the mutated set is the process-wide *interned empty set* that set
+operations return for an empty result, the change persists for the life of the process and affects every
+later evaluation that produces an empty set this way, in any policy, including OPA's own `system.authz`
+policy. A single evaluation of the affected policy can therefore change the result of later, unrelated
+decisions.
+
+The triggering shape is a set-valued single-value rule and a multi-value (`contains`) rule writing to the
+**same** reference, for example:
+
+```rego
+package authz
+
+roles[u].granted := {"viewer"} if some u in data.users   # single-value rule, value is a set
+roles.alice.granted contains "admin" if input.breakglass  # contains rule at the same ref
+```
+
+When the single-value rule's set comes from a set operation on disjoint or empty operands (`a & b`, `a - a`,
+`intersection(...)`), that value is the shared interned empty set. In the example, the `contains` rule extends
+the set in-place, so every later empty-set-via-operation anywhere in the process will see the injected element. An
+authorization policy that tests such a set for emptiness (`count(roles & admin_roles) > 0`) or membership
+could be flipped by one evaluation of an unrelated policy.
+
+OPA now copies a borrowed set before a `contains` rule extends it, and the shared empty set returned by set
+operations can no longer be mutated in place, so one policy's evaluation can no longer alter another policy's evaluation.
+
+**Affected:**
+
+- OPA as a server, Go library, SDK, or `opa eval`, loading a policy with a set-valued single-value rule and a
+  `contains` rule at the same reference, where the stored set is shared (an empty set returned by a set
+  operation, or a set literal shared across rule enumerations). Released versions `>= 0.56.0` through `1.23.0`.
+  The process-wide leak via the interned empty set applies from `1.5.0`. Fixed in `1.24.0`.
+- Impact is greatest for an authorization or admission policy whose decision tests an empty-set-via-operation
+  for emptiness, `count(...) > 0`, or membership.
+
+**Not affected:**
+
+- Policies without a set-valued single-value rule and a `contains` rule at the same reference.
+- The Wasm target, which builds sets before iterating them.
+- The Rego IR runtimes, which are unaffected for similar reasons to the Wasm target (a different interpreter
+  architecture).
+
+**Workaround:** on affected versions, do not define a set-valued single-value rule and a `contains` rule at
+the same reference. Where a policy extends a set produced by a set operation, build a fresh set instead (for
+example `{x | some x in ...}` or a union into a new set) so no shared value is mutated.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-3286-9922-cjp3) for more details.
+
+Reported by @oz9un, authored by @philipaconrad.
+
 ### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
 
 `caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,
