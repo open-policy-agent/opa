@@ -271,7 +271,7 @@ func (bindingPlugTransform) plugBindingsVar(pctx *plugContext, v ast.Var) ast.Va
 	// Apply binding list to substitute remaining vars.
 	v, ok = result.(ast.Var)
 	if !ok {
-		return result
+		return ast.CopyValue(result)
 	}
 	b := pctx.removedEqs.Get(result)
 	if b == nil {
@@ -285,7 +285,9 @@ func (bindingPlugTransform) plugBindingsVar(pctx *plugContext, v ast.Var) ast.Va
 		return result
 	}
 
-	return b
+	// Copied: Transform goes on to rewrite what this returns in place, and b
+	// is shared with the bindings, which can hold terms of the compiled modules.
+	return ast.CopyValue(b)
 }
 
 func (bindingPlugTransform) plugBindingsRef(pctx *plugContext, v ast.Ref) ast.Ref {
@@ -304,9 +306,9 @@ func (bindingPlugTransform) plugBindingsRef(pctx *plugContext, v ast.Ref) ast.Re
 			var base ast.Ref
 			switch x := b.(type) {
 			case ast.Ref:
-				base = x
+				base = x.Copy()
 			default:
-				base = ast.Ref{ast.NewTerm(x)}
+				base = ast.Ref{ast.NewTerm(ast.CopyValue(x))}
 			}
 			result = base.Concat(v[1:])
 		}

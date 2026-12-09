@@ -32,6 +32,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/json/patch"
 	"github.com/open-policy-agent/opa/internal/server/bodylimit"
+	"github.com/open-policy-agent/opa/internal/unknowns"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/open-policy-agent/opa/v1/config"
@@ -3024,21 +3025,24 @@ func readInputCompilePostV1(request types.CompileRequestV1, queryParserOptions a
 		}
 	}
 
-	var unknowns []*ast.Term
+	var unknownTerms []*ast.Term
 	if request.Unknowns != nil {
-		unknowns = make([]*ast.Term, len(*request.Unknowns))
+		unknownTerms = make([]*ast.Term, len(*request.Unknowns))
 		for i, s := range *request.Unknowns {
-			unknowns[i], err = ast.ParseTerm(s)
+			unknownTerms[i], err = ast.ParseTerm(s)
 			if err != nil {
 				return nil, types.NewErrorV1(types.CodeInvalidParameter, "error(s) occurred while parsing unknowns: %v", err)
 			}
+		}
+		if err := unknowns.Validate(unknownTerms); err != nil {
+			return nil, types.NewErrorV1(types.CodeInvalidParameter, "%v", err)
 		}
 	}
 
 	return &compileRequest{
 		Query:    query,
 		Input:    input,
-		Unknowns: unknowns,
+		Unknowns: unknownTerms,
 		Options: compileRequestOptions{
 			DisableInlining:          request.Options.DisableInlining,
 			NondeterminsiticBuiltins: request.Options.NondeterministicBuiltins,

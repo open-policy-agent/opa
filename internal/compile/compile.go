@@ -11,6 +11,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/levenshtein"
 	"github.com/open-policy-agent/opa/internal/ucast"
+	"github.com/open-policy-agent/opa/internal/unknowns"
 	"github.com/open-policy-agent/opa/v1/ast"
 )
 
@@ -87,7 +88,7 @@ func unknownsFromAnnotationsSet(as *ast.AnnotationSet, rule *ast.Rule) ([]ast.Re
 	if as == nil {
 		return nil, nil
 	}
-	var unknowns []ast.Ref
+	var unknownRefs []ast.Ref
 	var errs []*ast.Error
 
 	for _, ar := range as.Chain(rule) {
@@ -97,15 +98,19 @@ func unknownsFromAnnotationsSet(as *ast.AnnotationSet, rule *ast.Rule) ([]ast.Re
 		}
 		unkArray := ann.Compile.Unknowns
 		for _, ref := range unkArray {
-			if ref.HasPrefix(ast.DefaultRootRef) || ref.HasPrefix(ast.InputRootRef) {
-				unknowns = append(unknowns, ref)
-			} else {
+			if !ref.HasPrefix(ast.DefaultRootRef) && !ref.HasPrefix(ast.InputRootRef) {
 				errs = append(errs, ast.NewError(invalidUnknownCode, ann.Loc(), "unknowns must be prefixed with `input` or `data`: %v", ref))
+				continue
 			}
+			if err := unknowns.ValidateRef(ref); err != nil {
+				errs = append(errs, ast.NewError(invalidUnknownCode, ann.Loc(), "%v", err))
+				continue
+			}
+			unknownRefs = append(unknownRefs, ref)
 		}
 	}
 
-	return unknowns, errs
+	return unknownRefs, errs
 }
 
 // ExtractSchemaFromAnnotations returns the JSON Schema of the document doc that the

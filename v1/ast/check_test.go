@@ -674,12 +674,19 @@ func TestCheckInferenceRules(t *testing.T) {
 				types.Or(types.B, types.S),
 				types.Any{
 					types.S,
+					types.NewObject(nil, types.NewDynamicProperty(types.N, types.N)),
 					types.NewObject(nil, types.NewDynamicProperty(
 						types.Any{types.N, types.S},
 						types.Any{types.B, types.N})),
 				},
 			),
 			),
+		},
+		{
+			note:     "general ref-rules, key overrides, nested obj access",
+			rules:    ruleset3,
+			ref:      "data.overrides.p.q.r",
+			expected: types.NewObject(nil, types.NewDynamicProperty(types.N, types.N)),
 		},
 		{
 			note:  "general ref-rules, multiple static key overrides, complete obj access",
@@ -3728,5 +3735,23 @@ func TestTypeCheckerEnvResolvesBuiltins(t *testing.T) {
 		if tpe := env.GetByRef(bi.Ref()); tpe == nil || types.Compare(tpe, bi.Decl) != 0 {
 			t.Errorf("builtin %v: got %v, want %v", bi.Name, tpe, bi.Decl)
 		}
+	}
+}
+
+func TestCheckRefHeadsNestingOtherRefHeadsTerminates(t *testing.T) {
+	t.Parallel()
+
+	_, err := CompileModules(map[string]string{
+		"b.rego": `package b
+r["a"].f contains 1
+r[input.k].f := json.patch({}, [])`,
+		"p.rego": `package p
+r[k] := data.b.r if some k in ["a", "b"]
+r[k].f.g := data.b.r if some k, _ in {"a": 1, "b": 2}`,
+		"q.rego": `package q
+r[k] := data.p.r[k].f`,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

@@ -1270,3 +1270,19 @@ func BenchmarkNumberInt64Fail(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkArraySorted(b *testing.B) {
+	for _, n := range []int{10, 100, 1000, 10000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			elems := make([]*Term, n)
+			for i := range n {
+				elems[i] = StringTerm(strconv.Itoa((i * 7919) % n))
+			}
+			arr := NewArray(elems...)
+
+			for b.Loop() {
+				_ = arr.Sorted()
+			}
+		})
+	}
+}

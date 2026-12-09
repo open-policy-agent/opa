@@ -1,0 +1,49 @@
+---
+cases:
+  - note: jsonfilter/object from base data nested in a literal
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := json.filter({"o": data.x}, ["o/a"])
+    data:
+      x:
+        a: 1
+        b: 2
+    want_result:
+      - x:
+          o:
+            a: 1
+  - note: jsonfilter/object from base data nested in a literal, strict
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := json.filter({"o": data.x}, ["o/a"])
+    data:
+      x:
+        a: 1
+        b: 2
+    strict_error: true
+    want_result:
+      - x:
+          o:
+            a: 1
+  - note: jsonfilter/object from base data in an array
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := json.filter({"l": [data.x]}, ["l/0/b"])
+    data:
+      x:
+        a: 1
+        b: 2
+    strict_error: true
+    want_result:
+      - x:
+          l:
+            - b: 2

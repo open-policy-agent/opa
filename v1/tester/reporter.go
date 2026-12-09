@@ -12,6 +12,8 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"testing"
+	"unicode"
 
 	"github.com/open-policy-agent/opa/cmd/formats"
 	"github.com/open-policy-agent/opa/v1/ast"
@@ -86,7 +88,9 @@ func (r PrettyReporter) Report(ch chan *Result) error {
 		// Stream: print each result immediately.
 		if tr.Pass() && r.BenchmarkResults {
 			dirty = true
-			r.println(r.fmtBenchmark(tr))
+			for _, line := range r.fmtBenchmarks(tr) {
+				r.println(line)
+			}
 		} else if r.Verbose || !tr.Pass() {
 			if tr.Location != nil {
 				if lastFile != "" && lastFile != tr.Location.File {
@@ -124,6 +128,12 @@ func (r PrettyReporter) Report(ch chan *Result) error {
 				for _, f := range tdErr.StackTrace {
 					_, _ = fmt.Fprintf(r.Output, "    %v\n", f)
 				}
+			}
+		}
+		if !tr.Pass() && r.BenchmarkResults {
+			// Test cases that passed in a failed test were still benchmarked on their own.
+			for _, line := range r.fmtCaseBenchmarks(tr) {
+				r.println(line)
 			}
 		}
 	}
@@ -238,10 +248,32 @@ func (r PrettyReporter) hl() {
 	fmt.Fprintln(r.Output, strings.Repeat("-", 80))
 }
 
-func (r PrettyReporter) fmtBenchmark(tr *Result) string {
-	if tr.BenchmarkResult == nil {
-		return ""
+// fmtBenchmarks returns the lines of fmtCaseBenchmarks, and a line for tr itself if it
+// was benchmarked or none of its test cases were.
+func (r PrettyReporter) fmtBenchmarks(tr *Result) []string {
+	lines := r.fmtCaseBenchmarks(tr)
+	if tr.BenchmarkResult != nil || len(lines) == 0 {
+		lines = slices.Insert(lines, 0, r.fmtBenchmark(tr))
 	}
+
+	return lines
+}
+
+// fmtCaseBenchmarks returns a line for each test case of tr that was benchmarked on its
+// own, named <test>/<case>, like Go sub-benchmarks.
+func (r PrettyReporter) fmtCaseBenchmarks(tr *Result) []string {
+	var lines []string
+	for caseName, sr := range tr.SubResults.Iter {
+		if sr.BenchmarkResult != nil {
+			lines = append(lines, r.fmtBenchmarkResult(r.benchmarkName(tr, caseName), sr.BenchmarkResult))
+		}
+	}
+
+	return lines
+}
+
+// benchmarkName returns the name of the benchmark of tr, or of its test case caseName.
+func (r PrettyReporter) benchmarkName(tr *Result, caseName []string) string {
 	name := fmt.Sprintf("%v.%v", tr.Package, tr.Name)
 	if r.BenchMarkGoBenchFormat {
 		// The Golang benchmark data format requires the line start with "Benchmark" and then
@@ -257,9 +289,48 @@ func (r PrettyReporter) fmtBenchmark(tr *Result) string {
 		name = "Benchmark" + camelCaseName.String()
 	}
 
-	result := fmt.Sprintf("%s\t%s", name, tr.BenchmarkResult.String())
+	if len(caseName) == 0 {
+		return name
+	}
+
+	var sb strings.Builder
+	sb.WriteString(name)
+	for _, n := range caseName {
+		if r.BenchMarkGoBenchFormat {
+			n = goBenchSubName(n)
+		}
+		sb.WriteString("/")
+		sb.WriteString(n)
+	}
+
+	return sb.String()
+}
+
+// goBenchSubName returns n with spaces replaced by underscores, as the testing package
+// does for the names of sub-benchmarks, so that it stays one field of a benchmark line.
+func goBenchSubName(n string) string {
+	return strings.Map(func(c rune) rune {
+		if unicode.IsSpace(c) {
+			return '_'
+		}
+		return c
+	}, n)
+}
+
+// fmtBenchmark returns the line reporting the benchmark of tr.
+func (r PrettyReporter) fmtBenchmark(tr *Result) string {
+	return r.fmtBenchmarkResult(r.benchmarkName(tr, nil), tr.BenchmarkResult)
+}
+
+// fmtBenchmarkResult returns the line reporting br under name.
+func (r PrettyReporter) fmtBenchmarkResult(name string, br *testing.BenchmarkResult) string {
+	if br == nil {
+		return ""
+	}
+
+	result := fmt.Sprintf("%s\t%s", name, br.String())
 	if r.BenchMarkShowAllocations {
-		result += "\t" + tr.BenchmarkResult.MemString()
+		result += "\t" + br.MemString()
 	}
 
 	return result

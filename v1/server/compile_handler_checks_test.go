@@ -840,6 +840,24 @@ include if input.fruits.colour == input.colour
 			},
 		},
 		{
+			note:         "non-ground metadata unknowns",
+			omitUnknowns: true,
+			rego: `
+# METADATA
+# compile:
+#  unknowns:
+#   - input.fruits[_]
+include if input.fruits.name == "apple"
+`,
+			errors: []Error{
+				{
+					Code:     "invalid_unknown",
+					Location: ast.NewLocation(nil, "filters.rego", 4, 1),
+					Message:  "illegal unknown input.fruits[_]: refs must be ground (did you mean input.fruits?)",
+				},
+			},
+		},
+		{
 			note:   "non-det builtin with known args: http.send",
 			rego:   fmt.Sprintf(`include if input.fruits.yummy == http.send({"method": "POST", "url": "%s"}).body.p`, testserver.URL),
 			result: map[string]any{"type": "field", "field": "fruits.yummy", "operator": "eq", "value": true},

@@ -107,6 +107,15 @@ type Parser struct {
 	recursionDepth    int
 	maxRecursionDepth int
 	notBodies         bool
+	// braceBody is the `{...}` parseLiteral last read as a body and then
+	// abandoned, as no and/or followed; see takeBraceBody.
+	braceBody parsedBraceBody
+}
+
+type parsedBraceBody struct {
+	body   Body
+	post   *state // the state after the closing brace
+	offset int    // offset of the opening brace
 }
 
 type parsedTermCacheItem struct {
@@ -982,6 +991,7 @@ func (p *Parser) parseRules() []*Rule {
 		// e.g.: 'not {...}' and 'set()' parses to a set literal, but have no ambiguous leading '{'
 		leadingBrace := p.s.tok == tokens.LBrace
 
+		p.braceBody = parsedBraceBody{}
 		if expr := p.parseLiteral(); expr != nil {
 			// NOTE(sr): set literals are never false or undefined, so parsing this as
 			//  p if { true }
@@ -1006,6 +1016,10 @@ func (p *Parser) parseRules() []*Rule {
 
 		// parsing as literal didn't work out, expect '{ BODY }'
 		p.restore(s)
+		if body := p.takeBraceBody(); body != nil {
+			rule.Body = body
+			break
+		}
 		fallthrough
 
 	case p.s.tok == tokens.LBrace:
@@ -1346,6 +1360,10 @@ func (p *Parser) parseLiteral() (expr *Expr) {
 				}
 				return p.attachWith(outer)
 			}
+
+			// After `if`, parseRules falls back to reading these braces as the rule
+			// body; keep this one so it isn't parsed twice.
+			p.braceBody = parsedBraceBody{body: body, post: p.s, offset: braceOffset}
 		}
 		p.restore(s)
 		p.cache.m = cache
@@ -1783,6 +1801,18 @@ func (p *Parser) parseNotBody(notLoc *Location) (expr *Expr, committed bool) {
 	spanned := p.extendLoc(notLoc)
 	not := &Not{Body: body, ExplicitBody: true, Location: spanned}
 	return NewExpr(not).SetLocation(spanned), true
+}
+
+// takeBraceBody returns the body parseLiteral read for the braces at the current
+// position, and advances past them. It returns nil if there is no such body.
+func (p *Parser) takeBraceBody() Body {
+	bb := p.braceBody
+	p.braceBody = parsedBraceBody{}
+	if bb.body == nil || bb.offset != p.s.loc.Offset {
+		return nil
+	}
+	p.restore(bb.post)
+	return bb.body
 }
 
 // logicalKeywordsActive reports whether the scanner currently treats `and` or
