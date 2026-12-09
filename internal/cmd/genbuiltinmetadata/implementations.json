@@ -4,7 +4,7 @@
       "id": "swift",
       "label": "Swift",
       "repo": "open-policy-agent/swift-opa",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "builtins": {
         "abs": "0.0.1",
         "and": "0.0.1",
@@ -149,7 +149,7 @@
       "id": "java",
       "label": "Java",
       "repo": "open-policy-agent/java-opa-sdk",
-      "version": "0.8.0",
+      "version": "0.9.0",
       "builtins": {
         "abs": "0.1.0",
         "and": "0.1.0",

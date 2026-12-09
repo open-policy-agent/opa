@@ -27,6 +27,25 @@ func BenchmarkParseModuleRulesBase(b *testing.B) {
 	}
 }
 
+// BenchmarkParseRuleBodies parses the same rule bodies with and without and/or
+// enabled; rego.v2 shouldn't cost more when no and/or is used.
+//
+// BenchmarkParseRuleBodies/rego.v1-16    1839     629317 ns/op    1512816 B/op    17189 allocs/op
+// BenchmarkParseRuleBodies/rego.v2-16    1155    1027043 ns/op    2691170 B/op    30891 allocs/op // rule bodies parsed twice
+// BenchmarkParseRuleBodies/rego.v2-16    1916     620122 ns/op    1557518 B/op    17489 allocs/op // parsed once
+func BenchmarkParseRuleBodies(b *testing.B) {
+	var rules strings.Builder
+	for i := range 100 {
+		fmt.Fprintf(&rules, "\nr%d if {\n\tx := input.xs[%d]\n\tx.y == \"z\"\n\tsome v in x.vs\n\tcount(v) > 1\n}\n", i, i)
+	}
+
+	for _, imp := range []string{"rego.v1", "rego.v2"} {
+		b.Run(imp, func(b *testing.B) {
+			runParseModuleBenchmark(b, "package p\n\nimport "+imp+"\n"+rules.String())
+		})
+	}
+}
+
 // BenchmarkParseStatementBasic gives a baseline for parsing a simple
 // statement with a single call and two variables
 func BenchmarkParseStatementBasicCall(b *testing.B) {

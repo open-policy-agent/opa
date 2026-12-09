@@ -417,6 +417,13 @@ func verifyURLHost(caps *ast.Capabilities, unverifiedURL string) error {
 		return err
 	}
 
+	// unix:// dials the socket query parameter, not the URL authority. When
+	// allow_net is set, refuse the scheme so an allow-listed host cannot
+	// authorize a local socket.
+	if parsedURL.Scheme == "unix" {
+		return errors.New("disallowed unix socket destination when allow_net is set")
+	}
+
 	host, _, _ := strings.Cut(parsedURL.Host, ":")
 
 	return verifyHost(caps, host)
@@ -1156,8 +1163,15 @@ func (c *interQueryCacheData) toCacheValue() (*interQueryCacheValue, error) {
 	return &interQueryCacheValue{Data: b}, nil
 }
 
-func (*interQueryCacheData) SizeInBytes() int64 {
-	return 0
+func (c *interQueryCacheData) SizeInBytes() int64 {
+	size := len(c.RespBody) + len(c.Status)
+	for name, values := range c.Headers {
+		size += len(name)
+		for _, v := range values {
+			size += len(v)
+		}
+	}
+	return int64(size)
 }
 
 func (c *interQueryCacheData) Clone() (cache.InterQueryCacheValue, error) {

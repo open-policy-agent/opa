@@ -5,6 +5,67 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
+
+`caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,
+and so were `http.send` responses cached with `caching_mode: "deserialized"`, so the cache could grow past the
+limit. Each entry now counts its key, which for `http.send` is the request object, plus its value. Deserialized
+responses count their body, status and headers.
+
+`caching.inter_query_builtin_cache.forced_eviction_threshold_percentage` also had no effect: every value from
+1 to 100 behaved like 100. Eviction now starts at the configured percentage of `max_size_bytes`.
+
+A cache that stayed within `max_size_bytes` before may now evict entries sooner. Raise `max_size_bytes` if that
+lowers your cache hit rate.
+
+Authored by @sspaink, reported by @ashutosh-narkar
+
+### Behavior change: GET and DELETE request bodies are discarded before handlers run
+
+The authorizer does not expose request bodies on those methods to authorization policies. The compile filters
+API (`GET /v1/compile/<path>`) therefore no longer reads them, and they are discarded for every route instead
+of handler by handler, so a future handler cannot act on data the policies cannot see. Use POST if you need to
+send a request body.
+
+REST clients see no change beyond the compile filters API; handlers registered via extra routes that read GET
+or DELETE bodies directly now see an empty body.
+
+The compile filters API reading GET request bodies was reported by @DicksonWu654.
+
+### A new rule index
+
+The rule index no longer walks a trie of all rules. It follows, per way a rule can hold, whether the input satisfies
+its conditions, one indexed reference at a time, most selective first. Lookups no longer depend on the order the
+trie happened to give its levels, and a reference the remaining rules don't test isn't looked up at all.
+
+This matters most for large rule sets in which many rules list several values for a field, or test a few shared
+fields and one of their own: in benchmarks of 1000 such rules, lookups take 75-99% less time, and indexing them
+uses up to 95% less memory. Every reference a rule constrains is now indexed: a rule testing two references with
+`strings.any_prefix_match` or `strings.any_suffix_match` used to be indexed on only one of them.
+
+Building the index is faster too where many rules test references of their own, or only that a reference is
+defined: 10,000 such rules build in 4-5 ms instead of 280-413 ms. Lookups that test one or two references are up to
+10 ns slower.
+
+See [How a lookup works](https://www.openpolicyagent.org/docs/policy-performance#how-a-lookup-works).
+
+Authored by @srenatus
+
+## 1.23.1
+
+This release builds the OPA binary artifacts with the latest version of
+Go (v1.27.5), and bumps the github.com/klauspost/compress dependency to
+v1.20.5.
+
+See: https://groups.google.com/g/golang-announce/c/m-SiZ8ZdQyI
+
+It is otherwise the same code as v1.23.0.
+
+### Miscellaneous
+
+- Dependency updates; notably:
+  - build(deps): Bump github.com/klauspost/compress from 1.20.4 to 1.20.5
+
 ## 1.23.0
 
 This release contains a mix of new features, performance improvements and bug fixes. Notably:

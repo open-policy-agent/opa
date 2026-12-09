@@ -1632,11 +1632,16 @@ func TestLazyObjectCopy(t *testing.T) {
 		},
 	})
 	y := x.Copy()
-	_, ok := y.(*lazyObj)
-	if !ok {
-		t.Errorf("expected Get() to return another lazy object, got %v %[1]T", y)
-	}
+	y.Insert(StringTerm("d"), BooleanTerm(true))
+	y.Get(StringTerm("a")).Value.(Object).Insert(StringTerm("e"), BooleanTerm(true))
 	assertForced(t, x, false)
+
+	if exp, act := `{"a": {"b": {"c": true}}}`, x.String(); act != exp {
+		t.Errorf("expected copy to leave the original as %v, got %v", exp, act)
+	}
+	if exp, act := `{"a": {"b": {"c": true}, "e": true}, "d": true}`, y.String(); act != exp {
+		t.Errorf("expected copy %v, got %v", exp, act)
+	}
 }
 
 func TestLazyObjectLen(t *testing.T) {
@@ -1736,8 +1741,9 @@ func TestEscapeTemplateStringStringPart(t *testing.T) {
 	}{
 		{inp: "", exp: ""},
 		{inp: "{", exp: "\\{"},
-		{inp: "\\{", exp: "\\{"},
-		{inp: "{\\{}", exp: "\\{\\{}"},
+		{inp: "\\{", exp: "\\\\{"},
+		{inp: "{\\{}", exp: "\\{\\\\{}"},
+		{inp: "C:\\\\{x}", exp: "C:\\\\\\{x}"},
 		{inp: "\n{", exp: "\n\\{"},
 		{inp: "}{", exp: "}\\{"},
 		{inp: "no curly!!!", exp: "no curly!!!"},
@@ -1756,31 +1762,37 @@ func TestEscapeTemplateStringStringPart(t *testing.T) {
 	}
 }
 
-func TestCountUnescapedLeftCurly(t *testing.T) {
+func TestTemplateStringStringRoundTrip(t *testing.T) {
 	t.Parallel()
 
-	cases := []struct {
-		inp string
-		exp int
-	}{
-		{inp: "", exp: 0},
-		{inp: "{", exp: 1},
-		{inp: "\\{", exp: 0},
-		{inp: "{\\{}", exp: 1},
-		{inp: "\n{", exp: 1},
-		{inp: "}{", exp: 1},
-		{inp: "no curly!!!", exp: 0},
-		{inp: "{unes{caped", exp: 2},
-		{inp: "{{{{{{{{{{", exp: 10},
-		{inp: "\\{{\\{{\\{{", exp: 3},
+	cases := []string{
+		"$`C:\\\\{x}`",
+		"$`C:\\\\\\{x}`",
+		`$"a\\\{b"`,
+		"$`{\"C:\\\\\"}{x}`",
+		`$"{"C:\\"}{x}"`,
+		"$`{\"C:\\\\\\\\\"}{x}`",
 	}
 
 	for _, c := range cases {
-		t.Run(fmt.Sprintf("%q", c.inp), func(t *testing.T) {
+		t.Run(c, func(t *testing.T) {
 			t.Parallel()
 
-			if got := countUnescapedLeftCurly(c.inp); got != c.exp {
-				t.Fatalf("\nexp %d\ngot %d", c.exp, got)
+			exp := MustParseTerm(c).Value.(*TemplateString)
+			if l := len(exp.String()); l != exp.StringLength() {
+				t.Errorf("StringLength() = %d, len(String()) = %d", exp.StringLength(), l)
+			}
+
+			act, err := ParseTerm(exp.String())
+			if err != nil {
+				t.Fatalf("failed to parse %q: %v", exp.String(), err)
+			}
+
+			// String always prints the single-line form, so compare the parts only
+			if parts := act.Value.(*TemplateString).Parts; !slices.EqualFunc(exp.Parts, parts, func(a, b Node) bool {
+				return a.(interface{ String() string }).String() == b.(interface{ String() string }).String()
+			}) {
+				t.Fatalf("\nexp %v\ngot %v", exp.Parts, parts)
 			}
 		})
 	}

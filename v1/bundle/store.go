@@ -1264,12 +1264,11 @@ func applyPatches(ctx context.Context, store storage.Store, txn storage.Transact
 		case "upsert":
 			op = storage.AddOp
 
-			_, err := store.Read(ctx, txn, path[:len(path)-1])
+			exists, err := storage.Exists(ctx, store, txn, path[:len(path)-1])
 			if err != nil {
-				if !storage.IsNotFound(err) {
-					return err
-				}
-
+				return err
+			}
+			if !exists {
 				if err := storage.MakeDir(ctx, store, txn, path[:len(path)-1]); err != nil {
 					return err
 				}

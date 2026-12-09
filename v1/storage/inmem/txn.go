@@ -15,6 +15,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/storage"
 	"github.com/open-policy-agent/opa/v1/storage/internal/errors"
 	"github.com/open-policy-agent/opa/v1/storage/internal/ptr"
+	"github.com/open-policy-agent/opa/v1/util"
 )
 
 // transaction implements the low-level read/write operations on the in-memory
@@ -341,38 +342,19 @@ func (txn *transaction) isObject(path storage.Path) (exists bool, isObj bool, er
 			return isObjectNode(pointer(upd.Value(), path[len(upd.Path()):]))
 		}
 
-		// A child of this path has been written, so this path is an object.
+		// A child of this path has been written, so this path exists. Array
+		// elements are only written through integer segments, so any other
+		// segment means this path is an object. Otherwise, as updates never
+		// overlap, the base data holds its type.
 		if upd.Path().HasPrefix(path) {
-			return true, true, nil
+			if _, ok := util.Atoi(upd.Path()[len(path)]); !ok {
+				return true, true, nil
+			}
+			break
 		}
 	}
 
 	return isObjectNode(pointer(txn.db.data, path))
-}
-
-// nonEmpty reports whether path collides with stored data. The path collides
-// when a value exists at the path itself, or when a proper prefix exists and
-// is not an object.
-func (txn *transaction) nonEmpty(path []string) (bool, error) {
-	s := storage.Path(path)
-	exists, _, err := txn.isObject(s)
-	if err != nil {
-		return false, err
-	}
-	if exists {
-		return true, nil
-	}
-	for i := len(s) - 1; i > 0; i-- {
-		exists, isObj, err := txn.isObject(s[:i])
-		if err != nil {
-			return false, err
-		}
-		if !exists {
-			continue
-		}
-		return !isObj, nil
-	}
-	return false, nil
 }
 
 func isObjectNode(node any, err error) (bool, bool, error) {

@@ -41,13 +41,6 @@ jobs:
         with:
           go-version-file: .go-version
           cache: false
-      - uses: jdx/mise-action@v5.3.0
-        with:
-          install: true
-          cache: false
-          mise_toml: |
-            [tools]
-            zig = "0.16.0"
 
       - name: Git Describe
         run: git describe --tags
@@ -56,8 +49,8 @@ jobs:
         run: make ci-build-windows ci-go-ci-build-linux ci-go-ci-build-linux-static
         timeout-minutes: 30
 
-      - name: Build Linux arm64
-        run: make ci-go-ci-build-linux ci-go-ci-build-linux-static
+      - name: Build Linux and Windows arm64
+        run: make ci-build-windows ci-go-ci-build-linux ci-go-ci-build-linux-static
         timeout-minutes: 30
         env:
           GOARCH: arm64

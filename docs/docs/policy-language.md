@@ -1028,6 +1028,10 @@ Any term, except the very first, in a rule head's reference can be a variable.
 These variables can be assigned within the rule, just as for any other partial
 rule, to dynamically construct a nested collection of objects.
 
+Functions are the exception: a function is called by its exact reference, so
+every term in a function's rule head reference must be a string, number,
+boolean, or `null`.
+
 ```json title="input.json"
 {
   "users": [

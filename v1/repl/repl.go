@@ -17,6 +17,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -892,7 +893,7 @@ func (r *REPL) unsetRule(ctx context.Context, ref ast.Ref) (bool, error) {
 
 	cpy := mod.Copy()
 	cpy.Rules = rules
-	err := r.recompile(ctx, cpy)
+	err := r.recompile(ctx, r.currentModuleID, cpy)
 	if err != nil {
 		return false, err
 	}
@@ -968,16 +969,16 @@ func (r *REPL) timerStop(msg string) {
 	}
 }
 
-func (r *REPL) recompile(ctx context.Context, cpy *ast.Module) error {
+func (r *REPL) recompile(ctx context.Context, moduleID string, cpy *ast.Module) error {
 	policies, err := r.loadModules(ctx, r.txn)
 	if err != nil {
 		return err
 	}
 
-	policies[r.currentModuleID] = cpy
+	policies[moduleID] = cpy
 
 	for id, mod := range r.modules {
-		if id != r.currentModuleID {
+		if id != moduleID {
 			policies[id] = mod
 		}
 	}
@@ -995,7 +996,7 @@ func (r *REPL) recompile(ctx context.Context, cpy *ast.Module) error {
 		return compiler.Errors
 	}
 
-	r.modules[r.currentModuleID] = cpy
+	r.modules[moduleID] = cpy
 	return nil
 }
 
@@ -1112,13 +1113,7 @@ func (r *REPL) evalBufferOne(ctx context.Context) error {
 
 	r.buffer = []string{}
 
-	for _, stmt := range stmts {
-		if err := r.evalStatement(ctx, stmt); err != nil {
-			return err
-		}
-	}
-
-	return nil
+	return r.evalStatements(ctx, stmts)
 }
 
 func (r *REPL) evalBufferMulti(ctx context.Context) error {
@@ -1143,9 +1138,175 @@ func (r *REPL) evalBufferMulti(ctx context.Context) error {
 		return err
 	}
 
-	for _, stmt := range stmts {
-		if err := r.evalStatement(ctx, stmt); err != nil {
-			return err
+	return r.evalStatements(ctx, stmts)
+}
+
+// evalStatements evaluates a parsed sequence of statements. Consecutive
+// package/import/rule statements targeting the same module are compiled
+// together as a unit so pasted multi-rule policies can reference rules defined
+// later in the same block (issue #8896).
+func (r *REPL) evalStatements(ctx context.Context, stmts []ast.Statement) error {
+	if len(stmts) <= 1 {
+		for _, stmt := range stmts {
+			if err := r.evalStatement(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	for i := 0; i < len(stmts); {
+		j, pkg, imports, rules := collectModuleBatch(stmts, i)
+
+		if len(rules) >= 2 || (len(rules) == 1 && (pkg != nil || len(imports) > 0)) {
+			if err := r.compileModuleBatch(ctx, pkg, imports, rules); err != nil {
+				return err
+			}
+			i = j
+			continue
+		}
+
+		if j == i {
+			if err := r.evalStatement(ctx, stmts[i]); err != nil {
+				return err
+			}
+			i++
+			continue
+		}
+
+		for _, stmt := range stmts[i:j] {
+			if err := r.evalStatement(ctx, stmt); err != nil {
+				return err
+			}
+		}
+		i = j
+	}
+
+	return nil
+}
+
+func collectModuleBatch(stmts []ast.Statement, start int) (
+	end int,
+	pkg *ast.Package,
+	imports []*ast.Import,
+	rules []*ast.Rule,
+) {
+	for j := start; j < len(stmts); j++ {
+		switch stmt := stmts[j].(type) {
+		case *ast.Package:
+			if pkg != nil || len(imports) > 0 || len(rules) > 0 {
+				return j, pkg, imports, rules
+			}
+			pkg = stmt
+		case *ast.Import:
+			imports = append(imports, stmt)
+		case *ast.Rule:
+			rules = append(rules, stmt)
+		case ast.Body:
+			// Only `:=` is unambiguous: `=` may be a query against an existing rule.
+			if len(stmt) != 1 || !stmt[0].IsAssignment() || len(stmt[0].Operands()) != 2 {
+				return j, pkg, imports, rules
+			}
+			rule, err := parseBodyAsRule(nil, stmt[0])
+			if err != nil || rule == nil {
+				return j, pkg, imports, rules
+			}
+			rules = append(rules, rule)
+		default:
+			return j, pkg, imports, rules
+		}
+	}
+
+	return len(stmts), pkg, imports, rules
+}
+
+func (r *REPL) compileModuleBatch(ctx context.Context, pkg *ast.Package, imports []*ast.Import, rules []*ast.Rule) error {
+	if r.regoVersion == ast.RegoV1 || r.regoVersion == ast.RegoV2 {
+		for _, rule := range rules {
+			if errs := ast.CheckRegoV1(rule); errs != nil {
+				return errs
+			}
+		}
+	}
+
+	r.timerStart(metrics.RegoModuleCompile)
+	defer r.timerStop(metrics.RegoModuleCompile)
+
+	var (
+		targetID  string
+		targetPkg *ast.Package
+	)
+
+	switch {
+	case pkg != nil:
+		targetID = pkg.Path.String()
+		targetPkg = pkg
+	case r.currentModuleID != "":
+		targetID = r.currentModuleID
+	default:
+		targetPkg = defaultPackage()
+		targetID = targetPkg.Path.String()
+	}
+
+	var cpy *ast.Module
+	if existing, ok := r.modules[targetID]; ok {
+		cpy = existing.Copy()
+	} else {
+		cpy = &ast.Module{Package: targetPkg.Copy()}
+		cpy.SetRegoVersionSpan(ast.RegoVersionSpanOf(r.regoVersion))
+	}
+
+	for _, imp := range imports {
+		if !slices.ContainsFunc(cpy.Imports, func(other *ast.Import) bool {
+			return other.Equal(imp)
+		}) {
+			cpy.Imports = append(cpy.Imports, imp.Copy())
+		}
+	}
+
+	// Only replace pre-existing rules when a rule in the batch uses `:=`; rules
+	// within the same batch stay together (e.g. `default allow := false` with
+	// `allow := true if ...`) and any intra-batch conflict is reported by the
+	// compiler.
+	existingRules := cpy.Rules
+	unset := make([]bool, len(rules))
+	newRules := make([]*ast.Rule, len(rules))
+
+	for i, rule := range rules {
+		if rule.Head.Assign {
+			filtered := existingRules[:0]
+			for _, prev := range existingRules {
+				if refsOverlap(prev.Head.Ref(), rule.Head.Ref()) {
+					unset[i] = true
+					continue
+				}
+				filtered = append(filtered, prev)
+			}
+			existingRules = filtered
+		}
+		ruleCopy := rule.Copy()
+		ast.WalkRules(ruleCopy, func(rr *ast.Rule) bool {
+			rr.Module = cpy
+			return false
+		})
+		newRules[i] = ruleCopy
+	}
+
+	cpy.Rules = append(existingRules, newRules...)
+
+	if err := r.recompile(ctx, targetID, cpy); err != nil {
+		return err
+	}
+
+	r.currentModuleID = targetID
+
+	if r.outputFormat != "json" {
+		for i, rule := range newRules {
+			msg := "defined"
+			if unset[i] {
+				msg = "re-defined"
+			}
+			fmt.Fprintf(r.output, "Rule '%v' %v in %v. Type 'show' to see rules.\n", rule.Head.Ref().String(), msg, cpy.Package)
 		}
 	}
 
@@ -1469,16 +1630,9 @@ func (r *REPL) interpretAsRule(ctx context.Context, compiler *ast.Compiler, body
 		return false, nil
 	}
 
-	rule, err := ast.ParseRuleFromExpr(r.getCurrentOrDefaultModule(), expr)
+	rule, err := parseBodyAsRule(r.getCurrentOrDefaultModule(), expr)
 	if rule == nil || err != nil {
 		return false, err
-	}
-
-	// Statements about a root document are queries, never rule definitions:
-	// "data.foo.bar = 1" asks if data.foo.bar is 1. The single-term case is
-	// excluded so that `input = {...}` keeps defining a rule.
-	if ref := rule.Head.Ref(); len(ref) > 1 && ast.RootDocumentNames.Contains(ref[0]) {
-		return false, nil
 	}
 
 	if err := r.compileRule(ctx, rule); err != nil {
@@ -1486,6 +1640,22 @@ func (r *REPL) interpretAsRule(ctx context.Context, compiler *ast.Compiler, body
 	}
 
 	return true, nil
+}
+
+func parseBodyAsRule(mod *ast.Module, expr *ast.Expr) (*ast.Rule, error) {
+	rule, err := ast.ParseRuleFromExpr(mod, expr)
+	if rule == nil || err != nil {
+		return nil, err
+	}
+
+	// Statements about a root document are queries, never rule definitions:
+	// "data.foo.bar = 1" asks if data.foo.bar is 1. The single-term case is
+	// excluded so that `input = {...}` keeps defining a rule.
+	if ref := rule.Head.Ref(); len(ref) > 1 && ast.RootDocumentNames.Contains(ref[0]) {
+		return nil, nil
+	}
+
+	return rule, nil
 }
 
 func (r *REPL) getPrompt() string {

@@ -255,9 +255,16 @@ func VarCompare(a, b Var) int {
 	return 1
 }
 
+// TermValueCompare orders a nil term before any other, as Compare does: rule
+// heads leave Key or Value nil.
 func TermValueCompare(a, b *Term) int {
-	if a == b {
+	switch {
+	case a == b:
 		return 0
+	case a == nil:
+		return -1
+	case b == nil:
+		return 1
 	}
 	return a.Value.Compare(b.Value)
 }

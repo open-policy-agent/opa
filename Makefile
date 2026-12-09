@@ -86,8 +86,9 @@ release-dir:
 
 .PHONY: generate
 generate: wasm-lib-build
+# The tools (goversioninfo) run on the build host, not the target.
 ifeq ($(GOOS),windows)
-	cd build/tools && CGO_ENABLED=0 GOOS=linux go install tool
+	cd build/tools && CGO_ENABLED=0 GOOS=$$(go env GOHOSTOS) GOARCH=$$(go env GOHOSTARCH) go install tool
 endif
 	$(GO) generate
 
@@ -368,7 +369,7 @@ ci-build-darwin-arm64-static: ensure-release-dir
 
 .PHONY: ci-build-windows
 ci-build-windows: generate ensure-release-dir
-	@$(MAKE) build GOOS=windows CC="zig cc -target x86_64-windows-gnu -lunwind"
+	@$(MAKE) build GOOS=windows
 	mv opa_windows_$(GOARCH) $(RELEASE_DIR)/opa_windows_$(GOARCH).exe
 	cd $(RELEASE_DIR)/ && shasum -a 256 opa_windows_$(GOARCH).exe > opa_windows_$(GOARCH).exe.sha256
 	rm resource.syso

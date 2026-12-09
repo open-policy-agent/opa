@@ -4393,3 +4393,89 @@ func TestPartialEvalIndexedLookups(t *testing.T) {
 		})
 	}
 }
+
+func TestPartialDisableInliningRefHeadSetLeaf(t *testing.T) {
+	t.Parallel()
+
+	_, err := New(
+		Module("b.rego", `package b
+
+r["a"].f contains 1
+
+f(_) := {}
+
+r[k].f := f(1) if k := "a"`),
+		Query("x := data.b.r.a.f"),
+		Unknowns([]string{"input"}),
+		DisableInlining([]string{"data.b"}),
+	).Partial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPartialKeepsFunctionMocksInCompiledModule(t *testing.T) {
+	t.Parallel()
+
+	c := ast.MustCompileModules(map[string]string{"p.rego": `package p
+
+mock_count(_) := 100
+
+r := x if {
+	x := count([1]) with input.a as input.b with count as mock_count
+}`})
+
+	eval := func() any {
+		t.Helper()
+		rs, err := New(Compiler(c), Query("data.p.r"), Input(map[string]any{"b": 1})).Eval(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rs[0].Expressions[0].Value
+	}
+
+	before, module := eval(), c.Modules["p.rego"].String()
+	if _, err := New(Compiler(c), Query("data.p.r = y"), Unknowns([]string{"input"})).Partial(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if after := c.Modules["p.rego"].String(); after != module {
+		t.Errorf("partial evaluation changed the compiled module:\n%s\nto\n%s", module, after)
+	}
+	if after := eval(); fmt.Sprint(after) != fmt.Sprint(before) {
+		t.Errorf("partial evaluation changed a later evaluation: before %v, after %v", before, after)
+	}
+}
+
+func TestPartialDoesNotWriteSharedTerms(t *testing.T) {
+	c := ast.MustCompileModules(map[string]string{"authz.rego": `package authz
+
+# METADATA
+# title: Allow admins
+# custom:
+#   severity: high
+allow := rego.metadata.rule() if input.user.admin`})
+
+	var shared []*ast.Term
+	ast.WalkTerms(c.Modules["authz.rego"], func(term *ast.Term) bool {
+		switch term.Value.(type) {
+		case ast.Set, ast.Object:
+			shared = append(shared, term)
+		}
+		return false
+	})
+	before := make([]ast.Value, len(shared))
+	for i, term := range shared {
+		before[i] = term.Value
+	}
+
+	_, err := New(Compiler(c), Query(`x := data.authz.allow`), Unknowns([]string{"input"})).Partial(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i, term := range shared {
+		if term.Value != before[i] {
+			t.Errorf("partial evaluation replaced the value of module term %v", term)
+		}
+	}
+}

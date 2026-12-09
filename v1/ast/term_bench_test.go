@@ -1205,29 +1205,6 @@ func BenchmarkEscapeTemplateStringStringPart(b *testing.B) {
 	}
 }
 
-func BenchmarkCountUnescapedLeftCurly(b *testing.B) {
-	inputs := []string{
-		"",
-		"{",
-		"\\{",
-		"}{",
-		"no curly!!!",
-		"{unes{caped",
-		"{{{{{{{{{{",
-	}
-	repeat := 100
-
-	for _, input := range inputs {
-		b.Run(fmt.Sprintf("%s * %d", input, repeat), func(b *testing.B) {
-			s := strings.Repeat(input, repeat)
-			for b.Loop() {
-				// expected output covered in test already
-				_ = countUnescapedLeftCurly(s)
-			}
-		})
-	}
-}
-
 // 142.7 ns/op      96 B/op       8 allocs/op // original
 // 92.95 ns/op      32 B/op       1 allocs/op // using TextAppender, prealloc len, and ByteSliceToString
 func BenchmarkTemplateStringToString(b *testing.B) {
@@ -1291,5 +1268,21 @@ func BenchmarkNumberInt64Fail(b *testing.B) {
 		if _, ok := num.Int64(); ok {
 			b.Fatal("expected failure")
 		}
+	}
+}
+
+func BenchmarkArraySorted(b *testing.B) {
+	for _, n := range []int{10, 100, 1000, 10000} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			elems := make([]*Term, n)
+			for i := range n {
+				elems[i] = StringTerm(strconv.Itoa((i * 7919) % n))
+			}
+			arr := NewArray(elems...)
+
+			for b.Loop() {
+				_ = arr.Sorted()
+			}
+		})
 	}
 }
