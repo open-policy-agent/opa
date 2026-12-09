@@ -2293,6 +2293,7 @@ func (c *Compiler) checkTypes() {
 		WithRequiredCapabilities(c.Required).
 		WithVarRewriter(rewriteRefErrVars(c.localvargen.subjects, c.RewrittenVars)).
 		WithDependentsResolver(c.dependentRuleRefs).
+		WithDependenciesResolver(c.ruleDependencies).
 		WithReplacedRules(c.replacedRules).
 		WithAllowUndefinedFunctionCalls(c.allowUndefinedFuncCalls)
 	var as *AnnotationSet
@@ -2355,6 +2356,38 @@ func (c *Compiler) dependentRuleRefs(ref Ref) []Ref {
 	}
 
 	return refs
+}
+
+// ruleDependencies returns the rules that ref could refer to, together with the
+// rules that they transitively depend on.
+func (c *Compiler) ruleDependencies(ref Ref) []*Rule {
+	if c.Graph == nil {
+		return nil
+	}
+
+	var rules []*Rule
+	visited := map[*Rule]struct{}{}
+
+	var visit func(*Rule)
+	visit = func(rule *Rule) {
+		if _, ok := visited[rule]; ok {
+			return
+		}
+		visited[rule] = struct{}{}
+		rules = append(rules, rule)
+		for dependency := range c.Graph.Dependencies(rule) {
+			visit(dependency.(*Rule))
+		}
+	}
+
+	for _, rule := range c.GetRulesDynamicWithOpts(ref, RulesOptions{IncludeHiddenModules: true}) {
+		// Else clauses are rules of their own.
+		for r := rule; r != nil; r = r.Else {
+			visit(r)
+		}
+	}
+
+	return rules
 }
 
 func (c *Compiler) checkUnsafeBuiltins() {
