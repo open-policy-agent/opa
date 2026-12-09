@@ -51,6 +51,21 @@ See [How a lookup works](https://www.openpolicyagent.org/docs/policy-performance
 
 Authored by @srenatus
 
+## 1.23.1
+
+This release builds the OPA binary artifacts with the latest version of
+Go (v1.27.5), and bumps the github.com/klauspost/compress dependency to
+v1.20.5.
+
+See: https://groups.google.com/g/golang-announce/c/m-SiZ8ZdQyI
+
+It is otherwise the same code as v1.23.0.
+
+### Miscellaneous
+
+- Dependency updates; notably:
+  - build(deps): Bump github.com/klauspost/compress from 1.20.4 to 1.20.5
+
 ## 1.23.0
 
 This release contains a mix of new features, performance improvements and bug fixes. Notably:
