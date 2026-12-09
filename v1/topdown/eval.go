@@ -107,6 +107,7 @@ type eval struct {
 	external                    *resolverTrie
 	externalTreeStack           *externalTreeStack
 	targetStack                 *refStack
+	inputMocked                 bool // a with sets a part of input that is not unknown; mocks of unknown parts stay on the saved call
 	traceLastLocation           *ast.Location
 	instr                       *Instrumentation
 	builtins                    map[string]*Builtin
@@ -913,41 +914,51 @@ func (e *eval) evalWith(iter evalIterator) error {
 		})
 	}
 
-	oldInput, oldData, pushedFrame := e.evalWithPush(input, data, functionMocks, targets, disable)
+	saved := e.evalWithPush(input, data, functionMocks, targets, disable)
 
 	err = e.evalStep(func(e *eval) error {
-		e.evalWithPop(oldInput, oldData, pushedFrame)
+		e.evalWithPop(saved)
 		err := e.next(iter)
-		oldInput, oldData, pushedFrame = e.evalWithPush(input, data, functionMocks, targets, disable)
+		saved = e.evalWithPush(input, data, functionMocks, targets, disable)
 		return err
 	}, false)
 	err = e.withStackTrace(err)
 
-	e.evalWithPop(oldInput, oldData, pushedFrame)
+	e.evalWithPop(saved)
 
 	return err
 }
 
-func (e *eval) evalWithPush(input, data *ast.Term, functionMocks [][2]*ast.Term, targets, disable []ast.Ref) (*ast.Term, *ast.Term, bool) {
-	var oldInput *ast.Term
-	var pushedFrame bool
+// withSaved is the state evalWithPush replaces and evalWithPop restores.
+type withSaved struct {
+	input, data *ast.Term
+	pushedFrame bool
+	inputMocked bool
+}
+
+func (e *eval) evalWithPush(input, data *ast.Term, functionMocks [][2]*ast.Term, targets, disable []ast.Ref) withSaved {
+	saved := withSaved{inputMocked: e.inputMocked}
 
 	if input != nil {
-		oldInput = e.input
+		saved.input = e.input
 		e.input = input
 
 		// When input changes, push a new frame for external tree caching
 		if e.externalTreeStack != nil {
 			e.externalTreeStack.PushFrame()
-			pushedFrame = true
+			saved.pushedFrame = true
 		}
 	}
 
-	var oldData *ast.Term
-
 	if data != nil {
-		oldData = e.data
+		saved.data = e.data
 		e.data = data
+	}
+
+	if e.saveSet != nil && !e.inputMocked {
+		e.inputMocked = slices.ContainsFunc(targets, func(t ast.Ref) bool {
+			return t.HasPrefix(ast.InputRootRef) && !e.unknownCovers(t)
+		})
 	}
 
 	e.comprehensionCache = util.Or(e.comprehensionCache, newComprehensionCache)
@@ -961,10 +972,10 @@ func (e *eval) evalWithPush(input, data *ast.Term, functionMocks [][2]*ast.Term,
 	e.functionMocks = util.Or(e.functionMocks, newFunctionMocksStack)
 	e.functionMocks.PutPairs(functionMocks)
 
-	return oldInput, oldData, pushedFrame
+	return saved
 }
 
-func (e *eval) evalWithPop(input, data *ast.Term, popFrame bool) {
+func (e *eval) evalWithPop(saved withSaved) {
 	// NOTE(ae) no nil checks here as we assume evalWithPush always called first
 	e.inliningControl.PopDisable()
 	e.targetStack.Pop()
@@ -973,12 +984,13 @@ func (e *eval) evalWithPop(input, data *ast.Term, popFrame bool) {
 	e.functionMocks.PopPairs()
 
 	// When input is restored, pop the external tree frame
-	if popFrame {
+	if saved.pushedFrame {
 		e.externalTreeStack.PopFrame()
 	}
 
-	e.data = data
-	e.input = input
+	e.data = saved.data
+	e.input = saved.input
+	e.inputMocked = saved.inputMocked
 }
 
 func (e *eval) setupAndEvalNotPartial(iter evalIterator) error {
@@ -5446,11 +5458,34 @@ func (e *eval) comprehensionIndex(term *ast.Term) *ast.ComprehensionIndex {
 	return e.compiler.ComprehensionIndex(term)
 }
 
-func (e *eval) namespaceRef(ref ast.Ref) ast.Ref {
-	if e.skipSaveNamespace {
-		return ref.CopyNonGround()
+// unknownCovers reports whether ref is inside an unknown.
+func (e *eval) unknownCovers(ref ast.Ref) bool {
+	for el := e.saveSet.l.Front(); el != nil; el = el.Next() {
+		if slices.ContainsFunc(el.Value.(*saveSetElem).refs, ref.HasPrefix) {
+			return true
+		}
 	}
-	return ref.Insert(e.saveNamespace, 1)
+	return false
+}
+
+// Support rules generated under mocks have them baked in, so they get a namespace
+// per set of mocks, apart from the unmocked rule.
+func (e *eval) namespaceRef(ref ast.Ref) ast.Ref {
+	mocks := mockContext{funcs: e.functionMocks.merged(), data: e.data}
+	if e.inputMocked {
+		mocks.input = e.input
+	}
+	if mocks.funcs == nil && mocks.data == nil && mocks.input == nil {
+		if e.skipSaveNamespace {
+			return ref.CopyNonGround()
+		}
+		return ref.Insert(e.saveNamespace, 1)
+	}
+	name := func(id int) *ast.Term { return ast.StringTerm("__mocks" + strconv.Itoa(id) + "__") }
+	id := e.saveSupport.mockID(mocks, func(id int) bool {
+		return e.compiler.RuleTree.Find(ast.Ref{ast.DefaultRootDocument, e.saveNamespace, name(id)}) != nil
+	})
+	return ref.Insert(e.saveNamespace, 1).Insert(name(id), 2)
 }
 
 type savePair struct {

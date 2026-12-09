@@ -386,6 +386,58 @@ func (e saveStackElem) Plug(caller *bindings) *ast.Expr {
 // soon as each one finishes.
 type saveSupport struct {
 	modules map[string]*ast.Module
+	mocks   []mockNamespace
+}
+
+type mockNamespace struct {
+	ctx mockContext
+	id  int
+}
+
+// mockContext is the set of mocks in effect when a support rule is generated.
+type mockContext struct {
+	funcs map[string]*ast.Term
+	data  *ast.Term
+	input *ast.Term
+}
+
+func (c mockContext) equal(o mockContext) bool {
+	if len(c.funcs) != len(o.funcs) || (c.data == nil) != (o.data == nil) || (c.input == nil) != (o.input == nil) {
+		return false
+	}
+	for k, v := range c.funcs {
+		if ov, ok := o.funcs[k]; !ok || v.Value.Compare(ov.Value) != 0 {
+			return false
+		}
+	}
+	if c.input != nil && c.input.Value.Compare(o.input.Value) != 0 {
+		return false
+	}
+	return c.data == o.data || c.data == nil || c.data.Value.Compare(o.data.Value) == 0
+}
+
+func (s *saveSupport) mockID(c mockContext, taken func(int) bool) int {
+	for _, m := range s.mocks {
+		if m.ctx.equal(c) {
+			return m.id
+		}
+	}
+	id := s.nextMockID(taken)
+	s.mocks = append(s.mocks, mockNamespace{ctx: c, id: id})
+	return id
+}
+
+// nextMockID skips numbers that have rules already: opa build -O compiles each
+// entrypoint with the earlier ones' output, and each run counts from 1.
+func (s *saveSupport) nextMockID(taken func(int) bool) int {
+	id := 1
+	if n := len(s.mocks); n > 0 {
+		id = s.mocks[n-1].id + 1
+	}
+	for taken(id) {
+		id++
+	}
+	return id
 }
 
 func newSaveSupport() *saveSupport {
