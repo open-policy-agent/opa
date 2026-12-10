@@ -1683,7 +1683,7 @@ func (w *writer) writeFunctionCall(expr *ast.Expr, comments []*ast.Comment) ([]*
 	var err error
 	switch numCallArgs {
 	case numDeclArgs: // Print infix where result is unassigned (e.g., x != y)
-		writeOperand := w.writeRelationOperand
+		writeOperand := w.infixOperandWriter(bi)
 		if operator == ast.Assign.Name {
 			writeOperand = w.writeTerm
 		}
@@ -1704,12 +1704,13 @@ func (w *writer) writeFunctionCall(expr *ast.Expr, comments []*ast.Comment) ([]*
 			return nil, err
 		}
 		w.write(" " + ast.Equality.Infix + " ")
-		comments, err = w.writeRelationOperand(terms[1], comments)
+		writeOperand := w.infixOperandWriter(bi)
+		comments, err = writeOperand(terms[1], comments)
 		if err != nil {
 			return nil, err
 		}
 		w.write(" " + bi.Infix + " ")
-		comments, err = w.writeRelationOperand(terms[2], comments)
+		comments, err = writeOperand(terms[2], comments)
 		if err != nil {
 			return nil, err
 		}
@@ -1789,14 +1790,36 @@ func (w *writer) writeTerm(term *ast.Term, comments []*ast.Comment) ([]*ast.Comm
 // precedence than relations, so either kind of operand needs parentheses.
 func (w *writer) writeRelationOperand(term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
 	if call, ok := term.Value.(ast.Call); ok {
-		if bi, found := ast.BuiltinMap[call[0].String()]; found {
-			switch bi.Infix {
-			case "==", "!=", "<", ">", "<=", ">=", "in":
-				return w.writeTermWithParens(true, term, comments)
-			}
+		if bi, found := ast.BuiltinMap[call[0].String()]; found && isRelationInfix(bi.Infix) {
+			return w.writeTermWithParens(true, term, comments)
 		}
 	}
 	return w.writeTerm(term, comments)
+}
+
+// isRelationInfix reports whether infix is a comparison or membership operator.
+func isRelationInfix(infix string) bool {
+	switch infix {
+	case "==", "!=", "<", ">", "<=", ">=", "in":
+		return true
+	}
+	return false
+}
+
+// infixOperandWriter returns the writer for the operands of an expression-level
+// infix call. Operands of arithmetic and set operators keep parentheses around
+// nested calls, like writeCall does, since dropping them can change precedence:
+// `(1 + 2) * 3` must not become `1 + 2 * 3`.
+func (w *writer) infixOperandWriter(bi *ast.Builtin) func(*ast.Term, []*ast.Comment) ([]*ast.Comment, error) {
+	if bi.Infix == ast.Equality.Infix || isRelationInfix(bi.Infix) {
+		return w.writeRelationOperand
+	}
+	return w.writeCallOperand
+}
+
+// writeCallOperand writes term, with parentheses if it is a call.
+func (w *writer) writeCallOperand(term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
+	return w.writeTermWithParens(true, term, comments)
 }
 
 func (w *writer) writeTermWithParens(parens bool, term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
