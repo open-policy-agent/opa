@@ -26,6 +26,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/format"
 	"github.com/open-policy-agent/opa/v1/ir"
 	"github.com/open-policy-agent/opa/v1/loader"
+	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/util"
 	"github.com/open-policy-agent/opa/v1/util/test"
 )
@@ -4618,4 +4619,95 @@ func TestPruneAnnotationsAndCommentsWithoutLocations(t *testing.T) {
 	if len(comments) != len(mod.Comments) {
 		t.Errorf("comments: %v", comments)
 	}
+}
+
+func TestCompilerOptimizationSupportPerEntrypoint(t *testing.T) {
+	tests := []struct {
+		note        string
+		files       map[string]string
+		inputs      []string
+		rules       []string
+		entrypoints [][]string
+	}{
+		{
+			note: "negation support rules",
+			files: map[string]string{
+				"test.rego": `
+					package test
+
+					p if { not q }
+					s if { not r }
+
+					q if input.x == 1
+					q if input.x == 2
+
+					r if input.y == 1
+					r if input.y == 2
+				`,
+			},
+			inputs:      []string{`{"x": 1, "y": 5}`, `{"x": 5, "y": 1}`, `{"x": 5, "y": 5}`},
+			rules:       []string{"p", "s"},
+			entrypoints: [][]string{{"test/p", "test/s"}, {"test/s", "test/p"}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			query := func(t *testing.T, opts ...func(*rego.Rego)) map[string]bool {
+				t.Helper()
+				got := map[string]bool{}
+				for _, in := range tc.inputs {
+					for _, rule := range tc.rules {
+						rs, err := rego.New(append(opts,
+							rego.Query("data.test."+rule),
+							rego.Input(util.MustUnmarshalJSON([]byte(in))),
+						)...).Eval(t.Context())
+						if err != nil {
+							t.Fatal(err)
+						}
+						got[in+" "+rule] = rs.Allowed()
+					}
+				}
+				return got
+			}
+
+			for _, level := range []int{1, 2} {
+				for _, eps := range tc.entrypoints {
+					test.WithTempFS(tc.files, func(root string) {
+						compiler := New().
+							WithRegoVersion(ast.RegoV1).
+							WithPaths(root).
+							WithOptimizationLevel(level).
+							WithEntrypoints(eps...)
+						if err := compiler.Build(t.Context()); err != nil {
+							t.Fatal(err)
+						}
+
+						want := query(t, rego.Load([]string{root}, nil))
+						got := query(t, rego.ParsedBundle("optimized", compiler.Bundle()))
+						for k, w := range want {
+							if got[k] != w {
+								t.Errorf("%v (-O=%d, entrypoints %v): optimized %v, unoptimized %v", k, level, eps, got[k], w)
+							}
+						}
+					})
+				}
+			}
+		})
+	}
+}
+
+// Compiling the rule sets is what checks the policies then.
+func TestCompilerBuildCompiledRulesChecks(t *testing.T) {
+	files := map[string]string{
+		".manifest":  `{"compiled": true}`,
+		"authz.rego": "package authz\n\nallow if input.x == 1\n\nbad if count(1)\n",
+	}
+	test.WithTempFS(files, func(root string) {
+		err := New().WithRegoVersion(ast.RegoV1).WithPaths(root).WithAsBundle(true).
+			WithOutput(bytes.NewBuffer(nil)).Build(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "rego_type_error") {
+			t.Fatalf("expected a type error, got %v", err)
+		}
+	})
 }

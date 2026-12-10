@@ -1076,9 +1076,14 @@ func (e *eval) evalNotPartial(expr *ast.Expr, unNegateFn unNegateFn, complementF
 }
 
 func (e *eval) evalNotPartialSupport(negationID uint64, expr *ast.Expr, supportTermsFn supportTermsFn, unknowns ast.VarSet, queries []ast.Body, iter evalIterator) error {
-	// Prepare support rule head.
+	// Prepare support rule head. Query IDs restart in every partial evaluation, so
+	// skip names that earlier ones (compiled in, as with opa build -O) already use.
 	supportName := fmt.Sprintf("__not%d_%d_%d__", e.queryID, e.index, negationID)
 	term := ast.RefTerm(ast.DefaultRootDocument, e.saveNamespace, ast.StringTerm(supportName))
+	for i := 1; e.compiler.RuleTree.Find(term.Value.(ast.Ref)) != nil; i++ {
+		supportName = fmt.Sprintf("__not%d_%d_%d_%d__", e.queryID, e.index, negationID, i)
+		term = ast.RefTerm(ast.DefaultRootDocument, e.saveNamespace, ast.StringTerm(supportName))
+	}
 	path := term.Value.(ast.Ref)
 	head := ast.NewHead(ast.Var(supportName), nil, ast.BooleanTerm(true))
 
