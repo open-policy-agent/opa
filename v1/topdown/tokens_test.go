@@ -995,6 +995,23 @@ func TestBuiltinJWTDecodeVerify_TokenCache(t *testing.T) {
 			}
 		})
 
+		t.Run("non-string iss claim", func(t *testing.T) {
+			// A non-string iss claim cannot match the constraint, and must
+			// not panic on the type assertion.
+			jwt := createJwtT(t, `{"i": "foo", "iss": 1}`)
+			jwtTerm := ast.NewTerm(ast.String(jwt))
+
+			constraints := ast.ObjectTerm(
+				ast.Item(ast.InternedTerm("cert"), ast.StringTerm(keys)),
+				ast.Item(ast.InternedTerm("iss"), ast.InternedTerm("foo")),
+			)
+
+			bctx := BuiltinContext{Context: ctx, Time: ast.NumberTerm(int64ToJSONNumber(time.Now().UnixNano()))}
+			if err := builtinJWTDecodeVerify(bctx, []*ast.Term{jwtTerm, constraints}, expectVerified(t, false)); err != nil {
+				t.Fatalf("unexpected error: %q", err)
+			}
+		})
+
 		t.Run("nbf constraint check", func(t *testing.T) {
 			now := time.Second * 0
 
@@ -1386,5 +1403,70 @@ func TestBuiltinJWTDecodeVerify(t *testing.T) {
 				t.Fatal("expected token to be successfully verified")
 			}
 		})
+	}
+}
+
+func TestBuiltinJWTDecodeNonStringCty(t *testing.T) {
+	t.Parallel()
+
+	token := strings.Join([]string{
+		base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","cty":1}`)),
+		base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"x"}`)),
+		base64.RawURLEncoding.EncodeToString([]byte(`sig`)),
+	}, ".")
+
+	var got *ast.Term
+	err := builtinJWTDecode(BuiltinContext{}, []*ast.Term{ast.StringTerm(token)}, func(term *ast.Term) error {
+		got = term
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	arr, ok := got.Value.(*ast.Array)
+	if !ok {
+		t.Fatalf("expected an array, got %T", got.Value)
+	}
+	if arr.Len() != 3 {
+		t.Fatalf("expected 3 elements, got %d", arr.Len())
+	}
+	if payload := arr.Get(ast.InternedTerm(1)); payload == nil {
+		t.Fatal("expected the payload to decode")
+	} else if _, ok := payload.Value.(ast.Object); !ok {
+		t.Fatalf("expected the payload to be an object, got %T", payload.Value)
+	}
+}
+
+func TestBuiltinJWTDecodeNestedCtyStillRecurses(t *testing.T) {
+	t.Parallel()
+
+	inner := strings.Join([]string{
+		base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256"}`)),
+		base64.RawURLEncoding.EncodeToString([]byte(`{"sub":"x"}`)),
+		base64.RawURLEncoding.EncodeToString([]byte(`sig`)),
+	}, ".")
+	quoted, err := json.Marshal(inner)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	outer := strings.Join([]string{
+		base64.RawURLEncoding.EncodeToString([]byte(`{"alg":"HS256","cty":"JWT"}`)),
+		base64.RawURLEncoding.EncodeToString(quoted),
+		base64.RawURLEncoding.EncodeToString([]byte(`sig`)),
+	}, ".")
+
+	var got *ast.Term
+	if err := builtinJWTDecode(BuiltinContext{}, []*ast.Term{ast.StringTerm(outer)}, func(term *ast.Term) error {
+		got = term
+		return nil
+	}); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	arr, ok := got.Value.(*ast.Array)
+	if !ok || arr.Len() != 3 {
+		t.Fatalf("expected the nested token to decode to 3 elements, got %v", got)
 	}
 }
