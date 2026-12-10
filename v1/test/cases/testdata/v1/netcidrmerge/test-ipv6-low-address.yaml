@@ -1,0 +1,50 @@
+---
+cases:
+  - note: netcidrmerge/cidr ipv6 low address, same twice
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::1/128", "::1/128"], x)
+        }
+    want_result:
+      - x:
+          - ::1/128
+  - note: netcidrmerge/cidr ipv6 low address, adjacent pair
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::2/128", "::3/128"], x)
+        }
+    want_result:
+      - x:
+          - ::2/127
+  - note: netcidrmerge/cidr ipv6 nat64 prefix, same twice
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["64:ff9b::/96", "64:ff9b::/96"], x)
+        }
+    want_result:
+      - x:
+          - 64:ff9b::/96
+  - note: netcidrmerge/cidr ipv6 nat64 prefix, two halves
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["64:ff9b::/97", "64:ff9b::8000:0/97"], x)
+        }
+    want_result:
+      - x:
+          - 64:ff9b::/96

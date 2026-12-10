@@ -155,14 +155,12 @@ func createSpanningCIDR(firstIP, lastIP *net.IP) net.IPNet {
 	highest := *lastIP
 
 	var isIPv4 bool
-	var spanningMaskSize, bitLen, byteLen int
+	var spanningMaskSize, bitLen int
 	if lowest.To4() != nil {
 		isIPv4 = true
 		bitLen = ipv4BitLen
-		byteLen = net.IPv4len
 	} else {
 		bitLen = ipv6BitLen
-		byteLen = net.IPv6len
 	}
 
 	if isIPv4 {
@@ -189,17 +187,14 @@ func createSpanningCIDR(firstIP, lastIP *net.IP) net.IPNet {
 		highestBig = highestBig.And(highestBig, mask)
 	}
 
-	// If ipv4, need to append 0s because math.Big gets rid of preceding zeroes.
-	if isIPv4 {
-		highest = append(ipv4LeadingZeroes, highestBig.Bytes()...)
-	} else {
-		highest = highestBig.Bytes()
-	}
-
-	// Int does not store leading zeroes.
-	if len(highest) == 0 {
-		highest = make([]byte, byteLen)
-	}
+	// big.Int drops leading zero bytes, so restore the address to its
+	// full length. FillBytes pads with leading zeros (and zero-fills an
+	// all-zero address). Size by the input length: IPv4-mapped IPv6
+	// inputs are 16 bytes (the value needs all 16, so a 4-byte buffer
+	// would panic), while plain IPv4 inputs are 4 bytes (the previous
+	// IPv4 path prepended 10 zero bytes, yielding a 14-byte address).
+	// Preserving the input length keeps both forms byte-identical.
+	highest = highestBig.FillBytes(make([]byte, len(*firstIP)))
 
 	newNet := net.IPNet{IP: highest, Mask: net.CIDRMask(spanningMaskSize, bitLen)}
 	return newNet
