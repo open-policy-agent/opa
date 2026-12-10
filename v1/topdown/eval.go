@@ -4003,7 +4003,7 @@ func getNestedObject(ref ast.Ref, rootObj *ast.Object, b *bindings, leaves leafO
 		key := b.Plug(term)
 		if child := (*current).Get(key); child != nil {
 			val, ok := child.Value.(ast.Object)
-			if _, leaf := leaves[child]; !ok || leaf {
+			if !ok || leaves.isLeafObject(child) {
 				return nil, objectDocKeyConflictErr(l)
 			}
 			current = &val
@@ -4017,18 +4017,44 @@ func getNestedObject(ref ast.Ref, rootObj *ast.Object, b *bindings, leaves leafO
 	return current, nil
 }
 
-// leafObjects holds the object values rules which wrote into a partial object,
-// so that a rule writing to a child path conflicts and prevents writes.
-type leafObjects map[*ast.Term]struct{}
+// leafObjects tracks the leaf values rule contributions merge into while a
+// partial object is being built in one evaluation loop.
+type leafObjects struct {
+	// objs holds the object leaves single-value rules wrote, so that a rule
+	// writing to a child path conflicts and is prevented.
+	objs map[*ast.Term]struct{}
+	// sets holds the set leaves this loop created or copied, and therefore
+	// owns. A later contribution to such a leaf may mutate it in place. Any
+	// other set found at a leaf is shared (a compiled rule-head literal or an
+	// interned empty) and must be copied before we mutate it.
+	sets map[*ast.Term]struct{}
+}
 
-func (l *leafObjects) add(t *ast.Term) {
+func (l *leafObjects) addObject(t *ast.Term) {
 	if _, ok := t.Value.(ast.Object); !ok {
 		return
 	}
-	if *l == nil {
-		*l = make(leafObjects)
+	if l.objs == nil {
+		l.objs = make(map[*ast.Term]struct{})
 	}
-	(*l)[t] = struct{}{}
+	l.objs[t] = struct{}{}
+}
+
+func (l *leafObjects) isLeafObject(t *ast.Term) bool {
+	_, ok := l.objs[t]
+	return ok
+}
+
+func (l *leafObjects) addOwnedSet(t *ast.Term) {
+	if l.sets == nil {
+		l.sets = make(map[*ast.Term]struct{})
+	}
+	l.sets[t] = struct{}{}
+}
+
+func (l *leafObjects) ownsSet(t *ast.Term) bool {
+	_, ok := l.sets[t]
+	return ok
 }
 
 func (e evalVirtualPartial) reduce(rule *ast.Rule, b *bindings, result *ast.Term, leaves *leafObjects) (*ast.Term, bool, error) {
@@ -4058,8 +4084,11 @@ func (e evalVirtualPartial) reduce(rule *ast.Rule, b *bindings, result *ast.Term
 		}
 
 		if kind := head.RuleKind(); kind == ast.SingleValue {
-			// We're inserting into an object
-			val := b.Plug(head.Value) // head.Value instance is shared between rule enumerations;but this is ok, as we don't allow rules to modify each others values.
+			// We're inserting into an object.
+			// head.Value is shared across rule enumerations. We never mutate it
+			// in place: a contains rule that extends a set leaf copies the set
+			// first, so this shared value stays intact.
+			val := b.Plug(head.Value)
 
 			if curr := (*leafObj).Get(leafKey); curr != nil {
 				if !curr.Equal(val) {
@@ -4068,20 +4097,36 @@ func (e evalVirtualPartial) reduce(rule *ast.Rule, b *bindings, result *ast.Term
 				exists = true
 			} else {
 				(*leafObj).Insert(leafKey, val)
-				leaves.add(val)
+				leaves.addObject(val)
 			}
 		} else {
 			// We're inserting into a set
 			var set *ast.Set
 			if leaf := (*leafObj).Get(leafKey); leaf != nil {
-				if s, ok := leaf.Value.(ast.Set); ok {
+				s, ok := leaf.Value.(ast.Set)
+				if !ok {
+					return nil, false, objectDocKeyConflictErr(head.Location)
+				}
+				if leaves.ownsSet(leaf) {
+					// We created this set earlier in this loop, so we may
+					// mutate it in place.
 					set = &s
 				} else {
-					return nil, false, objectDocKeyConflictErr(head.Location)
+					// The existing set is shared (a compiled rule-head literal
+					// or an interned empty). We copy it, take ownership of the
+					// copy, and mutate that so we never corrupt a value owned by
+					// another rule or the interning cache.
+					cpy := s.Copy()
+					owned := ast.NewTerm(cpy)
+					(*leafObj).Insert(leafKey, owned)
+					leaves.addOwnedSet(owned)
+					set = &cpy
 				}
 			} else {
 				s := ast.NewSet()
-				(*leafObj).Insert(leafKey, ast.NewTerm(s))
+				owned := ast.NewTerm(s)
+				(*leafObj).Insert(leafKey, owned)
+				leaves.addOwnedSet(owned)
 				set = &s
 			}
 
