@@ -3549,6 +3549,373 @@ func TestCheckWithModifiers(t *testing.T) {
 	}
 }
 
+func TestCheckWithTargetsAgainstSchemas(t *testing.T) {
+	tests := []struct {
+		note   string
+		module string
+		deps   []string // other modules, compiled with module
+		err    string
+		row    int
+	}{
+		{
+			note: "undefined input target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+test_r if {
+	r with input.foo as {}
+}`,
+			err: "rego_type_error: undefined ref: input.foo",
+			row: 9,
+		},
+		{
+			note: "undefined nested input target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object, properties: {a: {type: string}}, additionalProperties: false}}}
+package p
+
+r if input.params.a == "x"
+
+test_r if {
+	r with input.params.b as "x"
+}`,
+			err: "rego_type_error: undefined ref: input.params.b",
+			row: 9,
+		},
+		{
+			note: "defined input target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+test_r if {
+	r with input.params as {}
+}`,
+		},
+		{
+			note: "target below an open object",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params.x == 1
+
+test_r if {
+	r with input.params.x as 1
+}`,
+		},
+		{
+			note: "whole input replaced",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+test_r if {
+	r with input as {"foo": 1}
+}`,
+		},
+		{
+			note: "schema overridden for the rule",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}
+
+# METADATA
+# schemas:
+#   - input: {type: object}
+test_r if {
+	r with input.foo as {}
+}`,
+		},
+		{
+			note: "no schema",
+			module: `package p
+
+r if input.params == {}
+
+test_r if {
+	r with input.foo as {}
+}`,
+		},
+		{
+			note: "undefined data target",
+			module: `# METADATA
+# schemas:
+#   - data.cfg: {type: object, properties: {a: {type: string}}, additionalProperties: false}
+package p
+
+r if data.cfg.a == "x"
+
+test_r if {
+	r with data.cfg.b as "x"
+}`,
+			err: "rego_type_error: undefined ref: data.cfg.b",
+			row: 9,
+		},
+		{
+			note: "built-in function target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if time.now_ns() > 0
+
+test_r if {
+	r with time.now_ns as 1
+}`,
+		},
+		{
+			note: "function rule target",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+f(x) := x
+
+r if f(input.params) == {}
+
+test_r if {
+	r with data.p.f as {}
+}`,
+		},
+		{
+			note: "target defined for the called rule",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {positions: {type: array}}, additionalProperties: false}
+package caller
+
+import data.helper
+
+hits contains h if {
+	some pos in input.positions
+	h := helper.at with input.position as pos
+}`,
+			deps: []string{`package helper
+
+# METADATA
+# schemas:
+#   - input: {type: object, properties: {position: {type: number}}, additionalProperties: false}
+at := input.position + 1`},
+		},
+		{
+			note: "target defined for the called rule, expression split by the compiler",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {positions: {type: array}}, additionalProperties: false}
+package caller
+
+import data.helper
+
+any_near if {
+	count(helper.near) > 0 with input.position as 1
+}`,
+			deps: []string{`package helper
+
+# METADATA
+# schemas:
+#   - input: {type: object, properties: {position: {type: number}}, additionalProperties: false}
+near contains input.position + 1`},
+		},
+		{
+			note: "undefined target, tests in another package",
+			module: `package p_test
+
+test_r if {
+	data.p.r with input.foo as {}
+}`,
+			deps: []string{`# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}`},
+			err: "rego_type_error: undefined ref: input.foo",
+			row: 4,
+		},
+		{
+			note: "undefined target, expression split by the compiler",
+			module: `package p_test
+
+test_s if {
+	count(data.p.s) > 0 with input.foo as {}
+}`,
+			deps: []string{`# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+s contains 1 if input.params == {}`},
+			err: "rego_type_error: undefined ref: input.foo",
+			row: 4,
+		},
+		{
+			note: "undefined target in a comprehension",
+			module: `package p_test
+
+test_r if {
+	[x | x := data.p.r with input.foo as {}]
+}`,
+			deps: []string{`# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if input.params == {}`},
+			err: "rego_type_error: undefined ref: input.foo",
+			row: 4,
+		},
+		{
+			note: "target defined for a transitive dependency",
+			module: `package p_test
+
+test_allow if {
+	data.p.allow with input.user as "admin"
+}`,
+			deps: []string{`package p
+
+allow if data.lib.admin`, `# METADATA
+# schemas:
+#   - input: {type: object, properties: {user: {type: string}}, additionalProperties: false}
+package lib
+
+admin if input.user == "admin"`},
+		},
+		{
+			note: "undefined target for a transitive dependency",
+			module: `package p_test
+
+test_allow if {
+	data.p.allow with input.usr as "admin"
+}`,
+			deps: []string{`package p
+
+allow if data.lib.admin`, `# METADATA
+# schemas:
+#   - input: {type: object, properties: {user: {type: string}}, additionalProperties: false}
+package lib
+
+admin if input.user == "admin"`},
+			err: "rego_type_error: undefined ref: input.usr",
+			row: 4,
+		},
+		{
+			note: "target read by a dependency without a schema",
+			module: `package p_test
+
+test_r if {
+	data.p.r with input.name as "x"
+}`,
+			deps: []string{`# METADATA
+# schemas:
+#   - input: {type: object, properties: {params: {type: object}}}
+package p
+
+r if data.util.name == "x"`, `package util
+
+name := input.name`},
+		},
+		{
+			note: "target read by a function that replaces another",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {user: {type: string}}, additionalProperties: false}
+package p_test
+
+import data.mocks
+import data.p
+
+test_allow if {
+	p.allow with http.send as mocks.send with input.fixture as {"ok": true}
+}`,
+			deps: []string{`package mocks
+
+send(_) := {"body": input.fixture}`, `package p
+
+allow if http.send({"method": "get", "url": "https://example.com"}).body.ok`},
+		},
+		{
+			note: "undefined target with a function that replaces another",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {user: {type: string}}, additionalProperties: false}
+package p_test
+
+import data.mocks
+import data.p
+
+test_allow if {
+	p.allow with http.send as mocks.send with input.fixtur as {"ok": true}
+}`,
+			deps: []string{`package mocks
+
+send(_) := {"body": input.fixture}`, `package p
+
+allow if http.send({"method": "get", "url": "https://example.com"}).body.ok`},
+			err: "rego_type_error: undefined ref: input.fixtur",
+			row: 10,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			sources := map[string]string{"policy.rego": tc.module}
+			for i, dep := range tc.deps {
+				sources[fmt.Sprintf("dep%d.rego", i)] = dep
+			}
+
+			modules := make(map[string]*Module, len(sources))
+			for name, source := range sources {
+				module, err := ParseModuleWithOpts(name, source, ParserOptions{ProcessAnnotation: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				modules[name] = module
+			}
+
+			c := NewCompiler().WithUseTypeCheckAnnotations(true)
+			c.Compile(modules)
+
+			if tc.err == "" {
+				if c.Failed() {
+					t.Fatalf("expected no error, got %v", c.Errors)
+				}
+				return
+			}
+
+			if !c.Failed() {
+				t.Fatal("expected error, got none")
+			}
+			if len(c.Errors) != 1 {
+				t.Fatalf("expected one error, got %v", c.Errors)
+			}
+			if !strings.Contains(c.Errors.Error(), tc.err) {
+				t.Fatalf("expected error:\n\n%s\n\ngot:\n\n%s", tc.err, c.Errors.Error())
+			}
+			if loc := c.Errors[0].Location; loc.File != "policy.rego" || loc.Row != tc.row {
+				t.Fatalf("expected error on row %d of policy.rego, got %v", tc.row, loc)
+			}
+		})
+	}
+}
+
 func TestTypeCheckerEnvResolvesBuiltins(t *testing.T) {
 	env := newTypeChecker().Env(BuiltinMap)
 	for _, bi := range BuiltinMap {

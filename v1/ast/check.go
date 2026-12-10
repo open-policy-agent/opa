@@ -20,6 +20,10 @@ type varRewriter func(Ref) Ref
 // the document(s) at ref.
 type dependentsResolver func(Ref) []Ref
 
+// dependenciesResolver returns the rules that ref could refer to, together with
+// the rules that they (transitively) depend on.
+type dependenciesResolver func(Ref) []*Rule
+
 // typeChecker implements type checking on queries and rules. Errors are
 // accumulated on the typeChecker so that a single run can report multiple
 // issues.
@@ -34,6 +38,8 @@ type typeChecker struct {
 	allowUndefinedFuncs bool
 	schemaTypes         map[string]types.Type
 	dependentsResolver  dependentsResolver
+	dependencies        dependenciesResolver
+	withTargets         *withTargets
 	withTrees           map[string]*typeTreeNode
 	replacedRules       func() map[*Rule]struct{}
 	replaced            map[*Rule]struct{}
@@ -71,7 +77,7 @@ func (tc *typeChecker) copyForEnv() *typeChecker {
 }
 
 func (tc *typeChecker) copy() *typeChecker {
-	return newTypeChecker().
+	cpy := newTypeChecker().
 		WithVarRewriter(tc.varRewriter).
 		WithSchemaSet(tc.ss).
 		WithSchemaTypes(tc.schemaTypes).
@@ -80,7 +86,12 @@ func (tc *typeChecker) copy() *typeChecker {
 		WithAllowUndefinedFunctionCalls(tc.allowUndefinedFuncs).
 		WithBuiltins(tc.builtins).
 		WithDependentsResolver(tc.dependentsResolver).
+		WithDependenciesResolver(tc.dependencies).
 		WithRequiredCapabilities(tc.required)
+	// Closures are checked while CheckTypes runs, and need the rule
+	// environments it has recorded.
+	cpy.withTargets = tc.withTargets
+	return cpy
 }
 
 func (tc *typeChecker) WithRequiredCapabilities(c *Capabilities) *typeChecker {
@@ -140,6 +151,14 @@ func (tc *typeChecker) WithDependentsResolver(f dependentsResolver) *typeChecker
 	return tc
 }
 
+// WithDependenciesResolver sets the function used to look up the rules that an
+// expression with a with modifier depends on. CheckTypes checks the input and
+// data targets of the modifier against their schemas.
+func (tc *typeChecker) WithDependenciesResolver(f dependenciesResolver) *typeChecker {
+	tc.dependencies = f
+	return tc
+}
+
 func (tc *typeChecker) WithInputType(tpe types.Type) *typeChecker {
 	tc.input = tpe
 	return tc
@@ -181,11 +200,14 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 	vis := newRefChecker(env, tc.varRewriter)
 	gv := NewGenericVisitor(vis.Visit)
 
+	var withExprs []*Expr
 	for _, bexpr := range body {
 		WalkExprs(bexpr, func(expr *Expr) bool {
 			exprEnv, exprVis, exprGV := env, vis, gv
 
 			if len(expr.With) > 0 {
+				withExprs = append(withExprs, expr)
+
 				if withEnv := tc.withEnv(env, expr); withEnv != env {
 					exprEnv = withEnv
 					exprVis = newRefChecker(withEnv, tc.varRewriter)
@@ -217,6 +239,8 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 		})
 	}
 
+	errors = append(errors, tc.checkWithTargets(env, withExprs)...)
+
 	tc.err(errors...)
 	return env, errors
 }
@@ -226,9 +250,20 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 // TypeEnv will be able to resolve types of refs that refer to rules.
 func (tc *typeChecker) CheckTypes(env *TypeEnv, sorted []util.T, as *AnnotationSet) (*TypeEnv, Errors) {
 	env = tc.newEnv(env)
+	if tc.dependencies != nil {
+		tc.withTargets = &withTargets{
+			resolver: tc.dependencies,
+			base:     env,
+			envs:     map[*Rule]*TypeEnv{},
+			deps:     map[string][]*Rule{},
+		}
+	}
 	for _, s := range sorted {
 		tc.checkRule(env, as, s.(*Rule))
 	}
+	// The returned env keeps tc to type closures lazily, which needs none of
+	// the recorded environments.
+	tc.withTargets = nil
 	tc.errs.Sort()
 	return env, tc.errs
 }
@@ -318,6 +353,10 @@ func (tc *typeChecker) checkRule(env *TypeEnv, as *AnnotationSet, rule *Rule) {
 			}
 			env.tree.Put(prefixRef, newType)
 		}
+	}
+
+	if len(schemaAnnots) > 0 && tc.withTargets != nil {
+		tc.withTargets.envs[rule] = env
 	}
 
 	cpy, err := tc.CheckBody(env, rule.Body)
@@ -616,6 +655,198 @@ func checkExprEq(env *TypeEnv, expr *Expr) *Error {
 	}
 
 	return nil
+}
+
+// withTargets is what checking the input and data targets of with modifiers
+// needs, while CheckTypes runs. The copies of a typeChecker share it.
+type withTargets struct {
+	resolver dependenciesResolver
+	base     *TypeEnv           // environment of the rules without schema annotations
+	envs     map[*Rule]*TypeEnv // environments of the rules with schema annotations
+	deps     map[string][]*Rule // resolver results, by ref
+}
+
+// env returns the environment that rule was checked in.
+func (w *withTargets) env(rule *Rule) *TypeEnv {
+	if env, ok := w.envs[rule]; ok {
+		return env
+	}
+	return w.base
+}
+
+// dependencies returns the rules that exprs depend on, ordered by location. It
+// follows the refs in their terms and in the values of their with modifiers: a
+// function that replaces another runs under the same modifiers, so it can read
+// the replaced documents too. The result may be a cached slice, which must not
+// be modified.
+func (w *withTargets) dependencies(exprs []*Expr) []*Rule {
+	byLocation := func(a, b *Rule) int {
+		return a.Location.Compare(b.Location)
+	}
+	var lists [][]*Rule
+	visit := func(ref Ref) bool {
+		if !ref.HasPrefix(DefaultRootRef) {
+			return false
+		}
+		key := ref.String()
+		deps, ok := w.deps[key]
+		if !ok {
+			deps = w.resolver(ref)
+			slices.SortFunc(deps, byLocation)
+			w.deps[key] = deps
+		}
+		lists = append(lists, deps)
+		return false
+	}
+	for _, expr := range exprs {
+		WalkRefs(&Expr{Terms: expr.Terms}, visit)
+		for _, with := range expr.With {
+			WalkRefs(with.Value, visit)
+		}
+	}
+	if len(lists) == 1 {
+		return lists[0]
+	}
+	var rules []*Rule
+	seen := map[*Rule]struct{}{}
+	for _, deps := range lists {
+		for _, rule := range deps {
+			if _, ok := seen[rule]; !ok {
+				seen[rule] = struct{}{}
+				rules = append(rules, rule)
+			}
+		}
+	}
+	slices.SortFunc(rules, byLocation)
+	return rules
+}
+
+// checkWithTargets returns an error for each input or data target of a with
+// modifier in exprs, the expressions of a body, that a schema rules out and no
+// schema defines. The schemas are those of the rule the body belongs to, and of
+// the rules that the modified expressions depend on: these read the replaced
+// document, and each can have its own schema.
+func (tc *typeChecker) checkWithTargets(env *TypeEnv, exprs []*Expr) Errors {
+	if tc.withTargets == nil {
+		return nil
+	}
+
+	var errs Errors
+	for i, expr := range exprs {
+		for _, w := range expr.With {
+			target, ok := w.Target.Value.(Ref)
+			if !ok || !RootDocumentNames.Contains(target[0]) {
+				continue
+			}
+			// checkExprWith checks function targets.
+			if _, ok := env.GetByRef(target).(*types.Function); ok {
+				continue
+			}
+			// Only the ground prefix is checked, to not bind the types of any
+			// variables in the target. A root document is always defined.
+			ref := target.GroundPrefix()
+			if len(ref) == 1 {
+				continue
+			}
+			// The expressions that the compiler splits an expression into share
+			// its with modifiers. Each modifier is checked once, for all of them.
+			if slices.ContainsFunc(exprs[:i], func(e *Expr) bool { return slices.Contains(e.With, w) }) {
+				continue
+			}
+			var modified []*Expr
+			for _, e := range exprs[i:] {
+				if slices.Contains(e.With, w) {
+					modified = append(modified, e)
+				}
+			}
+			if err := tc.checkWithTarget(env, ref, modified); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errs
+}
+
+// checkWithTarget returns an error if a schema rules out the with target ref of
+// exprs, and the target is neither defined by another schema nor referred to by
+// a rule without one. See checkWithTargets.
+func (tc *typeChecker) checkWithTarget(env *TypeEnv, ref Ref, exprs []*Expr) *Error {
+	defined, err := tc.withTargetDefined(env, ref)
+	if defined {
+		return nil
+	}
+
+	rules := tc.withTargets.dependencies(exprs)
+	checked := map[*TypeEnv]struct{}{}
+	for _, rule := range rules {
+		ruleEnv := tc.withTargets.env(rule)
+		if _, ok := checked[ruleEnv]; ok {
+			continue
+		}
+		checked[ruleEnv] = struct{}{}
+		ruleDefined, ruleErr := tc.withTargetDefined(ruleEnv, ref)
+		if ruleDefined {
+			return nil
+		}
+		if err == nil {
+			err = ruleErr
+		}
+	}
+	if err == nil {
+		return nil
+	}
+
+	// A rule without a schema for the target may still read it.
+	for _, expr := range exprs {
+		if refersTo(&Expr{Terms: expr.Terms}, ref) {
+			return nil
+		}
+		for _, w := range expr.With {
+			if refersTo(w.Value, ref) {
+				return nil
+			}
+		}
+	}
+	for _, rule := range rules {
+		if refersTo(rule, ref) {
+			return nil
+		}
+	}
+	return err
+}
+
+// withTargetDefined returns an error if env rules out the with target ref, and
+// otherwise whether env has a type for ref, for a prefix of it or for something
+// below it.
+func (tc *typeChecker) withTargetDefined(env *TypeEnv, ref Ref) (bool, *Error) {
+	rc := newRefChecker(env, tc.varRewriter)
+	if err := rc.checkRef(env, env.tree, ref, 0); err != nil {
+		return false, err
+	}
+	// Like checkRef, go to the next environment only if a node is missing
+	// before a type is found.
+	for curr := env; curr != nil; curr = curr.next {
+		node := curr.tree
+		for i := 0; node != nil && !node.Leaf() && i < len(ref); i++ {
+			node = node.Child(ref[i].Value)
+		}
+		if node != nil {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// refersTo reports whether x has a ref to ref, to a prefix of it or to something
+// below it.
+func refersTo(x any, ref Ref) bool {
+	found := false
+	WalkRefs(x, func(r Ref) bool {
+		prefix := r.GroundPrefix()
+		found = found || prefix.HasPrefix(ref) || ref.HasPrefix(prefix)
+		return found
+	})
+	return found
 }
 
 // withEnv returns the TypeEnv to check expr against, where the documents its
