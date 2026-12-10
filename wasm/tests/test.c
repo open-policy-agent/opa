@@ -247,6 +247,36 @@ void test_opa_heap_blocks_stash(void)
     opa_heap_ptr_set(base); // p2 is dangling, but we'll discard it
 }
 
+WASM_EXPORT(test_calloc)
+void test_calloc(void)
+{
+    reset_heap();
+
+    const size_t n = 64;
+    const size_t total = n * sizeof(uint32_t);
+    unsigned char *p = calloc(n, sizeof(uint32_t));
+    unsigned char *q = malloc(1);
+
+    // The allocation must cover all n elements, so the next block cannot start inside it.
+    test("calloc/no overlap", q < p || q >= p + total);
+
+    bool zeroed = true;
+    for (size_t i = 0; i < total; i++)
+    {
+        zeroed = zeroed && p[i] == 0;
+    }
+    test("calloc/zeroed", zeroed);
+
+    // We store results through a volatile so the compiler cannot assume the allocation succeeds.
+    void *volatile overflow = calloc(SIZE_MAX, 2);
+    test("calloc/overflow", overflow == NULL);
+    overflow = calloc(2, SIZE_MAX / 2 + 1);
+    test("calloc/overflow", overflow == NULL);
+
+    free(q);
+    free(p);
+}
+
 #define MAX_TEST_BLOCKS 100
 static void *sort_blocks[MAX_TEST_BLOCKS];
 unsigned int prng_state = 1;
@@ -1636,6 +1666,23 @@ void test_arithmetic(void)
     opa_set_t *s3 = opa_cast_set(opa_arith_minus(&s1->hdr, &s2->hdr));
     test("minus set", s3->len == 1 && opa_set_get(s3, opa_number_int(1)) != NULL);
     test("multiply 3*2", opa_number_as_float(opa_cast_number(opa_arith_multiply(opa_number_float(3), opa_number_float(2)))) == 6);
+
+    // We square (10^300 - 1) to get 10^600 - 2*10^300 + 1. The product spans more
+    // coefficient words than mpd stores inline, so mpd allocates its result buffer.
+    {
+        char nines[300];
+        char product[600];
+        memset(nines, '9', sizeof(nines));
+        memset(product, '9', 299);
+        product[299] = '8';
+        memset(product + 300, '0', 299);
+        product[599] = '1';
+
+        opa_value *x = opa_number_ref(nines, sizeof(nines));
+        opa_value *exp = opa_number_ref(product, sizeof(product));
+        opa_value *act = opa_arith_multiply(x, x);
+        test("multiply large", act != NULL && opa_value_compare(exp, act) == 0);
+    }
     test("divide 3/2", opa_number_as_float(opa_cast_number(opa_arith_divide(opa_number_float(3), opa_number_float(2)))) == 1.5);
     test("divide 3/0", opa_arith_divide(opa_number_float(3), opa_number_float(0)) == NULL);
     test("remainder 5 % 2", opa_number_as_float(opa_cast_number(opa_arith_rem(opa_number_float(5), opa_number_float(2)))) == 1);

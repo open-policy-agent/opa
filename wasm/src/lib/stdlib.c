@@ -33,8 +33,17 @@ void free(void *ptr)
 
 void *calloc(size_t nmemb, size_t size)
 {
-    void *v = malloc(size);
-    memset(v, 0, size);
+    size_t total;
+    if (__builtin_mul_overflow(nmemb, size, &total))
+    {
+        return NULL;
+    }
+
+    void *v = malloc(total);
+    if (v != NULL)
+    {
+        memset(v, 0, total);
+    }
     return v;
 }
 
