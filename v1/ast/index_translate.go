@@ -556,6 +556,14 @@ func (t *translator) collectionKey(ref Ref, env *translateEnv) cond {
 	if !prefix.IsGround() || t.isVirtual(prefix) {
 		return nil
 	}
+	// A store read addresses only string path elements (storage.NewPathForRef),
+	// so the membership check cannot answer for a number here: it would report
+	// the collection as missing where evaluation finds it.
+	for _, p := range prefix[1:] {
+		if _, ok := p.Value.(String); !ok {
+			return nil
+		}
+	}
 
 	var key Ref
 	var each bool

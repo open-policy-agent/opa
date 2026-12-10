@@ -9,7 +9,9 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
+  actions: read # SARIF upload looks up the workflow run (private repos)
   contents: read
+  pull-requests: read # gen-checks-input.sh reads the PR via the API (private repos)
   security-events: write
 
 jobs:

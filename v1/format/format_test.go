@@ -196,6 +196,82 @@ head := (profile in {"default", "bb-public"}) == false`},
 	}
 }
 
+func TestFormatPreservesNestedArithmeticGrouping(t *testing.T) {
+	cases := []struct {
+		name    string
+		policy  string
+		want    string
+		comment string
+		// sameAs is the policy the formatted output must parse to, when formatting
+		// rewrites the call form (e.g. mul(a, b, x) to x = a * b).
+		sameAs string
+	}{
+		{name: "template negation", policy: `a := 3
+p := $"{2 * -a}"`, want: `$"{2 * (0 - a)}"`},
+		{name: "template left group", policy: `p := $"{(1 + 2) * 3}"`, want: `$"{(1 + 2) * 3}"`},
+		{name: "template right group", policy: `p := $"{1 - (2 - 3)}"`, want: `$"{1 - (2 - 3)}"`},
+		{name: "template division", policy: `p := $"{input.a / (input.b - 4)}"`, want: `$"{input.a / (input.b - 4)}"`},
+		{name: "template modulo", policy: `p := $"{(input.a + 1) % 2}"`, want: `$"{(input.a + 1) % 2}"`},
+		{name: "template set operators", policy: `p := $"{({1} | {2}) & {2}}"`, want: `$"{({1} | {2}) & {2}}"`},
+		{name: "template precedence made explicit", policy: `p := $"{1 + 2 * 3}"`, want: `$"{1 + (2 * 3)}"`},
+		{name: "multi-line template", policy: "p := $`{(1 + 2) * 3}`", want: "$`{(1 + 2) * 3}`"},
+		{name: "template comparison of arithmetic", policy: `p := $"{(1 + 2) * 3 == 9}"`, want: `$"{(1 + 2) * 3 == 9}"`},
+		{name: "template plain operands", policy: `p := $"{input.a * input.b}"`, want: `$"{input.a * input.b}"`},
+		{name: "body expression", policy: `p if {
+	(1 + 2) * 3
+}`, want: "(1 + 2) * 3"},
+		{name: "assigned call result", policy: `p := x if {
+	mul(plus(1, 2), 3, x)
+}`, want: "x = (1 + 2) * 3", sameAs: `p := x if {
+	x = (1 + 2) * 3
+}`},
+		{name: "commented operand", policy: `p := $"{(1 + # keep this comment
+	2) * 3}"`, comment: "# keep this comment"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			source := []byte("package p\n\n" + tc.policy + "\n")
+			parserOpts := ast.ParserOptions{RegoVersion: ast.RegoV1}
+			formatOpts := Opts{RegoVersion: ast.RegoV1}
+			original, err := ast.ParseModuleWithOpts("p.rego", string(source), parserOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			formatted, err := SourceWithOpts("p.rego", source, formatOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reparsed, err := ast.ParseModuleWithOpts("p.rego", string(formatted), parserOpts)
+			if err != nil {
+				t.Fatalf("formatted policy does not parse: %v\n%s", err, formatted)
+			}
+			if tc.sameAs != "" {
+				original, err = ast.ParseModuleWithOpts("p.rego", "package p\n\n"+tc.sameAs+"\n", parserOpts)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !original.Equal(reparsed) {
+				t.Fatalf("formatting changed the AST:\nsource:\n%s\nformatted:\n%s", source, formatted)
+			}
+			if tc.want != "" && !strings.Contains(string(formatted), tc.want) {
+				t.Fatalf("expected %q in formatted policy:\n%s", tc.want, formatted)
+			}
+			if tc.comment != "" && strings.Count(string(formatted), tc.comment) != 1 {
+				t.Fatalf("expected comment exactly once in formatted policy:\n%s", formatted)
+			}
+			again, err := SourceWithOpts("p.rego", formatted, formatOpts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(formatted, again) {
+				t.Fatalf("formatting is not idempotent:\nfirst:\n%s\nsecond:\n%s", formatted, again)
+			}
+		})
+	}
+}
+
 func TestFormatAssignedResultWithNestedComparisons(t *testing.T) {
 	left := ast.Equal.Call(ast.RefTerm(ast.VarTerm("input"), ast.StringTerm("a")), ast.IntNumberTerm(1))
 	right := ast.Equal.Call(ast.RefTerm(ast.VarTerm("input"), ast.StringTerm("b")), ast.IntNumberTerm(2))

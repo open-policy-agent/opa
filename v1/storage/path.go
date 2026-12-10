@@ -60,11 +60,11 @@ func NewPathForRef(ref ast.Ref) (path Path, err error) {
 	path = make(Path, 0, len(ref)-1)
 
 	for _, term := range ref[1:] {
-		switch v := term.Value.(type) {
-		case ast.String:
-			path = append(path, string(v))
-		case ast.Number:
-			path = append(path, v.String())
+		if s, ok := ast.StorageKey(term.Value); ok {
+			path = append(path, s)
+			continue
+		}
+		switch term.Value.(type) {
 		case ast.Boolean, ast.Null:
 			return nil, &Error{
 				Code:    NotFoundErr,
