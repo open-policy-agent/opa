@@ -121,6 +121,17 @@ func arrayIndex(arr *ast.Array, key *ast.Term) (int, error) {
 	return idx, nil
 }
 
+// firstNumberIndex returns the index of the first number element in the with
+// target ref, ignoring its root, or -1 if there is none.
+func firstNumberIndex(ref ast.Ref) int {
+	for i := 1; i < len(ref); i++ {
+		if _, ok := ref[i].Value.(ast.Number); ok {
+			return i
+		}
+	}
+	return -1
+}
+
 // makeTreeChecked is like makeTree but refuses paths with number elements, as
 // those can only be used to index into an existing array.
 func makeTreeChecked(k ast.Ref, v *ast.Term) (*ast.Term, error) {

@@ -132,3 +132,71 @@ cases:
     input_term: '{"a": {"b": 1}}'
     want_error_code: eval_conflict_error
     want_error: "bad document path: number path elements may only index into a known array"
+  - note: "withkeyword/array index: data array from storage"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := y if {
+        	y := data.store.arr with data.store.arr[0] as 9
+        }
+    data:
+      store:
+        arr: [1, 2, 3]
+    want_result:
+      - x: [9, 2, 3]
+  - note: "withkeyword/array index: data array from storage, multiple indexes"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := y if {
+        	y := data.store.arr with data.store.arr[0] as 9
+        		with data.store.arr[2].k as 7
+        }
+    data:
+      store:
+        arr: [1, 2, {"k": 3, "j": 4}]
+    want_result:
+      - x: [9, 2, {"k": 7, "j": 4}]
+  - note: "withkeyword/array index: data array from storage unchanged outside with"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [y, z, data.store] if {
+        	y := data.store with data.store.arr[1] as 9
+        	z := data.store.arr[1] with data.store.arr[1] as 9
+        }
+    data:
+      store:
+        arr: [1, 2, 3]
+        other: true
+    want_result:
+      - x:
+          - arr: [1, 9, 3]
+            other: true
+          - 9
+          - arr: [1, 2, 3]
+            other: true
+  - note: "withkeyword/array index: data array from storage replaced by enclosing with"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        q := y if {
+        	y := data.store.arr with data.store.arr[0] as 9
+        }
+
+        p := y if {
+        	y := q with data.store as {"x": 1}
+        }
+    data:
+      store:
+        arr: [1, 2, 3]
+    want_error_code: eval_conflict_error
+    want_error: "bad document path: number path elements may only index into a known array"

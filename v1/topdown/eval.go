@@ -905,7 +905,12 @@ func (e *eval) evalWith(iter evalIterator) error {
 		})
 	}
 
-	data, err := mergeTermWithValues(e.data, pairsData)
+	dataBase, err := e.withDataBase(pairsData)
+	if err != nil {
+		return e.withStackTrace(err)
+	}
+
+	data, err := mergeTermWithValues(dataBase, pairsData)
 	if err != nil {
 		return e.withStackTrace(&Error{
 			Code:     ConflictErr,
@@ -927,6 +932,43 @@ func (e *eval) evalWith(iter evalIterator) error {
 	e.evalWithPop(saved)
 
 	return err
+}
+
+// withDataBase returns e.data extended with the base documents from storage
+// that are modified by the array index with targets in pairs. A number in a
+// with target can only index into an existing array, and e.data only holds the
+// values set by enclosing with statements.
+func (e *eval) withDataBase(pairs [][2]*ast.Term) (*ast.Term, error) {
+	base := e.data
+	for _, pair := range pairs {
+		target := pair[0].Value.(ast.Ref)
+		i := firstNumberIndex(target)
+		if i < 0 {
+			continue
+		}
+		prefix := target[:i]
+		if base != nil {
+			if _, err := base.Value.Find(prefix[1:]); err == nil {
+				continue
+			}
+		}
+		// Replaced by an enclosing with statement, so storage is not visible.
+		if e.targetStack.Prefixed(prefix) {
+			continue
+		}
+		v, err := e.resolveReadFromStorage(prefix, nil)
+		if err != nil {
+			return nil, err
+		}
+		if v == nil {
+			continue
+		}
+		base, err = mergeTermWithValues(base, [][2]*ast.Term{{ast.NewTerm(prefix), ast.NewTerm(v)}})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return base, nil
 }
 
 // withSaved is the state evalWithPush replaces and evalWithPop restores.
