@@ -852,7 +852,7 @@ func (e *eval) evalWith(iter evalIterator) error {
 			}
 
 			// with target is data or input (not built-in)
-			if e.saveSet.ContainsRecursive(with.Value, e.bindings) {
+			if e.saveSet.ContainsRecursive(with.Value, e.bindings) || e.withUnknownArray(with.Target) {
 				// Copied: saving replaces With and Location, and expr is the module's.
 				return e.saveExprMarkUnknowns(expr.Copy(), e.bindings, func() error {
 					return e.next(iter)
@@ -932,6 +932,14 @@ func (e *eval) evalWith(iter evalIterator) error {
 	e.evalWithPop(saved)
 
 	return err
+}
+
+// withUnknownArray returns true if target indexes into an array that is
+// (partly) unknown, as the with statement cannot modify it then.
+func (e *eval) withUnknownArray(target *ast.Term) bool {
+	ref := target.Value.(ast.Ref)
+	i := firstNumberIndex(ref)
+	return i >= 0 && e.unknown(ref[:i], e.bindings)
 }
 
 // withDataBase returns e.data extended with the base documents from storage
