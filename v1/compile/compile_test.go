@@ -4782,7 +4782,7 @@ func TestPruneAnnotationsAndCommentsWithoutLocations(t *testing.T) {
 	}
 }
 
-func TestCompilerOptimizationMocksPerEntrypoint(t *testing.T) {
+func TestCompilerOptimizationSupportPerEntrypoint(t *testing.T) {
 	tests := []struct {
 		note        string
 		files       map[string]string
@@ -4827,6 +4827,26 @@ func TestCompilerOptimizationMocksPerEntrypoint(t *testing.T) {
 			inputs:      []string{`{"n": 5}`, `{"n": 50}`, `{"n": 500}`},
 			rules:       []string{"p", "s", "r"},
 			entrypoints: [][]string{{"test/p", "test/s", "test/r"}},
+		},
+		{
+			note: "negation support rules",
+			files: map[string]string{
+				"test.rego": `
+					package test
+
+					p if { not q }
+					s if { not r }
+
+					q if input.x == 1
+					q if input.x == 2
+
+					r if input.y == 1
+					r if input.y == 2
+				`,
+			},
+			inputs:      []string{`{"x": 1, "y": 5}`, `{"x": 5, "y": 1}`, `{"x": 5, "y": 5}`},
+			rules:       []string{"p", "s"},
+			entrypoints: [][]string{{"test/p", "test/s"}, {"test/s", "test/p"}},
 		},
 	}
 

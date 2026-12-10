@@ -67,6 +67,64 @@ For more details, see the [Security Advisory](https://github.com/open-policy-age
 
 Reported by @alech, authored by @sspaink.
 
+### Security Fix: Optimized bundles with several entrypoints could evaluate the wrong negation ([GHSA-23v7-jj5x-3vqm](https://github.com/open-policy-agent/opa/security/advisories/GHSA-23v7-jj5x-3vqm))
+
+When `opa build -O` optimized a policy for more than one entrypoint, a negation in one entrypoint could be
+replaced by a negation from another, so the optimized bundle gave a different decision than the unoptimized
+policy. That decision could be an `allow` the policy denies.
+
+Partial evaluation turns some negated expressions into support rules, such as `data.partial.__not1_0_2__`, named
+after internal counters. The optimizer runs one partial evaluation per entrypoint, and the counters start over in
+each, so two entrypoints could produce support rules of the same name. When merging the results, the later rule
+replaced the earlier one. For example:
+
+```rego
+package authz
+
+allow if not deny
+
+deny if input.user.disabled
+deny if {
+	some role in input.user.roles
+	role == "banned"
+}
+
+audit_ok if not suspicious
+
+suspicious if input.request.method == "DELETE"
+suspicious if {
+	some segment in input.request.path
+	segment == "admin"
+}
+```
+
+Built with `opa build -O=1 -e authz/allow -e authz/audit_ok` (or `-O=2`, `-O=3`), `allow` checked `not suspicious`
+instead of `not deny`, and allowed a disabled user's `GET` request.
+
+Support rules for negations now get names that no earlier entrypoint has used.
+
+**Affected:**
+
+- Bundles built with `opa build -O`, at any level, with two or more entrypoints (`-e` or `entrypoint: true`
+  annotations), where more than one entrypoint has a negation that partial evaluation turns into a support rule.
+  At `-O=1` that is typically a negation of a rule with several bodies; at `-O=2` and higher, one that can't be
+  inlined, for example because the negated rule iterates. This covers every form of `not`, including
+  `not { ... }` under `import future.keywords.not` or `import rego.v2`.
+- `opa eval -O`, and the `compile` package with `WithOptimizationLevel`, with several entrypoints.
+- Wasm and plan (IR) bundles built that way: their plans are compiled from the optimized policy.
+
+**Not affected:**
+
+- Bundles built without `-O` (the default), or with a single entrypoint.
+- Partial evaluation through the Compile API, `opa eval -p`, or `rego.Partial`.
+
+**Workaround:** on affected versions, build without `-O`, or build one optimized bundle per entrypoint. Rebuild
+bundles that were built with `-O` and several entrypoints after upgrading.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-23v7-jj5x-3vqm).
+
+Reported by @sspaink, authored by @srenatus.
+
 ### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
 
 `caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,
