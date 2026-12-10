@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/open-policy-agent/opa/v1/ast"
 	inmem "github.com/open-policy-agent/opa/v1/storage/inmem"
 )
 
@@ -205,6 +206,60 @@ func TestIndexMatchesUnindexedEval(t *testing.T) {
 	}
 }
 
+// A number in a collection's path is the one shape the generator above does
+// not emit, and the one the store addresses by its string form
+// (storage.NewPathForRef), which the index's membership check cannot answer
+// for: it reports the collection as missing and drops rules evaluation finds.
+func TestIndexMatchesUnindexedEvalNumberInCollectionPath(t *testing.T) {
+	ctx := t.Context()
+
+	const policy = `package test
+
+import rego.v1
+
+hits contains "path" if data.orgs[42].blocked[input.user]
+
+hits contains "elem" if {
+	g := {1, 2}[_]
+	data.teams[g].members[input.user]
+}
+`
+	data := map[string]any{
+		"orgs":  map[string]any{"42": map[string]any{"blocked": map[string]any{"eve": true}}},
+		"teams": map[string]any{"1": map[string]any{"members": map[string]any{"eve": true}}},
+	}
+	input := map[string]any{"user": "eve"}
+
+	for _, astValues := range []bool{false, true} {
+		store := inmem.NewFromObjectWithOpts(data, inmem.OptReturnASTValuesOnRead(astValues))
+
+		var results [2]ast.Value
+		for i, indexing := range []bool{true, false} {
+			pq, err := New(Query("data.test.hits"), Module("test.rego", policy), Store(store)).PrepareForEval(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rs, err := pq.Eval(ctx, EvalInput(input), EvalRuleIndexing(indexing))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rs) != 1 {
+				t.Fatalf("ast values %v, indexing %v: expected one result, got %v", astValues, indexing, rs)
+			}
+			if results[i], err = ast.InterfaceToValue(rs[0].Expressions[0].Value); err != nil {
+				t.Fatal(err)
+			}
+		}
+
+		if results[0].Compare(results[1]) != 0 {
+			t.Errorf("ast values %v: indexed %v != unindexed %v", astValues, results[0], results[1])
+		}
+		if exp := ast.MustParseTerm(`["elem", "path"]`).Value; results[0].Compare(exp) != 0 {
+			t.Errorf("ast values %v: expected %v, got %v", astValues, exp, results[0])
+		}
+	}
+}
+
 var (
 	indexValues = []string{`"a"`, `"b"`, `1`, `true`}
 	indexGroups = []string{"g1", "g2", "g3"}
@@ -238,6 +293,9 @@ func randomIndexPolicy(rnd *rand.Rand) string {
 		},
 		func() string { return fmt.Sprintf("k := %q\n\tdata.groups[k].members[input.u]", grp()) },
 		func() string { return fmt.Sprintf("k := %q\n\tj := k\n\tdata.groups[j].members[input.u]", grp()) },
+		// A number the store addresses by its string form, in the collection's path.
+		func() string { return "data.orgs[42].blocked[input.u]" },
+		func() string { return "g := {1, 2}[_]\n\tdata.teams[g].members[input.u]" },
 		func() string { return fmt.Sprintf("some r in {%s, %s}\n\tinput.x == r", val(), val()) },
 		func() string {
 			return fmt.Sprintf("some g in {%q, %q}\n\tdata.groups[g].members[input.u]", grp(), grp())
@@ -291,7 +349,22 @@ func randomIndexData(rnd *rand.Rand) map[string]any {
 			}
 		}
 	}
-	return map[string]any{"groups": groups}
+	data := map[string]any{"groups": groups}
+	if rnd.Intn(2) == 0 {
+		data["orgs"] = map[string]any{"42": map[string]any{"blocked": users()}}
+	}
+	if rnd.Intn(2) == 0 {
+		teams := map[string]any{}
+		for _, k := range []string{"1", "2"} {
+			if rnd.Intn(2) == 0 {
+				teams[k] = map[string]any{"members": users()}
+			}
+		}
+		if len(teams) > 0 {
+			data["teams"] = teams
+		}
+	}
+	return data
 }
 
 func randomIndexInput(rnd *rand.Rand) map[string]any {

@@ -541,6 +541,29 @@ func TestIsScalar(t *testing.T) {
 	}
 }
 
+func TestStorageKey(t *testing.T) {
+	tests := []struct {
+		term     string
+		expected string
+		ok       bool
+	}{
+		{`"string"`, "string", true},
+		{"3", "3", true},
+		{"3.14", "3.14", true},
+		{"6e7", "6e7", true},
+		{"false", "", false},
+		{"null", "", false},
+		{"[1,2,3]", "", false},
+		{`{"a": 1}`, "", false},
+	}
+	for _, tc := range tests {
+		term := MustParseTerm(tc.term)
+		if s, ok := StorageKey(term.Value); s != tc.expected || ok != tc.ok {
+			t.Errorf("Expected StorageKey(%v) = %q, %v; got %q, %v", term, tc.expected, tc.ok, s, ok)
+		}
+	}
+}
+
 func TestTermString(t *testing.T) {
 	assertToString(t, Null{}, "null")
 	assertToString(t, Boolean(true), "true")

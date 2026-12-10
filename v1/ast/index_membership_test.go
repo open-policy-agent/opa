@@ -657,13 +657,16 @@ allow contains "devs" if data.groups.devs.members[input.subject]
 
 allow contains "ops" if data.groups.ops.members[input.subject]
 
-allow contains "listed" if data.groups.listed.members[input.subject]`
+allow contains "listed" if data.groups.listed.members[input.subject]
+
+allow contains "num" if data.groups.num.members[input.subject]`
 
 	native := func() map[string]any {
 		return map[string]any{"groups": map[string]any{
 			"devs":   map[string]any{"members": map[string]any{"alice": true}},
 			"ops":    map[string]any{"members": map[string]any{"bob": true}},
 			"listed": map[string]any{"members": []any{"carol"}},
+			"num":    map[string]any{"members": map[string]any{"123": true}},
 		}}
 	}
 
@@ -675,7 +678,11 @@ allow contains "listed" if data.groups.listed.members[input.subject]`
 	}{
 		{note: "in an object", subject: `"alice"`, expect: 2}, // devs, and listed is an array
 		{note: "in none", subject: `"dave"`, expect: 1},
-		{note: "a key that is not a string", subject: `1`, expect: 1},
+		// A store read addresses a number key by its string form
+		// (storage.NewPathForRef), so 123 is in num's members.
+		{note: "a number key addressing its string form", subject: `123`, expect: 2},
+		{note: "a number key addressing nothing", subject: `124`, expect: 1},
+		{note: "a boolean key addressing nothing", subject: `true`, expect: 1},
 		{
 			note:    "part of the path converted already",
 			subject: `"bob"`,
