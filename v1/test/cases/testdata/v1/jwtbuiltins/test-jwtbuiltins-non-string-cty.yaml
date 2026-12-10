@@ -1,0 +1,50 @@
+---
+cases:
+  - note: jwtbuiltins/non-string-cty-number
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode("eyJhbGciOiJIUzI1NiIsImN0eSI6MX0.eyJzdWIiOiJ4In0.KUSaVfcVUvOCszYw9Wp0pbec8xmR4KZk-xdmuDpAzR0", [x, y, z])
+        }
+    data: {}
+    want_result:
+      - x:
+          - alg: HS256
+            cty: 1
+          - sub: x
+          - 29449a55f71552f382b33630f56a74a5b79cf31991e0a664fb1766b83a40cd1d
+  - note: jwtbuiltins/non-string-cty-null
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode("eyJhbGciOiJIUzI1NiIsImN0eSI6bnVsbH0.eyJzdWIiOiJ4In0.vsitYeduB3LFjThsngV8glEypDDprYvSBNvfsILcVVQ", [x, y, z])
+        }
+    data: {}
+    want_result:
+      - x:
+          - alg: HS256
+            cty: null
+          - sub: x
+          - bec8ad61e76e0772c58d386c9e057c825132a430e9ad8bd204dbdfb082dc5554
+  - note: jwtbuiltins/non-string-cty-array
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode("eyJhbGciOiJIUzI1NiIsImN0eSI6W119.eyJzdWIiOiJ4In0.cqH6tt_A9ctWAkGAs3yNsiP-NxPGhn9cqWwaoBImXmQ", [x, y, z])
+        }
+    data: {}
+    want_result:
+      - x:
+          - alg: HS256
+            cty: []
+          - sub: x
+          - 72a1fab6dfc0f5cb56024180b37c8db223fe3713c6867f5ca96c1aa012265e64

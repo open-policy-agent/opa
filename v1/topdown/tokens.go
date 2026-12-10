@@ -80,7 +80,6 @@ func builtinJWTDecode(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Ter
 	}
 
 	if cty := token.decodedHeader.Get(ast.InternedTerm("cty")); cty != nil {
-		ctyVal := string(cty.Value.(ast.String))
 		// It is possible for the contents of a token to be another
 		// token as a result of nested signing or encryption. To handle
 		// the case where we are given a token such as this, we check
@@ -89,7 +88,9 @@ func builtinJWTDecode(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Ter
 		// When the payload is itself another encoded JWT, then its
 		// contents are quoted (behavior of https://jwt.io/). To fix
 		// this, remove leading and trailing quotes.
-		if ctyVal == headerJwt {
+		// RFC 7519 4.1.10 makes cty a string: any other type says the
+		// payload is not a nested JWT, so the token decodes as usual.
+		if ctyVal, ok := cty.Value.(ast.String); ok && string(ctyVal) == headerJwt {
 			p, err = getResult(builtinTrim, p, ast.StringTerm(`"'`))
 			if err != nil {
 				panic("not reached")
@@ -1131,8 +1132,10 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 	// RFC7159 4.1.1 iss
 	if constraints.iss != "" {
 		if iss := payload.Get(ast.InternedTerm("iss")); iss != nil {
-			issVal := string(iss.Value.(ast.String))
-			if constraints.iss != issVal {
+			// RFC 7519 4.1.1 makes iss a string: a claim of any other
+			// type cannot match the constraint.
+			issVal, ok := iss.Value.(ast.String)
+			if !ok || constraints.iss != string(issVal) {
 				return iter(unverified)
 			}
 		} else {

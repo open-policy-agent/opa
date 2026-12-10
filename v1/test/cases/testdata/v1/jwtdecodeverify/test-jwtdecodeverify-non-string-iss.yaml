@@ -1,0 +1,30 @@
+---
+cases:
+  - note: jwtdecodeverify/non-string-iss
+    query: data.generated.decoded = x
+    modules:
+      - |
+        package generated
+
+        token := io.jwt.encode_sign({"alg": "HS256"}, {"iss": 1}, {"kty": "oct", "k": base64url.encode_no_pad("42")})
+
+        decoded := io.jwt.decode_verify(token, {"secret": "42", "iss": "1"})
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
+  - note: jwtdecodeverify/string-iss-matches-same-looking-constraint
+    query: data.generated.decoded = x
+    modules:
+      - |
+        package generated
+
+        token := io.jwt.encode_sign({"alg": "HS256"}, {"iss": "1"}, {"kty": "oct", "k": base64url.encode_no_pad("42")})
+
+        decoded := io.jwt.decode_verify(token, {"secret": "42", "iss": "1"})
+    want_result:
+      - x:
+          - true
+          - alg: HS256
+          - iss: "1"
