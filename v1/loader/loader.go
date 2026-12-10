@@ -113,6 +113,7 @@ type FileLoader interface {
 	WithJSONOptions(*astJSON.Options) FileLoader
 	WithRegoVersion(ast.RegoVersion) FileLoader
 	WithFollowSymlinks(bool) FileLoader
+	WithSizeLimitBytes(int64) FileLoader
 }
 
 // NewFileLoader returns a new FileLoader instance.
@@ -134,6 +135,7 @@ type fileLoader struct {
 	fsys              fs.FS
 	reader            io.Reader
 	followSymlinks    bool
+	sizeLimitBytes    int64
 }
 
 // WithFS provides an fs.FS to use for loading files. You can pass nil to
@@ -214,6 +216,12 @@ func (fl *fileLoader) WithFollowSymlinks(followSymlinks bool) FileLoader {
 	return fl
 }
 
+// WithSizeLimitBytes sets the maximum size of any file in a bundle loaded with AsBundle.
+func (fl *fileLoader) WithSizeLimitBytes(sizeLimitBytes int64) FileLoader {
+	fl.sizeLimitBytes = sizeLimitBytes
+	return fl
+}
+
 // All returns a Result object loaded (recursively) from the specified paths.
 func (fl fileLoader) All(paths []string) (*Result, error) {
 	return fl.Filtered(paths, nil)
@@ -281,6 +289,9 @@ func (fl fileLoader) AsBundle(path string) (*bundle.Bundle, error) {
 		return nil, err
 	}
 	bundleLoader = bundleLoader.WithFollowSymlinks(fl.followSymlinks)
+	if fl.sizeLimitBytes > 0 {
+		bundleLoader = bundleLoader.WithSizeLimitBytes(fl.sizeLimitBytes)
+	}
 
 	br := bundle.NewCustomReader(bundleLoader).
 		WithMetrics(fl.metrics).

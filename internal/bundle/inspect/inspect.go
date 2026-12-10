@@ -48,6 +48,7 @@ func bundleOrDirInfoForRegoVersion(regoVersion ast.RegoVersion, path string, inc
 		WithSkipBundleVerification(true).
 		WithBundleLazyLoadingMode(true). // Bundle lazy loading mode skips parsing data files
 		WithProcessAnnotation(true).     // Always process annotations, for enriching namespace listing
+		WithSizeLimitBytes(bundle.DefaultSizeLimitBytes).
 		AsBundle(path)
 	if err != nil {
 		return nil, err
