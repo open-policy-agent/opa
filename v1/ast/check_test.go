@@ -3832,6 +3832,46 @@ r if data.util.name == "x"`, `package util
 
 name := input.name`},
 		},
+		{
+			note: "target read by a function that replaces another",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {user: {type: string}}, additionalProperties: false}
+package p_test
+
+import data.mocks
+import data.p
+
+test_allow if {
+	p.allow with http.send as mocks.send with input.fixture as {"ok": true}
+}`,
+			deps: []string{`package mocks
+
+send(_) := {"body": input.fixture}`, `package p
+
+allow if http.send({"method": "get", "url": "https://example.com"}).body.ok`},
+		},
+		{
+			note: "undefined target with a function that replaces another",
+			module: `# METADATA
+# schemas:
+#   - input: {type: object, properties: {user: {type: string}}, additionalProperties: false}
+package p_test
+
+import data.mocks
+import data.p
+
+test_allow if {
+	p.allow with http.send as mocks.send with input.fixtur as {"ok": true}
+}`,
+			deps: []string{`package mocks
+
+send(_) := {"body": input.fixture}`, `package p
+
+allow if http.send({"method": "get", "url": "https://example.com"}).body.ok`},
+			err: "rego_type_error: undefined ref: input.fixtur",
+			row: 10,
+		},
 	}
 
 	for _, tc := range tests {

@@ -674,34 +674,50 @@ func (w *withTargets) env(rule *Rule) *TypeEnv {
 	return w.base
 }
 
-// dependencies returns the rules that the terms of exprs depend on, ordered by
-// location.
+// dependencies returns the rules that exprs depend on, ordered by location. It
+// follows the refs in their terms and in the values of their with modifiers: a
+// function that replaces another runs under the same modifiers, so it can read
+// the replaced documents too. The result may be a cached slice, which must not
+// be modified.
 func (w *withTargets) dependencies(exprs []*Expr) []*Rule {
+	byLocation := func(a, b *Rule) int {
+		return a.Location.Compare(b.Location)
+	}
+	var lists [][]*Rule
+	visit := func(ref Ref) bool {
+		if !ref.HasPrefix(DefaultRootRef) {
+			return false
+		}
+		key := ref.String()
+		deps, ok := w.deps[key]
+		if !ok {
+			deps = w.resolver(ref)
+			slices.SortFunc(deps, byLocation)
+			w.deps[key] = deps
+		}
+		lists = append(lists, deps)
+		return false
+	}
+	for _, expr := range exprs {
+		WalkRefs(&Expr{Terms: expr.Terms}, visit)
+		for _, with := range expr.With {
+			WalkRefs(with.Value, visit)
+		}
+	}
+	if len(lists) == 1 {
+		return lists[0]
+	}
 	var rules []*Rule
 	seen := map[*Rule]struct{}{}
-	for _, expr := range exprs {
-		WalkRefs(&Expr{Terms: expr.Terms}, func(ref Ref) bool {
-			if !ref.HasPrefix(DefaultRootRef) {
-				return false
+	for _, deps := range lists {
+		for _, rule := range deps {
+			if _, ok := seen[rule]; !ok {
+				seen[rule] = struct{}{}
+				rules = append(rules, rule)
 			}
-			key := ref.String()
-			deps, ok := w.deps[key]
-			if !ok {
-				deps = w.resolver(ref)
-				w.deps[key] = deps
-			}
-			for _, rule := range deps {
-				if _, ok := seen[rule]; !ok {
-					seen[rule] = struct{}{}
-					rules = append(rules, rule)
-				}
-			}
-			return false
-		})
+		}
 	}
-	slices.SortFunc(rules, func(a, b *Rule) int {
-		return a.Location.Compare(b.Location)
-	})
+	slices.SortFunc(rules, byLocation)
 	return rules
 }
 
@@ -784,6 +800,11 @@ func (tc *typeChecker) checkWithTarget(env *TypeEnv, ref Ref, exprs []*Expr) *Er
 	for _, expr := range exprs {
 		if refersTo(&Expr{Terms: expr.Terms}, ref) {
 			return nil
+		}
+		for _, w := range expr.With {
+			if refersTo(w.Value, ref) {
+				return nil
+			}
 		}
 	}
 	for _, rule := range rules {
