@@ -306,6 +306,23 @@ func evalNetCIDRMerge(networks []*net.IPNet) []*net.IPNet {
 		return nil
 	}
 
+	// IPv4 and IPv6 networks are merged separately. Merging them in a single list would compare
+	// IPv4 ranges, which cidrMerge.GetAddressRange maps into ::ffff:0:0/96, with IPv6 ranges,
+	// letting any IPv6 prefix covering that block absorb the IPv4 ranges. IPv4-mapped IPv6
+	// networks (::ffff:a.b.c.d/n) are IPv4, as they are for the rest of the net.cidr_* built-ins.
+	var v4, v6 []*net.IPNet
+	for _, network := range networks {
+		if network.IP.To4() != nil {
+			v4 = append(v4, network)
+		} else {
+			v6 = append(v6, network)
+		}
+	}
+
+	return append(mergeNetworks(v4), mergeNetworks(v6)...)
+}
+
+func mergeNetworks(networks []*net.IPNet) []*net.IPNet {
 	ranges := make(cidrBlockRanges, 0, len(networks))
 
 	// For each CIDR, create an IP range. Sort them and merge when possible.
