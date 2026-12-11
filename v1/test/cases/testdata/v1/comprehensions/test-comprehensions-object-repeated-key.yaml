@@ -1,0 +1,28 @@
+---
+cases:
+  - note: comprehensions/object repeated key keeps colliding keys
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        pairs := [[1, "a"], [true, "b"], [1, "a"]]
+
+        obj := {k: v | some [k, v] in pairs}
+
+        p := obj[true]
+    want_result:
+      - x: b
+  - note: comprehensions/object repeated key equal object in set
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        pairs := [[1, "a"], [true, "b"], [1, "a"]]
+
+        obj := {k: v | some [k, v] in pairs}
+
+        p := obj in {{1: "a", true: "b"}}
+    want_result:
+      - x: true

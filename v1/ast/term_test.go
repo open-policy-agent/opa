@@ -140,6 +140,10 @@ func TestObjectInsertGetLen(t *testing.T) {
 		{[][2]string{{`0`, `value`}, {`1`, `value1`}, {`1`, `value2`}, {`1.5`, `value`}}, map[string]string{`0`: `value`, `1`: `value2`, `1.5`: `value`}},
 		{[][2]string{{`"string"`, `value1`}, {`"string"`, `value2`}}, map[string]string{`"string"`: `value2`}},
 		{[][2]string{{`["other"]`, `value1`}, {`["other"]`, `value2`}}, map[string]string{`["other"]`: `value2`}},
+		{[][2]string{{`0`, `"a"`}, {`false`, `"b"`}, {`0`, `"c"`}}, map[string]string{`0`: `"c"`, `false`: `"b"`}},
+		{[][2]string{{`1`, `"a"`}, {`true`, `"b"`}, {`1`, `"c"`}}, map[string]string{`1`: `"c"`, `true`: `"b"`}},
+		{[][2]string{{`"k"`, `1`}, {`["k"]`, `2`}, {`"k"`, `9`}}, map[string]string{`"k"`: `9`, `["k"]`: `2`}},
+		{[][2]string{{`"k"`, `1`}, {`0`, `"a"`}, {`false`, `"b"`}, {`"k"`, `9`}}, map[string]string{`"k"`: `9`, `0`: `"a"`, `false`: `"b"`}},
 	}
 
 	for _, tc := range tests {
@@ -156,10 +160,16 @@ func TestObjectInsertGetLen(t *testing.T) {
 			t.Errorf("Expected the object to have %v entries", len(tc.expected))
 		}
 
+		want := NewObject()
 		for k, v := range tc.expected {
 			if x := o.Get(MustParseTerm(k)); x == nil || !MustParseTerm(v).Equal(x) {
 				t.Errorf("Expected the object to contain %v", k)
 			}
+			want.Insert(MustParseTerm(k), MustParseTerm(v))
+		}
+
+		if o.Hash() != want.Hash() {
+			t.Errorf("Expected %v to have the same hash as %v", o, want)
 		}
 	}
 }
