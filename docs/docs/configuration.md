@@ -908,20 +908,27 @@ Keys is a dictionary mapping the key name to the actual key and optionally the a
 
 The following signing algorithms are supported:
 
-| Name    | Description                             |
-| ------- | --------------------------------------- |
-| `ES256` | ECDSA using P-256 and SHA-256           |
-| `ES384` | ECDSA using P-384 and SHA-384           |
-| `ES512` | ECDSA using P-521 and SHA-512           |
-| `HS256` | HMAC using SHA-256                      |
-| `HS384` | HMAC using SHA-384                      |
-| `HS512` | HMAC using SHA-512                      |
-| `PS256` | RSASSA-PSS using SHA256 and MGF1-SHA256 |
-| `PS384` | RSASSA-PSS using SHA384 and MGF1-SHA384 |
-| `PS512` | RSASSA-PSS using SHA512 and MGF1-SHA512 |
-| `RS256` | RSASSA-PKCS-v1.5 using SHA-256          |
-| `RS384` | RSASSA-PKCS-v1.5 using SHA-384          |
-| `RS512` | RSASSA-PKCS-v1.5 using SHA-512          |
+| Name        | Description                                    |
+| ----------- | ---------------------------------------------- |
+| `ES256`     | ECDSA using P-256 and SHA-256                  |
+| `ES384`     | ECDSA using P-384 and SHA-384                  |
+| `ES512`     | ECDSA using P-521 and SHA-512                  |
+| `HS256`     | HMAC using SHA-256                             |
+| `HS384`     | HMAC using SHA-384                             |
+| `HS512`     | HMAC using SHA-512                             |
+| `PS256`     | RSASSA-PSS using SHA256 and MGF1-SHA256        |
+| `PS384`     | RSASSA-PSS using SHA384 and MGF1-SHA384        |
+| `PS512`     | RSASSA-PSS using SHA512 and MGF1-SHA512        |
+| `RS256`     | RSASSA-PKCS-v1.5 using SHA-256                 |
+| `RS384`     | RSASSA-PKCS-v1.5 using SHA-384                 |
+| `RS512`     | RSASSA-PKCS-v1.5 using SHA-512                 |
+| `ML-DSA-44` | ML-DSA (FIPS 204) with parameter set ML-DSA-44 |
+| `ML-DSA-65` | ML-DSA (FIPS 204) with parameter set ML-DSA-65 |
+| `ML-DSA-87` | ML-DSA (FIPS 204) with parameter set ML-DSA-87 |
+
+The ML-DSA algorithms are only available when OPA is built with Go 1.27 or later, which official OPA releases are.
+Their keys use the PEM encodings from [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html): `PUBLIC KEY` (PKIX) for
+verification and `PRIVATE KEY` (PKCS #8) for signing.
 
 ## Caching
 

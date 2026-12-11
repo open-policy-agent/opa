@@ -16,6 +16,7 @@ import (
 	"fmt"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jws/jwsbb"
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -191,7 +192,11 @@ func verifyJWTSignature(token string, bvc *VerificationConfig) (*DecodedSignatur
 	signbuf[len(hdrb64)] = '.'
 	copy(signbuf[len(hdrb64)+1:], payloadb64)
 
-	if err := jwsbb.Verify(parsedKey, alg.String(), signbuf, signature); err != nil {
+	verifier, err := jws.VerifierFor(alg)
+	if err != nil {
+		return nil, err
+	}
+	if err := verifier.Verify(parsedKey, signbuf, signature); err != nil {
 		return nil, fmt.Errorf("failed to verify JWT signature: %w", err)
 	}
 
