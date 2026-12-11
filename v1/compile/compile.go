@@ -1168,17 +1168,6 @@ func (o *optimizer) Do(ctx context.Context) error {
 
 		for j := range pq.Support {
 			fileName := o.getSupportModuleFilename(usedFilenames, pq.Support[j], i, j)
-			for _, rule := range pq.Support[j].Rules {
-				if rule.Location == nil || rule.Head.Location == nil {
-					loc := ast.NewLocation(nil, fileName, 1, 1)
-					if rule.Location == nil {
-						rule.Location = loc
-					}
-					if rule.Head.Location == nil {
-						rule.Head.Location = loc
-					}
-				}
-			}
 			modules[j] = bundle.ModuleFile{
 				URL:    fileName,
 				Path:   fileName,

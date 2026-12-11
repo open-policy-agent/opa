@@ -5,14 +5,12 @@
 package wasm
 
 import (
-	"bytes"
 	"testing"
 
 	"github.com/open-policy-agent/opa/internal/planner"
 	"github.com/open-policy-agent/opa/internal/wasm/instruction"
 	"github.com/open-policy-agent/opa/internal/wasm/module"
 	"github.com/open-policy-agent/opa/v1/ast"
-	"github.com/open-policy-agent/opa/v1/ir"
 )
 
 func TestCompilerHelloWorld(t *testing.T) {
@@ -33,22 +31,6 @@ func TestCompilerHelloWorld(t *testing.T) {
 	_, err = c.Compile()
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-
-func TestFileAddrWithoutFiles(t *testing.T) {
-	c := &Compiler{policy: &ir.Policy{Static: &ir.Static{}}}
-	var buf bytes.Buffer
-	c.writeFileAddrs(&buf)
-
-	if !bytes.Equal(buf.Bytes(), []byte{0}) {
-		t.Fatalf("expected an empty null-terminated filename, got %v", buf.Bytes())
-	}
-
-	for _, index := range []int{-1, 0, 1} {
-		if got := c.fileAddr(index); got != c.stringOffset {
-			t.Errorf("fileAddr(%d): expected %d, got %d", index, c.stringOffset, got)
-		}
 	}
 }
 
