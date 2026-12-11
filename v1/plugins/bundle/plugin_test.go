@@ -35,6 +35,7 @@ import (
 	testLog "github.com/open-policy-agent/opa/v1/logging/test"
 	"github.com/open-policy-agent/opa/v1/metrics"
 	"github.com/open-policy-agent/opa/v1/plugins"
+	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/runtime/info"
 	"github.com/open-policy-agent/opa/v1/storage"
 	"github.com/open-policy-agent/opa/v1/storage/disk"
@@ -1294,6 +1295,82 @@ func TestPluginOneShotDeltaBundle(t *testing.T) {
 	}`))
 	if !reflect.DeepEqual(data, expData) {
 		t.Fatalf("Bad data content. Exp:\n%#v\n\nGot:\n\n%#v", expData, data)
+	}
+}
+
+// TestPluginOneShotDeltaBundleKeepsLiveCompiler checks that activating a delta
+// bundle does not recompile the manager's compiler in place: queries evaluate
+// with it until the activation commits, and saw undefined or wrong results
+// while it was being rebuilt.
+func TestPluginOneShotDeltaBundleKeepsLiveCompiler(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	manager := getTestManager()
+	err := manager.Init(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer manager.Stop(ctx)
+	plugin := New(&Config{}, manager)
+	bundleName := "test-bundle"
+	plugin.status[bundleName] = &Status{Name: bundleName, Metrics: metrics.New()}
+	plugin.downloaders[bundleName] = download.New(download.Config{}, plugin.manager.Client(""), bundleName)
+
+	module := "package a\n\ndefault allow := false\n\nallow if data.a.users[input.user]"
+
+	b := bundle.Bundle{
+		Manifest: bundle.Manifest{Revision: "snapshot", Roots: &[]string{"a"}},
+		Data:     map[string]any{"a": map[string]any{"users": map[string]any{"alice": true}}},
+		Modules: []bundle.ModuleFile{
+			{
+				Path:   "a/policy.rego",
+				Parsed: ast.MustParseModule(module),
+				Raw:    []byte(module),
+			},
+		},
+	}
+
+	err = plugin.oneShot(ctx, bundleName, download.Update{Bundle: &b, Metrics: metrics.New()})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	live := manager.GetCompiler()
+	liveRuleTree := live.RuleTree
+
+	delta := bundle.Bundle{
+		Manifest: bundle.Manifest{Revision: "delta", Roots: &[]string{"a"}},
+		Patch:    bundle.Patch{Data: []bundle.PatchOperation{{Op: "upsert", Path: "/a/users/bob", Value: true}}},
+		Etag:     "foo",
+	}
+
+	err = plugin.process(ctx, bundleName, download.Update{Bundle: &delta, Metrics: metrics.New(), Size: deltaBundleSize})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if live.RuleTree != liveRuleTree {
+		t.Fatal("delta bundle activation recompiled the compiler queries were evaluating with")
+	}
+
+	if manager.GetCompiler() == live {
+		t.Fatal("expected the manager to hold a new compiler after the delta bundle activation")
+	}
+
+	for _, user := range []string{"alice", "bob"} {
+		rs, err := rego.New(
+			rego.Query("data.a.allow"),
+			rego.Compiler(manager.GetCompiler()),
+			rego.Store(manager.Store),
+			rego.Input(map[string]any{"user": user}),
+		).Eval(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rs) != 1 || rs[0].Expressions[0].Value != true {
+			t.Fatalf("expected allow to be true for %s after the delta bundle activation, got %v", user, rs)
+		}
 	}
 }
 
