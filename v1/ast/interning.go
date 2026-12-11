@@ -105,6 +105,8 @@ var (
 		"x": Var("x"), "y": Var("y"), "z": Var("z"),
 
 		"allow": Var("allow"), "deny": Var("deny"),
+
+		"$_leaf": Var("$_leaf"),
 	}
 )
 

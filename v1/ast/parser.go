@@ -12,7 +12,6 @@ import (
 	"io"
 	"iter"
 	"maps"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -148,10 +147,10 @@ func (e *parsedTermCacheItem) String() string {
 
 // ParserOptions defines the options for parsing Rego statements.
 type ParserOptions struct {
+	FutureKeywords    []string
 	Capabilities      *Capabilities
 	ProcessAnnotation bool
 	AllFutureKeywords bool
-	FutureKeywords    []string
 	SkipRules         bool
 	// DropLocations drops locations from parsed modules.
 	DropLocations bool
@@ -1317,7 +1316,6 @@ func (p *Parser) parseQuery(requireSemi bool, end tokens.Token) Body {
 }
 
 func (p *Parser) parseLiteral() (expr *Expr) {
-
 	offset := p.s.loc.Offset
 	loc := p.s.Loc()
 
@@ -2786,9 +2784,7 @@ func (p *Parser) parseNumber() *Term {
 
 	// Validate leading zeros: reject numbers like "01", "007", etc.
 	// Skip validation if prefix ends with '.' (like ".123")
-	hasDecimalPrefix := len(prefix) > 0 && prefix[len(prefix)-1] == '.'
-
-	if !hasDecimalPrefix && len(p.s.lit) > 1 && p.s.lit[0] == '0' {
+	if !strings.HasSuffix(prefix, ".") && len(p.s.lit) > 1 && p.s.lit[0] == '0' {
 		// These are the only valid cases starting with '0':
 		isDecimal := p.s.lit[1] == '.'                                               // "0.123"
 		isScientific := len(p.s.lit) > 2 && (p.s.lit[1] == 'e' || p.s.lit[1] == 'E') // "0e5", "0E-3"
@@ -2894,7 +2890,7 @@ func (p *Parser) parseTemplateStringParts(multiLine bool) *Term {
 	loc := p.s.Loc()
 
 	if !p.po.Capabilities.ContainsFeatureAt(FeatureTemplateStrings, p.po.EffectiveRegoVersion()) {
-		p.errorf(loc, "template strings are not supported by current capabilities")
+		p.error(loc, "template strings are not supported by current capabilities")
 		return nil
 	}
 
@@ -2941,12 +2937,12 @@ func (p *Parser) parseTemplateStringParts(multiLine bool) *Term {
 
 		// Note: Actually unification
 		if expr.IsEquality() {
-			p.errorf(expr.Loc(), "unexpected unification ('=') in template-string expression")
+			p.error(expr.Loc(), "unexpected unification ('=') in template-string expression")
 			return nil
 		}
 
 		if expr.IsAssignment() {
-			p.errorf(expr.Loc(), "unexpected assignment (':=') in template-string expression")
+			p.error(expr.Loc(), "unexpected assignment (':=') in template-string expression")
 			return nil
 		}
 
@@ -2975,7 +2971,7 @@ func (p *Parser) parseTemplateStringParts(multiLine bool) *Term {
 		}
 
 		if p.s.tok != tokens.RBrace {
-			p.errorf(p.s.Loc(), "expected %s to end template string expression", tokens.RBrace)
+			p.error(p.s.Loc(), "expected } to end template string expression")
 			return nil
 		}
 
@@ -3482,7 +3478,7 @@ func writeHints(msg *strings.Builder, hints []string) {
 
 func (p *Parser) error(loc *location.Location, reason string) {
 	if p.s.templateStringFailed {
-		p.s.hints = nil
+		p.s.hints = p.s.hints[:0]
 		return
 	}
 
@@ -3499,12 +3495,12 @@ func (p *Parser) error(loc *location.Location, reason string) {
 		Location: loc,
 		Details:  newParserErrorDetail(p.s.s.Bytes(), loc.Offset),
 	})
-	p.s.hints = nil
+	p.s.hints = p.s.hints[:0]
 }
 
 func (p *Parser) errorf(loc *location.Location, f string, a ...any) {
 	if p.s.templateStringFailed {
-		p.s.hints = nil
+		p.s.hints = p.s.hints[:0]
 		return
 	}
 
@@ -3521,7 +3517,7 @@ func (p *Parser) errorf(loc *location.Location, f string, a ...any) {
 		Location: loc,
 		Details:  newParserErrorDetail(p.s.s.Bytes(), loc.Offset),
 	})
-	p.s.hints = nil
+	p.s.hints = p.s.hints[:0]
 }
 
 func (p *Parser) hint(s string) {
@@ -3530,22 +3526,31 @@ func (p *Parser) hint(s string) {
 
 func (p *Parser) illegal(note string, a ...any) {
 	if p.s.tok == tokens.Illegal {
-		p.errorf(p.s.Loc(), "illegal token")
+		p.error(p.s.Loc(), "illegal token")
 		return
 	}
 
-	tok := p.s.tok.String()
+	var sb strings.Builder
+	sb.WriteString("unexpected ")
+	sb.WriteString(p.s.tok.String())
+	sb.WriteByte(' ')
 
 	tokType := "token"
 	if tokens.IsKeyword(p.s.tok) || isFutureKeywordToken(p.s.tok) {
 		tokType = "keyword"
 	}
 
+	sb.WriteString(tokType)
+
 	if len(note) > 0 {
-		p.errorf(p.s.Loc(), "unexpected %s %s: %s", tok, tokType, fmt.Sprintf(note, a...))
-	} else {
-		p.errorf(p.s.Loc(), "unexpected %s %s", tok, tokType)
+		sb.WriteString(": ")
+		if len(a) > 0 {
+			note = fmt.Sprintf(note, a...)
+		}
+		sb.WriteString(note)
 	}
+
+	p.error(p.s.Loc(), sb.String())
 }
 
 func (p *Parser) illegalToken() {
@@ -3561,7 +3566,6 @@ func (p *Parser) scanWS() {
 }
 
 func (p *Parser) doScan(skipws bool, scanOpts ...scanner.ScanOption) {
-
 	// NOTE(tsandall): the last position is used to compute the "text" field for
 	// complex AST nodes. Whitespace never affects the last position of an AST
 	// node so do not update it when scanning.
@@ -3684,7 +3688,6 @@ func (p *Parser) validateDefaultRuleValue(rule *Rule) bool {
 }
 
 func (p *Parser) validateDefaultRuleArgs(rule *Rule) bool {
-
 	valid := true
 	vars := NewVarSet()
 
@@ -3715,22 +3718,6 @@ func (p *Parser) validateDefaultRuleArgs(rule *Rule) bool {
 	return valid
 }
 
-// We explicitly use yaml unmarshalling, to accommodate for the '_' in 'related_resources',
-// which isn't handled properly by json for some reason.
-type rawAnnotation struct {
-	Scope            string           `yaml:"scope"`
-	Title            string           `yaml:"title"`
-	Entrypoint       bool             `yaml:"entrypoint"`
-	Description      string           `yaml:"description"`
-	Organizations    []string         `yaml:"organizations"`
-	RelatedResources []any            `yaml:"related_resources"`
-	Authors          []any            `yaml:"authors"`
-	Schemas          []map[string]any `yaml:"schemas"`
-	Compile          map[string]any   `yaml:"compile"`
-	Custom           map[string]any   `yaml:"custom"`
-	Labels           map[string]any   `yaml:"labels"`
-}
-
 type metadataParser struct {
 	comments []*Comment
 	buf      *bytes.Buffer
@@ -3753,161 +3740,30 @@ func (b *metadataParser) Append(c *Comment) {
 
 var yamlLineErrRegex = regexp.MustCompile(`^yaml:(?: unmarshal errors:[\n\s]*)? line ([[:digit:]]+):`)
 
-// endLoc returns the location of the last comment in the METADATA block, or nil
-// if there are none. Only this location is retained on Annotations (for
-// EndLoc), so the comment slice itself is never aliased onto the result.
-func endLoc(comments []*Comment) *location.Location {
-	if len(comments) == 0 {
-		return nil
-	}
-	return comments[len(comments)-1].Location
-}
-
 func (b *metadataParser) Parse() (result *Annotations, err error) {
-	if len(bytes.TrimSpace(b.buf.Bytes())) == 0 {
+	buf := b.buf.Bytes()
+	if len(bytes.TrimSpace(buf)) == 0 {
 		return nil, errors.New("expected METADATA block, found whitespace")
 	}
 
-	var raw rawAnnotation
-	if err := yaml.Unmarshal(b.buf.Bytes(), &raw); err != nil {
-		var comment *Comment
-		match := yamlLineErrRegex.FindStringSubmatch(err.Error())
-		if len(match) == 2 {
-			if index, ok := util.Atoi(match[1]); ok {
-				if index >= len(b.comments) {
-					comment = b.comments[len(b.comments)-1]
-				} else {
-					comment = b.comments[index]
-				}
-				b.loc = comment.Location
-			}
-		}
-
-		if match == nil && len(b.comments) > 0 {
-			b.loc = b.comments[0].Location
-		}
-
-		return nil, augmentYamlError(err, b.comments)
+	result = &Annotations{}
+	if len(b.comments) > 0 {
+		// Location of the last comment in the METADATA block, or nil.
+		// Only this location is retained on Annotations (for endLoc),
+		// so the comment slice itself is never aliased onto the result.
+		result.endLoc = b.comments[len(b.comments)-1].Location
 	}
 
-	result = &Annotations{
-		// NOTE: only the last comment's location is retained (as endLoc); the
-		// comment slice itself is backed by a reused buffer (the metadataParser
-		// is pooled and Reset truncates rather than reallocates), so it must not
-		// be aliased here.
-		endLoc:        endLoc(b.comments),
-		Scope:         raw.Scope,
-		Entrypoint:    raw.Entrypoint,
-		Title:         raw.Title,
-		Description:   raw.Description,
-		Organizations: raw.Organizations,
+	if err := yaml.Unmarshal(buf, result); err != nil {
+		return nil, b.handleParseError(err)
 	}
 
-	for _, v := range raw.RelatedResources {
-		rr, err := parseRelatedResource(v)
-		if err != nil {
-			return nil, fmt.Errorf("invalid related-resource definition %s: %w", v, err)
-		}
-		result.RelatedResources = append(result.RelatedResources, rr)
-	}
-
-	if raw.Compile != nil {
-		result.Compile = &CompileAnnotation{}
-		if unknowns, ok := raw.Compile["unknowns"]; ok {
-			if unknowns, ok := unknowns.([]any); ok {
-				result.Compile.Unknowns = make([]Ref, len(unknowns))
-				for i := range unknowns {
-					if unknown, ok := unknowns[i].(string); ok {
-						ref, err := ParseRef(unknown)
-						if err != nil {
-							return nil, fmt.Errorf("invalid unknowns element %q: %w", unknown, err)
-						}
-						result.Compile.Unknowns[i] = ref
-					}
-				}
-			}
-		}
-		if mask, ok := raw.Compile["mask_rule"]; ok {
-			if mask, ok := mask.(string); ok {
-				maskTerm, err := ParseTerm(mask)
-				if err != nil {
-					return nil, fmt.Errorf("invalid mask_rule annotation %q: %w", mask, err)
-				}
-				switch v := maskTerm.Value.(type) {
-				case Var, String:
-					result.Compile.MaskRule = Ref{maskTerm}
-				case Ref:
-					result.Compile.MaskRule = v
-				default:
-					return nil, fmt.Errorf("invalid mask_rule annotation type %q: %[1]T", mask)
-				}
-			}
-		}
-	}
-
-	for _, pair := range raw.Schemas {
-		k, v := unwrapPair(pair)
-
-		var a SchemaAnnotation
-		var err error
-
-		a.Path, err = ParseRef(k)
-		if err != nil {
-			return nil, errors.New("invalid document reference")
-		}
-
-		switch v := v.(type) {
-		case string:
-			a.Schema, err = ParseSchemaRef(v)
-			if err != nil {
-				return nil, err
-			}
-		case map[string]any:
-			w, err := convertYAMLMapKeyTypes(v, nil)
-			if err != nil {
-				return nil, fmt.Errorf("invalid schema definition: %w", err)
-			}
-			a.Definition = &w
-		default:
-			return nil, fmt.Errorf("invalid schema declaration for path %q", k)
-		}
-
-		result.Schemas = append(result.Schemas, &a)
-	}
-
-	for _, v := range raw.Authors {
-		author, err := parseAuthor(v)
-		if err != nil {
-			return nil, fmt.Errorf("invalid author definition %s: %w", v, err)
-		}
-		result.Authors = append(result.Authors, author)
-	}
-
-	if raw.Custom != nil {
-		result.Custom = make(map[string]any, len(raw.Custom))
-		for k, v := range raw.Custom {
-			if result.Custom[k], err = convertYAMLMapKeyTypes(v, nil); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	if raw.Labels != nil {
-		result.Labels = make(map[string]any, len(raw.Labels))
-		for k, v := range raw.Labels {
-			if result.Labels[k], err = convertYAMLMapKeyTypes(v, nil); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	result.Location = b.loc
-	if result.Location == nil {
-		return result, err
+	if result.Location = b.loc; result.Location == nil {
+		return result, nil
 	}
 
 	// recreate original text of entire metadata block for location text attribute
-	original := bytes.TrimSuffix(b.buf.Bytes(), []byte("\n"))
+	original := bytes.TrimSuffix(buf, []byte("\n"))
 	numLines := bytes.Count(original, []byte("\n")) + 1
 	preAlloc := len("# METADATA\n") + len(original) + numLines*2 // '# ' prefix added per line
 
@@ -3917,8 +3773,28 @@ func (b *metadataParser) Parse() (result *Annotations, err error) {
 		result.Location.Text = append(result.Location.Text, "# "...)
 		result.Location.Text = append(result.Location.Text, line...)
 	}
+	return result, nil
+}
 
-	return result, err
+func (b *metadataParser) handleParseError(err error) error {
+	var comment *Comment
+	match := yamlLineErrRegex.FindStringSubmatch(err.Error())
+	if len(match) == 2 {
+		if index, ok := util.Atoi(match[1]); ok {
+			if index >= len(b.comments) {
+				comment = b.comments[len(b.comments)-1]
+			} else {
+				comment = b.comments[index]
+			}
+			b.loc = comment.Location
+		}
+	}
+
+	if match == nil && len(b.comments) > 0 {
+		b.loc = b.comments[0].Location
+	}
+
+	return augmentYamlError(err, b.comments)
 }
 
 // augmentYamlError augments a YAML error with hints intended to help the user figure out the cause of an otherwise
@@ -3955,15 +3831,6 @@ func augmentYamlError(err error, comments []*Comment) error {
 	return err
 }
 
-func unwrapPair(pair map[string]any) (string, any) {
-	for k, v := range pair {
-		return k, v
-	}
-	return "", nil
-}
-
-var errInvalidSchemaRef = errors.New("invalid schema reference")
-
 // ParseSchemaRef parses a schema reference string into a Ref. Unlike
 // ParseRef, it accepts the bare `schema` Var and Refs prefixed with the
 // schema root document.
@@ -3972,7 +3839,6 @@ var errInvalidSchemaRef = errors.New("invalid schema reference")
 // supported by the compiler or evaluator today. Once we fix that, we can remove
 // this function.
 func ParseSchemaRef(s string) (Ref, error) {
-
 	term, err := ParseTerm(s)
 	if err == nil {
 		switch v := term.Value.(type) {
@@ -3988,125 +3854,6 @@ func ParseSchemaRef(s string) (Ref, error) {
 	}
 
 	return nil, errInvalidSchemaRef
-}
-
-func parseRelatedResource(rr any) (*RelatedResourceAnnotation, error) {
-	rr, err := convertYAMLMapKeyTypes(rr, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	switch rr := rr.(type) {
-	case string:
-		if len(rr) > 0 {
-			u, err := url.Parse(rr)
-			if err != nil {
-				return nil, err
-			}
-			return &RelatedResourceAnnotation{Ref: *u}, nil
-		}
-		return nil, errors.New("ref URL may not be empty string")
-	case map[string]any:
-		description := strings.TrimSpace(getSafeString(rr, "description"))
-		ref := strings.TrimSpace(getSafeString(rr, "ref"))
-		if len(ref) > 0 {
-			u, err := url.Parse(ref)
-			if err != nil {
-				return nil, err
-			}
-			return &RelatedResourceAnnotation{Description: description, Ref: *u}, nil
-		}
-		return nil, errors.New("'ref' value required in object")
-	}
-
-	return nil, errors.New("invalid value type, must be string or map")
-}
-
-func parseAuthor(a any) (*AuthorAnnotation, error) {
-	a, err := convertYAMLMapKeyTypes(a, nil)
-	if err != nil {
-		return nil, err
-	}
-
-	switch a := a.(type) {
-	case string:
-		return parseAuthorString(a)
-	case map[string]any:
-		name := strings.TrimSpace(getSafeString(a, "name"))
-		email := strings.TrimSpace(getSafeString(a, "email"))
-		if len(name) > 0 || len(email) > 0 {
-			return &AuthorAnnotation{name, email}, nil
-		}
-		return nil, errors.New("'name' and/or 'email' values required in object")
-	}
-
-	return nil, errors.New("invalid value type, must be string or map")
-}
-
-func getSafeString(m map[string]any, k string) string {
-	if v, found := m[k]; found {
-		if s, ok := v.(string); ok {
-			return s
-		}
-	}
-	return ""
-}
-
-const emailPrefix = "<"
-const emailSuffix = ">"
-
-// parseAuthor parses a string into an AuthorAnnotation. If the last word of the input string is enclosed within <>,
-// it is extracted as the author's email. The email may not contain whitelines, as it then will be interpreted as
-// multiple words.
-func parseAuthorString(s string) (*AuthorAnnotation, error) {
-	parts := strings.Fields(s)
-
-	if len(parts) == 0 {
-		return nil, errors.New("author is an empty string")
-	}
-
-	namePartCount := len(parts)
-	trailing := parts[namePartCount-1]
-	var email string
-	if len(trailing) >= len(emailPrefix)+len(emailSuffix) && strings.HasPrefix(trailing, emailPrefix) &&
-		strings.HasSuffix(trailing, emailSuffix) {
-		email = trailing[len(emailPrefix):]
-		email = email[:len(email)-len(emailSuffix)]
-		namePartCount--
-	}
-
-	name := strings.Join(parts[0:namePartCount], " ")
-
-	return &AuthorAnnotation{Name: name, Email: email}, nil
-}
-
-func convertYAMLMapKeyTypes(x any, path []string) (any, error) {
-	var err error
-	switch x := x.(type) {
-	case map[any]any:
-		result := make(map[string]any, len(x))
-		for k, v := range x {
-			str, ok := k.(string)
-			if !ok {
-				return nil, fmt.Errorf("invalid map key type(s): %v", strings.Join(path, "/"))
-			}
-			result[str], err = convertYAMLMapKeyTypes(v, append(path, str))
-			if err != nil {
-				return nil, err
-			}
-		}
-		return result, nil
-	case []any:
-		for i := range x {
-			x[i], err = convertYAMLMapKeyTypes(x[i], append(path, strconv.Itoa(i)))
-			if err != nil {
-				return nil, err
-			}
-		}
-		return x, nil
-	default:
-		return x, nil
-	}
 }
 
 // futureKeywords is the source of truth for future keywords that will
@@ -4187,12 +3934,12 @@ func (p *Parser) futureImport(imp *Import, allowedFutureKeywords map[string]toke
 	path := imp.Path.Value.(Ref)
 
 	if len(path) == 1 || !path[1].Equal(InternedTerm("keywords")) {
-		p.errorf(imp.Path.Location, "invalid import, must be `future.keywords`")
+		p.error(imp.Path.Location, "invalid import, must be `future.keywords`")
 		return
 	}
 
 	if imp.Alias != "" {
-		p.errorf(imp.AliasLocation, "`future` imports cannot be aliased")
+		p.error(imp.AliasLocation, "`future` imports cannot be aliased")
 		return
 	}
 
@@ -4203,7 +3950,7 @@ func (p *Parser) futureImport(imp *Import, allowedFutureKeywords map[string]toke
 	case 3: // one keyword imported
 		kw, ok := path[2].Value.(String)
 		if !ok {
-			p.errorf(imp.Path.Location, "invalid import, must be `future.keywords.x`, e.g. `import future.keywords.in`")
+			p.error(imp.Path.Location, "invalid import, must be `future.keywords.x`, e.g. `import future.keywords.in`")
 			return
 		}
 		keyword := string(kw)
@@ -4241,7 +3988,7 @@ func (p *Parser) regoV1Import(imp *Import) {
 	}
 
 	if imp.Alias != "" {
-		p.errorf(imp.AliasLocation, "`rego` imports cannot be aliased")
+		p.error(imp.AliasLocation, "`rego` imports cannot be aliased")
 		return
 	}
 
@@ -4260,7 +4007,7 @@ func (p *Parser) regoV2Import(imp *Import) {
 	}
 
 	if imp.Alias != "" {
-		p.errorf(imp.AliasLocation, "`rego` imports cannot be aliased")
+		p.error(imp.AliasLocation, "`rego` imports cannot be aliased")
 		return
 	}
 

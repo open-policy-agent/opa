@@ -866,6 +866,15 @@ var (
 // big.Float, and with an exponent small enough to not cause non-linear cost of String() on
 // big.Float: https://github.com/golang/go/issues/11068
 func validateNumber(s string) error {
+	notDecimal := func(r rune) bool {
+		return !(r >= '0' && r <= '9')
+	}
+
+	// integer < 19 digits can be safely handled without using big.Float
+	if !strings.ContainsFunc(s, notDecimal) && len(s) < 19 {
+		return nil
+	}
+
 	f, ok := new(big.Float).SetString(s)
 	if !ok {
 		return errInvalidFloat
