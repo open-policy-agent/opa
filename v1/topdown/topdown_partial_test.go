@@ -5578,6 +5578,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 		wantSupportASTs          []*ast.Module
 		ignoreOrder              bool
 		notBodyOnly              bool
+		legacyNotOnly            bool // skip the variant with v2 'not'
 		logicalKeywords          bool // opt in to the and/or keywords
 	}{
 		{
@@ -5971,7 +5972,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 					z[a] = 1
 				}`,
 			},
-			wantQueries: []string{`not data.partial.__not1_1_2__(input.x)`},
+			wantQueries: []string{`not data.partial.__not1_1_2__(input.x); _ = input.x`},
 			wantSupport: []string{`
 				package partial
 
@@ -6042,8 +6043,9 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 					sum(x) > 3
 				}`,
 			},
+			// 'y = input.y' is a presence check on 'input.y', which is retained by '_ = input.y'
 			wantQueries: []string{
-				`not data.partial.__not1_3_2__(input.y)`,
+				`not data.partial.__not1_3_2__(input.y); _ = input.y`,
 			},
 			wantSupport: []string{
 				`package partial
@@ -6080,7 +6082,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 				q(x) if { x = 2 }`,
 			},
 			wantQueries: []string{
-				`not input.x = 1; not input.x = 2`,
+				`not input.x = 1; not input.x = 2; _ = input.x`,
 			},
 			ignoreOrder: true,
 		},
@@ -6412,7 +6414,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 					a = y
 				}
 			`},
-			wantQueries: []string{`not input.x = 1`},
+			wantQueries: []string{`not input.x = 1; _ = input.x`},
 		},
 		{
 			note:  "copy propagation: apply to support rules: head vars are live, enumeration",
@@ -6430,7 +6432,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 					a = y
 				}
 			`},
-			wantQueries: []string{`not input.x = 1; not input.x = 2`},
+			wantQueries: []string{`not input.x = 1; not input.x = 2; _ = input.x`},
 		},
 		{
 			note:  "copy propagation: nested not body (double negation)",
@@ -6583,7 +6585,8 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 					x = y
 				}
 			`},
-			wantQueries: []string{`not input.x = input.y`},
+			// x requires a presence check, y does not.
+			wantQueries: []string{`not input.x = input.y; _ = input.x`},
 		},
 
 		{
@@ -6667,7 +6670,8 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 				} 
 			`},
 			// Unknown 'with' values will save the expression instead of PE:ing it, which is why it remains as-is in the query instead of generating a support rule.
-			wantQueries: []string{"not plus(data.test.q, 1, 2) with input.x as input.y"},
+			// Note: the '_ = input.y' residual is redundant in this case, but is also only surfacing a transformation by the 'RewriteWithValues' compiler stage.
+			wantQueries: []string{"not plus(data.test.q, 1, 2) with input.x as input.y; _ = input.y"},
 		},
 
 		{
@@ -6851,7 +6855,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 					}
 				}
 			`},
-			wantQueries: []string{"not {input.x = 1; input.x = input.y}"},
+			wantQueries: []string{"not {input.x = 1; input.x = input.y}; _ = input.x"},
 			ignoreOrder: true,
 		},
 
@@ -7329,7 +7333,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 						not v == y
 					}
 				}`},
-			wantQueries: []string{`not input.threshold = 1; not input.threshold = 2`},
+			wantQueries: []string{`not input.threshold = 1; not input.threshold = 2; _ = input.threshold`},
 		},
 
 		// inner and/or, with unknowns
@@ -7386,7 +7390,7 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 				p if {
 					{ x := input.x; not x > 0 } and true 
 				}`},
-			wantQueries: []string{`not gt(input.x, 0)`},
+			wantQueries: []string{`not gt(input.x, 0); _ = input.x`},
 		},
 		{
 			note:            "or (not): unknown inside",
@@ -7398,6 +7402,632 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 					{ x := input.x; not x > 0 } or true 
 				}`},
 			wantQueries: []string{``},
+		},
+		// Copy propagation must not drop the definedness check of a variable that
+		// is bound to an unknown ref and then only used under negation: the
+		// negation alone is true if the ref is undefined, while the original
+		// query is not.
+		{
+			note:  "negation: outer binding only used under negation keeps definedness check",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not role == "guest"
+				}
+			`},
+			wantQueries: []string{`not input.role = "guest"; _ = input.role`},
+		},
+		{
+			note:  "negation: outer assignment only used under negation keeps definedness check",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role := input.role
+					not role == "guest"
+				}
+			`},
+			wantQueries: []string{`not input.role = "guest"; _ = input.role`},
+		},
+		{
+			note:  "negation: outer binding only used under negation, reversed unification",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					input.role = role
+					not role == "guest"
+				}
+			`},
+			wantQueries: []string{`not input.role = "guest"; _ = input.role`},
+		},
+		{
+			note:  "negation: outer binding only used under multiple negations",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not role == "g"
+					not role == "h"
+				}
+			`},
+			wantQueries: []string{`not input.role = "g"; not input.role = "h"; _ = input.role`},
+		},
+		{
+			note:  "negation: outer binding only used under negation via alias",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					y = role
+					not y == "g"
+				}
+			`},
+			wantQueries: []string{`not input.role = "g"; _ = input.role`},
+		},
+		{
+			note:  "negation: call binding only used under negation is kept as a variable, evaluated once",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					z = lower(role)
+					not z == "g"
+				}
+			`},
+			wantQueries: []string{`not __local0__1 = "g"; __local0__1 = lower(input.role)`},
+		},
+		{
+			note:  "negation: non-deterministic call binding only used under negation is evaluated once",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					t = time.now_ns()
+					not t == input.x
+				}
+			`},
+			wantQueries: []string{`not __local0__1 = input.x; __local0__1 = time.now_ns()`},
+		},
+		{
+			note:  "negation: call binding used positively and under negation is evaluated once",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					z = lower(role)
+					z != "a"
+					not z == "g"
+				}
+			`},
+			wantQueries: []string{`__local0__1 != "a"; not __local0__1 = "g"; __local0__1 = lower(input.role)`},
+		},
+		{
+			note:  "negation: alias of a call binding used positively and under negation is evaluated once",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role := input.role
+					z := lower(role)
+					w := z
+					z != "a"
+					not w == "g"
+				}
+			`},
+			wantQueries: []string{`__local3__1 != "a"; not __local3__1 = "g"; __local3__1 = lower(input.role)`},
+		},
+		{
+			note:  "negation: call binding used in a comprehension under negation",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role := input.role
+					z := lower(role)
+					count([1 | not z == "g"]) == 1
+				}
+			`},
+			wantQueries: []string{`__local4__1 = [1 | not lower(input.role) = "g"]; count(__local4__1, 1); __local2__1 = lower(input.role)`},
+		},
+		{
+			note:  "negation: call binding used in an every body under negation",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role := input.role
+					z := lower(role)
+					every r in ["a", "b"] {
+						not r == z
+					}
+				}
+			`},
+			wantQueries: []string{`not __local4__1 = "a"; not __local4__1 = "b"; __local4__1 = lower(input.role)`},
+		},
+		{
+			note:  "negation: alias of a ref binding used in an every body under negation",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role := input.role
+					y := role
+					every r in ["a"] {
+						not r == y
+					}
+				}
+			`},
+			wantQueries: []string{`not input.role = "a"; _ = input.role`},
+		},
+		{
+			note:  "negation: outer binding under negation with a 'with' modifier keeps definedness check",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not role == "g" with input.k as 1
+				}
+			`},
+			wantQueries: []string{`not input.role = "g" with input.k as 1; _ = input.role`},
+		},
+		{
+			note:  "known issue: negation: binding plugged into a with that mocks the bound ref",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not role == "g" with input.role as "g"
+				}
+			`},
+			// FIXME: residual semantics is different: copy-propagation brings in input.role which applies the 'with', where the original didn't
+			wantQueries: []string{`not input.role = "g" with input.role as "g"; _ = input.role`},
+		},
+		{
+			note:  "known issue: binding plugged into a with that mocks the bound ref",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					role == "g" with input.role as "x"
+				}
+			`},
+			// FIXME: residual semantics is different: copy-propagation brings in input.role which applies the 'with', where the original didn't
+			wantQueries: []string{`input.role = "g" with input.role as "x"`},
+		},
+		{
+			note:          "known issue: negation: binding plugged into a with that mocks a ref also used in the expression",
+			legacyNotOnly: true,
+			query:         "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not role == input.role with input.role as "g"
+				}
+			`},
+			// FIXME: residual semantics is different: copy-propagation brings in input.role which applies the 'with', where the original didn't
+			wantQueries: []string{`not input.role = input.role with input.role as "g"; _ = input.role`},
+		},
+		{
+			note:  "negation: explicit presence check is kept",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					input.x = _
+					not input.x == 1
+				}
+			`},
+			wantQueries: []string{`not input.x = 1; _ = input.x`},
+		},
+		{
+			note:          "negation: function argument inlined into legacy negation keeps definedness check",
+			legacyNotOnly: true,
+			query:         "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if not denied(input.user)
+
+				denied(user) if user == "alice"
+			`},
+			// The '_ = input.user' residual is an artefact of the compiler hoisting 'input.user' to a local var
+			wantQueries: []string{`not input.user = "alice"; _ = input.user`},
+		},
+		// Same policy as the legacy negation case above ..
+		{
+			note:        "not-body: argument evaluated inside the not body, no extra binding",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if { not denied(input.user) }
+
+				denied(user) if user == "alice"
+			`},
+			// .. so copy-propagation is fully applied inside the not-body.
+			wantQueries: []string{`not "alice" = input.user`},
+		},
+		{
+			note:  "negation: argument of a function with a negation keeps definedness check",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if { negated(input.x) }
+
+				negated(v) if { not v == "a" }
+			`},
+			// The arg to `negated` is effectively a presence check
+			wantQueries: []string{`not input.x = "a"; _ = input.x`},
+		},
+		{
+			note:        "not-body: argument of a function with an explicit not body keeps definedness check",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if { negated(input.x) }
+
+				negated(v) if { not { v == "a" } }
+			`},
+			wantQueries: []string{`not { input.x = "a" }; _ = input.x`},
+		},
+		{
+			note:        "not-body: argument of a function with a composite negation keeps definedness check",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if { negated(input.x) }
+
+				negated(v) if { not startswith(lower(v), "a") }
+			`},
+			wantQueries: []string{`not data.partial.__not2_0_3__(input.x); _ = input.x`},
+			wantSupport: []string{`
+				package partial
+
+				__not2_0_3__(__local0__2) = true if { startswith(lower(__local0__2), "a") }
+			`},
+		},
+		{
+			note:        "negation: two arguments of a function with a negation keep definedness checks",
+			ignoreOrder: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if { negated(input.x, input.y) }
+
+				negated(a, b) if { not a == b }
+			`},
+			wantQueries: []string{`not input.y = input.x; _ = input.y; _ = input.x`},
+		},
+		{
+			note:  "negation: bare unknown ref under negation, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if { not input.x }
+			`},
+			wantQueries: []string{`not input.x`},
+		},
+		{
+			note:  "negation: unification with a positive use, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					x = input.x
+					x != 0
+					not x == 1
+				}
+			`},
+			wantQueries: []string{`input.x != 0; not input.x = 1`},
+		},
+		{
+			note:  "negation: bare ref presence check, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					input.x
+					not input.x == 1
+				}
+			`},
+			wantQueries: []string{`input.x; not input.x = 1`},
+		},
+		{
+			note:  "negation: bare var presence check, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					x = input.x
+					x
+					not x == 1
+				}
+			`},
+			wantQueries: []string{`input.x; not input.x = 1`},
+		},
+		{
+			note:        "not-body: nested negation of an outer binding keeps definedness check",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not { not role == "g" }
+				}
+			`},
+			wantQueries: []string{`not { not input.role = "g" }; _ = input.role`},
+		},
+		{
+			note:        "not-body: binding in an outer not body used under an inner negation",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					not {
+						x := input.x
+						not x == 1
+					}
+				}
+			`},
+			wantQueries: []string{`not {not input.x = 1; _ = input.x}`},
+		},
+		{
+			note:        "not-body: nested negation of a call binding",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					z := lower(input.role)
+					not { not z == "g" }
+				}
+			`},
+			wantQueries: []string{`not {not __local1__1 = "g"}; __local1__1 = lower(input.role)`},
+		},
+		{
+			note:        "not-body: triple nested negation of an outer binding keeps definedness check",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not { not { not role == "g" } }
+				}
+			`},
+			wantQueries: []string{`not {not {not input.role = "g"}}; _ = input.role`},
+		},
+		{
+			note:        "not-body: outer binding used under a negation and under a nested negation",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not role == "a"
+					not { not role == "b" }
+				}
+			`},
+			wantQueries: []string{`not input.role = "a"; not {not input.role = "b"}; _ = input.role`},
+		},
+		{
+			note:  "negation: outer binding only used in a comprehension is kept",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					count([1 | not role == "g"]) == 1
+				}
+			`},
+			wantQueries: []string{`__local1__1 = [1 | not input.role = "g"]; count(__local1__1, 1); role1 = input.role`},
+		},
+		{
+			note:  "negation: outer binding used under negation and in following expression, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					not role == "g"
+					role != "x"
+				}
+			`},
+			wantQueries: []string{`not input.role = "g"; input.role != "x"`},
+		},
+		{
+			note:  "negation: outer binding used in preceding expression and under negation, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					role != "x"
+					not role == "g"
+				}
+			`},
+			wantQueries: []string{`input.role != "x"; not input.role = "g"`},
+		},
+		{
+			note:  "negation: unknown ref directly under negation, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					not input.role == "g"
+				}
+			`},
+			wantQueries: []string{`not input.role = "g"`},
+		},
+		{
+			note:  "negation: constant binding used under negation, no extra binding",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					g = "g"
+					not input.role == g
+				}
+			`},
+			wantQueries: []string{`not input.role = "g"`},
+		},
+		{
+			note:  "negation: outer binding under negation in every body keeps definedness check",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					role = input.role
+					every r in ["a", "b"] {
+						not r == role
+					}
+				}
+			`},
+			wantQueries: []string{`not input.role = "a"; not input.role = "b"; _ = input.role`},
+		},
+		// Under the v2 'not' semantics, expressions inside the 'not' body are
+		// part of the negation: an undefined value makes the body fail and the 'not'
+		// succeed, in the query and in the residual. No bindings should be added.
+		{
+			note:        "not-body: inner binding does not add expressions",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					not {
+						x = input.x
+						f(x)
+					}
+				}
+
+				f(x) if { x > 0 }
+			`},
+			wantQueries: []string{`not { input.x > 0 }`},
+		},
+		{
+			note:        "not-body: inner assignment does not add expressions",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					not {
+						x := input.x
+						x == 1
+					}
+				}
+			`},
+			wantQueries: []string{`not { 1 = input.x }`},
+		},
+		{
+			note:        "not-body: inner binding used by several expressions does not add expressions",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					not {
+						x := input.x
+						f(x)
+						x < 10
+					}
+				}
+
+				f(x) if { x > 0 }
+			`},
+			wantQueries: []string{`not { input.x > 0; input.x < 10 }`},
+		},
+		{
+			note:        "not-body: outer binding used in not body keeps definedness check, inner binding does not add expressions",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					y = input.y
+					not {
+						x = input.x
+						x == y
+					}
+				}
+			`},
+			wantQueries: []string{`not { input.x = input.y }; _ = input.y`},
+		},
+		{
+			note:        "not-body: composite negation expands into the not body, no extra binding",
+			notBodyOnly: true,
+			query:       "data.test.p = true",
+			modules: []string{`
+				package test
+
+				p if {
+					not startswith(lower(input.role), "g")
+				}
+			`},
+			wantQueries: []string{`not data.partial.__not1_0_2__`},
+			wantSupport: []string{`
+				package partial
+
+				__not1_0_2__ if { startswith(lower(input.role), "g") }
+			`},
 		},
 	}
 
@@ -7416,6 +8046,9 @@ func TestTopDownPartialEvalNegation(t *testing.T) {
 			for _, tc := range tests {
 
 				if n == "not" && tc.notBodyOnly {
+					continue
+				}
+				if n == "not-body" && tc.legacyNotOnly {
 					continue
 				}
 
@@ -7700,6 +8333,428 @@ func TestTopDownPartialEvalLogicalRoundTrip(t *testing.T) {
 					if orig != residual {
 						t.Errorf("round-trip mismatch for input %s: orig=%v residual=%v\nresidual module:\n%s",
 							inp, orig, residual, residualModule)
+					}
+				})
+			}
+		})
+	}
+}
+
+// TestTopDownPartialEvalNegationRoundTrip verifies that the residual of a policy
+// where a variable bound to an unknown ref is used under negation is defined for
+// the same inputs as the original policy. Inputs where the ref is undefined or
+// false are the interesting ones.
+func TestTopDownPartialEvalNegationRoundTrip(t *testing.T) {
+	t.Parallel()
+
+	roleInputs := []string{`{}`, `{"role": "guest"}`, `{"role": "admin"}`, `{"role": false}`, `{"other": 1}`}
+	nestedInputs := []string{`{}`, `{"a": {}}`, `{"a": {"b": "g"}}`, `{"a": {"b": "x"}}`, `{"a": {"b": false}}`}
+	xInputs := []string{`{}`, `{"x": "a"}`, `{"x": "b"}`, `{"x": false}`, `{"y": 1}`}
+	userInputs := []string{`{}`, `{"user": "alice"}`, `{"user": "bob"}`, `{"user": false}`}
+	xyInputs := []string{`{}`, `{"x": 1}`, `{"y": 1}`, `{"x": 1, "y": 1}`, `{"x": 1, "y": 2}`, `{"x": false, "y": false}`}
+
+	cases := []struct {
+		note        string
+		module      string
+		inputs      []string
+		notBodyOnly bool
+		legacyOnly  bool
+	}{
+		{
+			note: "assignment, used under negation only",
+			module: `package test
+				p if {
+					role := input.role
+					not role == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "unification, used under negation only",
+			module: `package test
+				p if {
+					role = input.role
+					not role == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "reversed unification, used under negation only",
+			module: `package test
+				p if {
+					input.role = role
+					not role == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "alias, used under negation only",
+			module: `package test
+				p if {
+					role := input.role
+					y := role
+					not y == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "used under multiple negations",
+			module: `package test
+				p if {
+					role := input.role
+					not role == "guest"
+					not role == "admin"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "only used by a call, used under negation",
+			module: `package test
+				p if {
+					role := input.role
+					z := lower(role)
+					not z == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "call used positively and under negation",
+			module: `package test
+				p if {
+					role := input.role
+					z := lower(role)
+					z != "admin"
+					not z == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "alias of a call binding used positively and under negation",
+			module: `package test
+				p if {
+					role := input.role
+					z := lower(role)
+					w := z
+					z != "admin"
+					not w == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "call binding used in a comprehension under negation",
+			module: `package test
+				p if {
+					role := input.role
+					z := lower(role)
+					count([1 | not z == "guest"]) == 1
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "call binding used in an every body under negation",
+			module: `package test
+				p if {
+					role := input.role
+					z := lower(role)
+					every r in ["a", "b"] {
+						not r == z
+					}
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "alias of a ref binding used in an every body under negation",
+			module: `package test
+				p if {
+					role := input.role
+					y := role
+					every r in ["a"] {
+						not r == y
+					}
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "bare, used under negation",
+			module: `package test
+				p if {
+					role := input.role
+					not role
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "chained refs, used under negation only",
+			module: `package test
+				p if {
+					a := input.a
+					y := a.b
+					not y == "g"
+				}`,
+			inputs: nestedInputs,
+		},
+		{
+			note: "ref with var head, used under negation only",
+			module: `package test
+				p if {
+					a := input.a
+					not a.b == "g"
+				}`,
+			inputs: nestedInputs,
+		},
+		{
+			note: "in every body",
+			module: `package test
+				p if {
+					role := input.role
+					every r in ["guest", "admin"] {
+						not r == role
+					}
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "also used positively afterwards",
+			module: `package test
+				p if {
+					role := input.role
+					not role == "guest"
+					role != "admin"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "also used positively before",
+			module: `package test
+				p if {
+					role := input.role
+					role != "admin"
+					not role == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "constant, used under negation",
+			module: `package test
+				p if {
+					g := "guest"
+					not input.role == g
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "unknown ref directly under negation",
+			module: `package test
+				p if {
+					not input.role == "guest"
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "outer binding used in not body",
+			module: `package test
+				p if {
+					role := input.role
+					not { lower(role) == "guest" }
+				}`,
+			inputs:      roleInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "inner binding in not body",
+			module: `package test
+				p if {
+					not {
+						role := input.role
+						role == "guest"
+					}
+				}`,
+			inputs:      roleInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "inner binding in not body with call",
+			module: `package test
+				p if {
+					not {
+						role := input.role
+						lower(role) == "guest"
+					}
+				}`,
+			inputs:      roleInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "explicit presence check",
+			module: `package test
+				p if {
+					input.x = _
+					not input.x == "a"
+				}`,
+			inputs: xInputs,
+		},
+		{
+			note: "with modifier",
+			module: `package test
+				p if {
+					role := input.role
+					not role == "guest" with input.k as 1
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "comprehension",
+			module: `package test
+				p if {
+					role := input.role
+					count([1 | not role == "guest"]) == 1
+				}`,
+			inputs: roleInputs,
+		},
+		{
+			note: "bare unknown ref under negation",
+			module: `package test
+				p if { not input.x }`,
+			inputs: xInputs,
+		},
+		{
+			note: "bare ref presence check, then negation",
+			module: `package test
+				p if {
+					input.x
+					not input.x == "a"
+				}`,
+			inputs: xInputs,
+		},
+		{
+			note: "function argument inlined into legacy negation",
+			module: `package test
+				p if { not denied(input.user) }
+
+				denied(user) if user == "alice"`,
+			inputs:     userInputs,
+			legacyOnly: true,
+		},
+		{
+			note: "function argument inlined into v2 negation",
+			module: `package test
+				p if { not denied(input.user) }
+
+				denied(user) if user == "alice"`,
+			inputs:      userInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "argument of a function with a negation",
+			module: `package test
+				p if { negated(input.x) }
+
+				negated(v) if { not v == "a" }`,
+			inputs: xInputs,
+		},
+		{
+			note: "argument of a function with an explicit not body",
+			module: `package test
+				p if { negated(input.x) }
+
+				negated(v) if { not { v == "a" } }`,
+			inputs:      xInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "two arguments of a function with a negation",
+			module: `package test
+				p if { negated(input.x, input.y) }
+
+				negated(a, b) if { not a == b }`,
+			inputs: xyInputs,
+		},
+		{
+			note: "nested negation of an outer binding",
+			module: `package test
+				p if {
+					role := input.role
+					not { not role == "guest" }
+				}`,
+			inputs:      roleInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "binding in an outer not body used under an inner negation",
+			module: `package test
+				p if {
+					not {
+						x := input.x
+						not x == 1
+					}
+				}`,
+			inputs:      xInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "nested negation of a call binding",
+			module: `package test
+				p if {
+					z := lower(input.role)
+					not { not z == "guest" }
+				}`,
+			inputs:      roleInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "triple nested negation of an outer binding",
+			module: `package test
+				p if {
+					role := input.role
+					not { not { not role == "guest" } }
+				}`,
+			inputs:      roleInputs,
+			notBodyOnly: true,
+		},
+		{
+			note: "outer binding used under a negation and under a nested negation",
+			module: `package test
+				p if {
+					role := input.role
+					not role == "guest"
+					not { not role == "admin" }
+				}`,
+			inputs:      roleInputs,
+			notBodyOnly: true,
+		},
+	}
+
+	variants := map[string]ast.ParserOptions{
+		"not":      {},
+		"not-body": {FutureKeywords: []string{"not"}},
+	}
+
+	ctx := t.Context()
+
+	for name, popts := range variants {
+		t.Run(name, func(t *testing.T) {
+			for _, tc := range cases {
+				if name == "not" && tc.notBodyOnly {
+					continue
+				}
+				if name == "not-body" && tc.legacyOnly {
+					continue
+				}
+
+				t.Run(tc.note, func(t *testing.T) {
+					t.Parallel()
+
+					residualModule := residualModuleFor(t, ctx, tc.module, popts)
+
+					for _, inp := range tc.inputs {
+						t.Run("input="+inp, func(t *testing.T) {
+							orig := pIsDefined(t, ctx, tc.module, "test", inp, popts)
+							residual := pIsDefined(t, ctx, residualModule, "test_residual", inp, popts)
+							if orig != residual {
+								t.Errorf("round-trip mismatch for input %s: orig=%v residual=%v\nresidual module:\n%s",
+									inp, orig, residual, residualModule)
+							}
+						})
 					}
 				})
 			}
