@@ -5,6 +5,12 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Behavior change: `json.match_schema` and `json.verify_schema` refuse `file://` `$ref`s ([#9000](https://github.com/open-policy-agent/opa/issues/9000))
+
+A schema passed to either built-in, including one taken from input, is no longer allowed to read a local file through a `file://` `$ref`. Remote `$ref`s are unchanged and still follow `allow_net`.
+
+To restore the previous behavior, set `allow_filesystem` to `true` in the capabilities file passed with `--capabilities` (`opa eval`, `opa test`, or `opa run`). Schemas resolved while type checking a policy may still refer to local files.
+
 ### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
 
 `caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,

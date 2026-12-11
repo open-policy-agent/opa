@@ -152,6 +152,21 @@ This applies both to schemas resolved while type checking a policy, and to schem
 
 Similarly, the `allow_net` capability restricts what hosts the `http.send` built-in function may send requests to, and what hosts the `net.lookup_ip_addr` built-in function may resolve IP addresses for. When `allow_net` is set, `http.send` denies `unix://` destinations: those dial a local socket rather than a network host, so an allow-listed hostname in the URL does not authorize them. Leaving `allow_net` unset leaves `unix://` unrestricted.
 
+### Local file references
+
+`json.match_schema` and `json.verify_schema` refuse a `file://` `$ref`. The schema passed to either built-in can come from input, so the reference is not opened unless the capabilities file sets `allow_filesystem` to `true`.
+
+```json title="capabilities.json"
+{
+    "builtins": [ ... ],
+    "allow_filesystem": true
+}
+```
+
+Start from the capabilities file for the OPA version you run (`opa capabilities --current`) and add that key, then pass the file with `--capabilities` to `opa eval`, `opa test`, or `opa run`.
+
+Schemas resolved while type checking a policy may still refer to local files. Those schemas are supplied by the policy author.
+
 ### Features
 
 Some features of OPA can be toggled on and off through the `features` list:
@@ -250,6 +265,7 @@ Use the following JSON structure to build more complex capability checks.
     "mycompany.com",
     "database.safe"
   ],
+  "allow_filesystem": true, // OPTIONAL: permits file:// $refs in json.match_schema and json.verify_schema. Omitted or false refuses them.
   "future_keywords": ["in"]
 }
 ```

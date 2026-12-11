@@ -1228,6 +1228,9 @@ func loadCompilerFromStore(ctx context.Context, store storage.Store, txn storage
 
 	compiler := ast.NewCompiler().
 		WithEnablePrintStatements(enablePrintStatements)
+	if popts.Capabilities != nil {
+		compiler = compiler.WithCapabilities(popts.Capabilities)
+	}
 
 	if popts.RegoVersion != ast.RegoUndefined {
 		compiler = compiler.WithDefaultRegoVersion(popts.RegoVersion)

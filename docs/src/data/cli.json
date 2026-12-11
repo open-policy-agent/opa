@@ -1111,6 +1111,13 @@
       },
       {
         "default": "",
+        "description": "set capabilities version or capabilities.json file path",
+        "name": "--capabilities",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
         "description": "set path of configuration file",
         "name": "--config-file",
         "shorthand": "-c",

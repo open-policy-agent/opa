@@ -113,7 +113,7 @@ func TestEvaluateBundle(t *testing.T) {
 
 			info := ast.MustParseTerm(`{"name": "test/bundle1"}`)
 
-			config, err := evaluateBundle(t.Context(), "test-id", info, b, "data.foo.bar")
+			config, err := evaluateBundle(t.Context(), "test-id", info, b, "data.foo.bar", nil)
 			if err != nil {
 				t.Fatal(err)
 			}

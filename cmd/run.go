@@ -56,11 +56,13 @@ type runCmdParams struct {
 	skipKnownSchemaCheck bool
 	excludeVerifyFiles   []string
 	cipherSuites         []string
+	capabilities         *capabilitiesFlag
 }
 
 func newRunParams() runCmdParams {
 	return runCmdParams{
 		rt:              runtime.NewParams(),
+		capabilities:    newCapabilitiesFlag(),
 		authentication:  util.NewEnumFlag("off", []string{"token", "tls", "off"}),
 		authorization:   util.NewEnumFlag("off", []string{"basic", "off"}),
 		minTLSVersion:   util.NewEnumFlag("1.2", []string{"1.0", "1.1", "1.2", "1.3"}),
@@ -268,6 +270,7 @@ See https://godoc.org/crypto/tls#pkg-constants for more information.
 	addConfigOverrideFiles(runCommand.Flags(), &cmdParams.rt.ConfigOverrideFiles)
 	addBundleModeFlag(runCommand.Flags(), &cmdParams.rt.BundleMode)
 	addReadAstValuesFromStoreFlag(runCommand.Flags(), &cmdParams.rt.ReadAstValuesFromStore, false)
+	addCapabilitiesFlag(runCommand.Flags(), cmdParams.capabilities)
 
 	runCommand.Flags().BoolVar(&cmdParams.skipVersionCheck, "skip-version-check", false, "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)")
 
@@ -386,6 +389,9 @@ func initRuntime(ctx context.Context, params runCmdParams, args []string, addrSe
 	}
 
 	params.rt.SkipKnownSchemaCheck = params.skipKnownSchemaCheck
+	if params.capabilities != nil {
+		params.rt.Capabilities = params.capabilities.C
+	}
 
 	if len(params.cipherSuites) > 0 {
 		cipherSuites, err := verifyCipherSuites(params.cipherSuites)

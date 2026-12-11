@@ -30,6 +30,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/open-policy-agent/opa/v1/util/test"
 )
 
 type jsonSchemaTest struct {
@@ -270,6 +272,35 @@ func TestAllowNetIsPerSchemaLoader(t *testing.T) {
 			}()
 		}
 		wg.Wait()
+	})
+}
+
+func TestAllowFilesystemControlsFileReferences(t *testing.T) {
+	root := test.TempDirOf(t, "leaf.json", `{"type": "string"}`)
+	leaf := filepath.Join(root, "leaf.json")
+	mid := filepath.Join(root, "mid.json")
+	midBody := fmt.Sprintf(`{"$ref": %q}`, "file://"+filepath.ToSlash(leaf))
+	if err := os.WriteFile(mid, []byte(midBody), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	schema := fmt.Sprintf(`{"$ref": %q}`, "file://"+filepath.ToSlash(mid))
+
+	t.Run("default denies nested file references", func(t *testing.T) {
+		_, err := NewSchemaLoader().Compile(NewStringLoader(schema))
+		if err == nil {
+			t.Fatal("expected file reference to be denied, but compilation succeeded")
+		}
+		if !strings.Contains(err.Error(), "file reference loading disabled") {
+			t.Fatalf("expected file reference loading to be disabled, got %v", err)
+		}
+	})
+
+	t.Run("enabled permits nested file references", func(t *testing.T) {
+		sl := NewSchemaLoader()
+		sl.AllowFilesystem = true
+		if _, err := sl.Compile(NewStringLoader(schema)); err != nil {
+			t.Fatalf("expected file reference to be permitted, got %v", err)
+		}
 	})
 }
 
