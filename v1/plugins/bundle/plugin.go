@@ -642,19 +642,10 @@ func (p *Plugin) activate(ctx context.Context, name string, b *bundle.Bundle, is
 		defer p.log(name).Debug("Closing storage transaction (%v).", txn.ID())
 
 		// Compile the bundle modules with a new compiler and set it on the
-		// transaction params for use by onCommit hooks.
-		// If activating a delta bundle, use the manager's compiler which should have
-		// the polices compiled on it.
-		var compiler *ast.Compiler
-		if b.Type() == bundle.DeltaBundleType {
-			compiler = p.manager.GetCompiler()
-		}
-
-		if compiler == nil {
-			compiler = ast.NewCompiler()
-		}
-
-		compiler = compiler.WithPathConflictsCheck(storage.NonEmpty(ctx, p.manager.Store, txn)).
+		// transaction params for use by onCommit hooks. A delta bundle gets a
+		// new compiler too: compiling resets the compiler in place, and queries
+		// evaluate with the manager's compiler until this transaction commits.
+		compiler := ast.NewCompiler().WithPathConflictsCheck(storage.NonEmpty(ctx, p.manager.Store, txn)).
 			WithEnablePrintStatements(p.manager.EnablePrintStatements())
 
 		if b.Manifest.Roots != nil {
