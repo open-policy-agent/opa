@@ -1,0 +1,132 @@
+---
+cases:
+  - note: netcidrmerge/mixed families, ipv6 prefix covering the ipv4-mapped block does not absorb ipv4
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["10.0.0.0/8", "::/1"], x)
+        }
+    want_result:
+      - x:
+          - 10.0.0.0/8
+          - ::/1
+  - note: netcidrmerge/mixed families, ipv6 prefix covering the ipv4-mapped block does not absorb ipv4, reversed
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::/1", "10.0.0.0/8"], x)
+        }
+    want_result:
+      - x:
+          - 10.0.0.0/8
+          - ::/1
+  - note: netcidrmerge/mixed families, ipv6 prefix covering the ipv4-mapped block does not absorb ipv4, set operand
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge({"10.0.0.0/8", "::/1"}, x)
+        }
+    want_result:
+      - x:
+          - 10.0.0.0/8
+          - ::/1
+  - note: netcidrmerge/mixed families, ipv4 still merges within its family
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["10.0.0.0/9", "::/1", "10.128.0.0/9"], x)
+        }
+    want_result:
+      - x:
+          - 10.0.0.0/8
+          - ::/1
+  - note: netcidrmerge/mixed families, ipv6 still merges within its family
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::/2", "4000::/2", "10.0.0.0/8"], x)
+        }
+    want_result:
+      - x:
+          - 10.0.0.0/8
+          - ::/1
+  - note: netcidrmerge/mixed families, both default routes
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["0.0.0.0/0", "::/0"], x)
+        }
+    want_result:
+      - x:
+          - 0.0.0.0/0
+          - ::/0
+  - note: netcidrmerge/mixed families, longest ipv6 prefix covering the ipv4-mapped block
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::/80", "1.2.3.4/32"], x)
+        }
+    want_result:
+      - x:
+          - 1.2.3.4/32
+          - ::/80
+  - note: netcidrmerge/mixed families, ipv6 prefix not covering the ipv4-mapped block
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::/81", "1.2.3.4/32"], x)
+        }
+    want_result:
+      - x:
+          - 1.2.3.4/32
+          - ::/81
+  - note: netcidrmerge/mixed families, ipv4-mapped literal still merges with ipv4
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::ffff:10.0.0.0/104", "11.0.0.0/8", "::/1"], x)
+        }
+    want_result:
+      - x:
+          - 10.0.0.0/7
+          - ::/1
+  - note: netcidrmerge/mixed families, ipv4-mapped block counts as ipv4
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := x if {
+        	net.cidr_merge(["::ffff:0:0/96", "::/1"], x)
+        }
+    want_result:
+      - x:
+          - 0.0.0.0/0
+          - ::/1
