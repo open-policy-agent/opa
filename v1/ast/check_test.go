@@ -3916,6 +3916,422 @@ allow if http.send({"method": "get", "url": "https://example.com"}).body.ok`},
 	}
 }
 
+func TestCheckFunctionBodiesAgainstArgumentTypes(t *testing.T) {
+	const fooSchema = `{
+		"type": "object",
+		"properties": {
+			"foo": {"type": "object", "properties": {"bar": {"type": "string"}}},
+			"items": {"type": "array", "items": {"type": "object", "properties": {"bar": {"type": "string"}}}},
+			"s": {"type": "string"},
+			"u": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"bar": {"type": "string"}}}]}
+		}
+	}`
+
+	callF := "mod0.rego:2: rego_type_error: data.p.f: invalid argument(s)"
+	undefinedBaz := "\tmod0.rego:4: rego_type_error: undefined ref: foo.baz"
+
+	tests := []struct {
+		note    string
+		modules []string
+		schema  string
+		errs    []string
+	}{
+		{
+			note: "argument with schema type",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "argument with schema type from annotation",
+			modules: []string{`package p
+
+# METADATA
+# schemas:
+#   - input.foo: {"type": "object", "properties": {"bar": {"type": "string"}}}
+c if f(input.foo)
+
+f(foo) if foo.baz`},
+			errs: []string{
+				"mod0.rego:6: rego_type_error: data.p.f: invalid argument(s)",
+				"\tmod0.rego:8: rego_type_error: undefined ref: foo.baz",
+			},
+		},
+		{
+			note: "argument with schema type assigned to variable",
+			modules: []string{`package p
+				c if { x := input.foo; f(x) }
+
+				f(foo) if foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "argument without schema type",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if foo.baz`},
+		},
+		{
+			note: "object literal argument",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if foo.baz`},
+			errs: []string{callF, undefinedBaz},
+		},
+		{
+			note: "rule value argument",
+			modules: []string{`package p
+				x := {"bar": "x"}
+				c if f(x)
+				f(foo) if foo.baz`},
+			errs: []string{
+				"mod0.rego:3: rego_type_error: data.p.f: invalid argument(s)",
+				undefinedBaz,
+			},
+		},
+		{
+			note: "scalar argument",
+			modules: []string{`package p
+				c if f("x")
+
+				f(foo) if foo.baz`},
+			errs: []string{callF, undefinedBaz},
+		},
+		{
+			note: "union argument",
+			modules: []string{`package p
+				c if f(input.u)
+
+				f(foo) if foo.bar`},
+			schema: fooSchema,
+		},
+		{
+			note: "union argument without field",
+			modules: []string{`package p
+				c if f(input.u)
+
+				f(foo) if foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "nullable argument",
+			modules: []string{`package p
+				c if { some x in [null, {"bar": "x"}]; f(x) }
+
+				f(foo) if foo.bar`},
+		},
+		{
+			note: "nullable argument without field",
+			modules: []string{`package p
+				c if { some x in [null, {"bar": "x"}]; f(x) }
+
+				f(foo) if foo.baz`},
+			errs: []string{callF, undefinedBaz},
+		},
+		{
+			note: "argument with result captured",
+			modules: []string{`package p
+				c := f(input.foo)
+
+				f(foo) := foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "argument destructured by function head",
+			modules: []string{`package p
+				c if f({"x": input.foo})
+
+				f({"x": foo}) if foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "argument not matched by function head",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if foo.baz
+				f([foo]) if foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "argument passed on to another function",
+			modules: []string{`package p
+				c if g(input.foo)
+
+				f(foo) if foo.baz
+
+				g(x) if f(x)`},
+			schema: fooSchema,
+			errs: []string{
+				"mod0.rego:2: rego_type_error: data.p.g: invalid argument(s)",
+				"\tmod0.rego:6: rego_type_error: data.p.f: invalid argument(s)",
+				"\t" + undefinedBaz,
+			},
+		},
+		{
+			note: "function in another module",
+			modules: []string{
+				`package p
+				import data.lib
+				c if lib.f(input.foo)`,
+				`package lib
+
+				f(foo) if foo.baz`,
+			},
+			schema: fooSchema,
+			errs: []string{
+				"mod0.rego:3: rego_type_error: data.lib.f: invalid argument(s)",
+				"\tmod1.rego:3: rego_type_error: undefined ref: foo.baz",
+			},
+		},
+		{
+			note: "call in comprehension",
+			modules: []string{`package p
+				c := [x | some x in input.items; f(x)]
+
+				f(foo) if foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "negated call",
+			modules: []string{`package p
+				c if not f(input.foo)
+
+				f(foo) if foo.baz`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "calls passing the same type",
+			modules: []string{`package p
+				c if f(input.foo)
+				d if f(input.foo)
+				f(foo) if foo.baz`},
+			schema: fooSchema,
+			errs: []string{
+				callF,
+				undefinedBaz,
+				"mod0.rego:3: rego_type_error: data.p.f: invalid argument(s)",
+				undefinedBaz,
+			},
+		},
+		{
+			note: "every definition fails",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if foo.baz
+				f(foo) if foo.qux`},
+			schema: fooSchema,
+			errs: []string{
+				callF,
+				undefinedBaz,
+				"\tmod0.rego:5: rego_type_error: undefined ref: foo.qux",
+			},
+		},
+		{
+			note: "else fails",
+			modules: []string{`package p
+				c := f(input.foo)
+
+				f(foo) := foo.baz if { true } else := foo.qux`},
+			schema: fooSchema,
+			errs: []string{
+				callF,
+				undefinedBaz,
+				"\tmod0.rego:4: rego_type_error: undefined ref: foo.qux",
+			},
+		},
+		{
+			note: "another definition succeeds",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if foo.baz
+				f(foo) if foo.bar`},
+			schema: fooSchema,
+		},
+		{
+			note: "else succeeds",
+			modules: []string{`package p
+				c := f(input.foo)
+
+				f(foo) := foo.baz if { true } else := foo.bar`},
+			schema: fooSchema,
+		},
+		{
+			note: "default definition",
+			modules: []string{`package p
+				c := f(input.foo)
+
+				default f(_) := ""
+				f(foo) := foo.baz`},
+			schema: fooSchema,
+		},
+		{
+			note: "definitions checking type",
+			modules: []string{`package p
+				c if f(input.s)
+				d if f(input.foo)
+				e if f(input.u)
+
+				f(x) if { is_string(x); x == "a" }
+				f(x) if { is_object(x); x.bar == "a" }`},
+			schema: fooSchema,
+		},
+		{
+			note: "definition checking type fails",
+			modules: []string{`package p
+				c if f(input.s)
+
+				f(x) if { is_string(x); x.baz }
+				f(x) if { is_object(x); x.baz }`},
+			schema: fooSchema,
+			errs: []string{
+				callF,
+				"\tmod0.rego:4: rego_type_error: undefined ref: x.baz",
+			},
+		},
+		{
+			note: "type check rejecting argument",
+			modules: []string{`package p
+				c if f(input.s)
+				d if not f(input.s)
+
+				f(x) if { is_object(x); x.bar == "a" }`},
+			schema: fooSchema,
+		},
+		{
+			note: "type check passed by argument",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if { is_object(foo); foo.baz }`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "negated type check rejecting argument",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if { not is_object(foo); foo.baz }`},
+			schema: fooSchema,
+		},
+		{
+			note: "type check rejecting argument field",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if { is_object(foo.bar); foo.bar.baz }`},
+			schema: fooSchema,
+		},
+		{
+			note: "type_name rejecting argument",
+			modules: []string{`package p
+				c if f(input.s)
+
+				f(x) if { type_name(x) == "object"; x.bar == "a" }
+				f(x) if { "object" == type_name(x); x.bar == "a" }
+				f(x) if { type_name(x) != "string"; x.bar == "a" }
+				f(x) if { not type_name(x) == "string"; x.bar == "a" }
+				f(x) if { t := type_name(x); t == "object"; x.bar == "a" }`},
+			schema: fooSchema,
+		},
+		{
+			note: "type_name passed by argument",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(foo) if { type_name(foo) == "object"; foo.baz }`},
+			schema: fooSchema,
+			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "argument unused by function",
+			modules: []string{`package p
+				c if f(input.foo)
+
+				f(_) if input.foo.bar`},
+			schema: fooSchema,
+		},
+		{
+			note: "function with errors",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if { foo.baz; 1 == "x" }`},
+			errs: []string{"mod0.rego:4: rego_type_error: match error"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			modules := map[string]*Module{}
+			for i, module := range tc.modules {
+				name := fmt.Sprintf("mod%d.rego", i)
+				mod, err := ParseModuleWithOpts(name, module, ParserOptions{ProcessAnnotation: true})
+				if err != nil {
+					t.Fatal(err)
+				}
+				modules[name] = mod
+			}
+
+			c := NewCompiler().WithUseTypeCheckAnnotations(true)
+			if tc.schema != "" {
+				ss := NewSchemaSet()
+				ss.Put(SchemaRootRef, util.MustUnmarshalJSON([]byte(tc.schema)))
+				c = c.WithSchemas(ss)
+			}
+			c.Compile(modules)
+
+			var errs []string
+			var add func(Errors, string)
+			add = func(es Errors, indent string) {
+				for _, err := range es {
+					errs = append(errs, indent+strings.SplitN(err.Error(), "\n", 2)[0])
+					if d, ok := err.Details.(*callErrDetail); ok {
+						add(d.Errors, indent+"\t")
+					}
+				}
+			}
+			add(c.Errors, "")
+			if !slices.Equal(errs, tc.errs) {
+				t.Fatalf("expected errors:\n\n%s\n\ngot:\n\n%s", strings.Join(tc.errs, "\n"), c.Errors)
+			}
+		})
+	}
+}
+
+func TestCheckFunctionBodiesAgainstArgumentTypesMessage(t *testing.T) {
+	_, err := CompileModules(map[string]string{"p.rego": `package p
+c if g({"bar": "x"})
+f(foo) if foo.baz
+g(x) if f(x)`})
+
+	exp := `1 error occurred: p.rego:2: rego_type_error: data.p.g: invalid argument(s)
+	p.rego:4: data.p.f: invalid argument(s)
+		p.rego:3: undefined ref: foo.baz
+			foo.baz
+			    ^
+			    have: "baz"
+			    want (one of): ["bar"]`
+	if err == nil || err.Error() != exp {
+		t.Fatalf("expected error:\n\n%s\n\ngot:\n\n%v", exp, err)
+	}
+}
+
 func TestTypeCheckerEnvResolvesBuiltins(t *testing.T) {
 	env := newTypeChecker().Env(BuiltinMap)
 	for _, bi := range BuiltinMap {
