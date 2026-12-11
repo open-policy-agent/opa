@@ -7387,6 +7387,39 @@ func rewriteDynamicsShallow(original *Expr, f *equalityFactory, term *Term, resu
 	return result, term
 }
 
+type dynamicRefEntry struct {
+	ref   Ref
+	local Var
+}
+
+type dynamicRefCache struct {
+	buckets map[int][]dynamicRefEntry
+}
+
+func (c *dynamicRefCache) lookup(ref Ref) (Var, bool) {
+	if len(c.buckets) == 0 {
+		return "", false
+	}
+	for _, entry := range c.buckets[ref.Hash()] {
+		if entry.ref.Equal(ref) {
+			return entry.local, true
+		}
+	}
+	return "", false
+}
+
+func (c *dynamicRefCache) add(ref Ref, local Var) {
+	if c.buckets == nil {
+		c.buckets = make(map[int][]dynamicRefEntry)
+	}
+	h := ref.Hash()
+	c.buckets[h] = append(c.buckets[h], dynamicRefEntry{ref: ref, local: local})
+}
+
+func canCacheDynamicRef(original *Expr, ref Ref) bool {
+	return !original.Negated && len(original.With) == 0 && ref.IsGround()
+}
+
 // rewriteDynamics will rewrite the body so that dynamic terms (i.e., refs and
 // comprehensions) are bound to vars earlier in the query. This translation
 // results in eager evaluation.
@@ -7400,48 +7433,49 @@ func rewriteDynamicsShallow(original *Expr, f *equalityFactory, term *Term, resu
 // __local0__ = data.bar; foo(__local0__) = 1
 func rewriteDynamics(f *equalityFactory, body Body) Body {
 	result := make(Body, 0, len(body))
+	var cache dynamicRefCache
 	for _, expr := range body {
 		switch {
 		case expr.IsEquality():
-			result = rewriteDynamicsEqExpr(f, expr, result)
+			result = rewriteDynamicsEqExpr(f, &cache, expr, result)
 		case expr.IsCall():
-			result = rewriteDynamicsCallExpr(f, expr, result)
+			result = rewriteDynamicsCallExpr(f, &cache, expr, result)
 		case expr.IsEvery():
-			result = rewriteDynamicsEveryExpr(f, expr, result)
+			result = rewriteDynamicsEveryExpr(f, &cache, expr, result)
 		case expr.IsNot():
 			result = rewriteDynamicsNotExpr(f, expr, result)
 		case expr.IsAnd(), expr.IsOr():
 			result = rewriteDynamicsLogicalExpr(f, expr, result)
 		default:
-			result = rewriteDynamicsTermExpr(f, expr, result)
+			result = rewriteDynamicsTermExpr(f, &cache, expr, result)
 		}
 	}
 	return result
 }
 
-func rewriteDynamicsEqExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsEqExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	if !validEqAssignArgCount(expr) {
 		return appendToBody(result, expr)
 	}
 	terms := expr.Terms.([]*Term)
-	result, terms[1] = rewriteDynamicsInTerm(expr, f, terms[1], result)
-	result, terms[2] = rewriteDynamicsInTerm(expr, f, terms[2], result)
+	result, terms[1] = rewriteDynamicsInTerm(expr, f, cache, terms[1], result)
+	result, terms[2] = rewriteDynamicsInTerm(expr, f, cache, terms[2], result)
 	result.Append(expr)
 	return result
 }
 
-func rewriteDynamicsCallExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsCallExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	terms := expr.Terms.([]*Term)
 	for i := 1; i < len(terms); i++ {
-		result, terms[i] = rewriteDynamicsOne(expr, f, terms[i], result)
+		result, terms[i] = rewriteDynamicsOne(expr, f, cache, terms[i], result)
 	}
 	result.Append(expr)
 	return result
 }
 
-func rewriteDynamicsEveryExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsEveryExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	ev := expr.Terms.(*Every)
-	result, ev.Domain = rewriteDynamicsOne(expr, f, ev.Domain, result)
+	result, ev.Domain = rewriteDynamicsOne(expr, f, cache, ev.Domain, result)
 	ev.Body = rewriteDynamics(f, ev.Body)
 	result.Append(expr)
 	return result
@@ -7467,18 +7501,18 @@ func rewriteDynamicsLogicalExpr(f *equalityFactory, expr *Expr, result Body) Bod
 	return result
 }
 
-func rewriteDynamicsTermExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsTermExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	term := expr.Terms.(*Term)
-	result, expr.Terms = rewriteDynamicsInTerm(expr, f, term, result)
+	result, expr.Terms = rewriteDynamicsInTerm(expr, f, cache, term, result)
 	result.Append(expr)
 	return result
 }
 
-func rewriteDynamicsInTerm(original *Expr, f *equalityFactory, term *Term, result Body) (Body, *Term) {
+func rewriteDynamicsInTerm(original *Expr, f *equalityFactory, cache *dynamicRefCache, term *Term, result Body) (Body, *Term) {
 	switch v := term.Value.(type) {
 	case Ref:
 		for i := 1; i < len(v); i++ {
-			result, v[i] = rewriteDynamicsOne(original, f, v[i], result)
+			result, v[i] = rewriteDynamicsOne(original, f, cache, v[i], result)
 		}
 	case *ArrayComprehension:
 		v.Body = rewriteDynamics(f, v.Body)
@@ -7489,27 +7523,37 @@ func rewriteDynamicsInTerm(original *Expr, f *equalityFactory, term *Term, resul
 	case *Not:
 		v.Body = rewriteDynamics(f, v.Body)
 	default:
-		result, term = rewriteDynamicsOne(original, f, term, result)
+		result, term = rewriteDynamicsOne(original, f, cache, term, result)
 	}
 	return result, term
 }
 
-func rewriteDynamicsOne(original *Expr, f *equalityFactory, term *Term, result Body) (Body, *Term) {
+func rewriteDynamicsOne(original *Expr, f *equalityFactory, cache *dynamicRefCache, term *Term, result Body) (Body, *Term) {
 	switch v := term.Value.(type) {
 	case Ref:
 		for i := 1; i < len(v); i++ {
-			result, v[i] = rewriteDynamicsOne(original, f, v[i], result)
+			result, v[i] = rewriteDynamicsOne(original, f, cache, v[i], result)
+		}
+		cacheable := canCacheDynamicRef(original, v)
+		if cacheable {
+			if local, ok := cache.lookup(v); ok {
+				return result, NewTerm(local).SetLocation(term.Location)
+			}
 		}
 		generated := f.Generate(term)
 		generated.With = original.With
 		result.Append(generated)
 		connectGeneratedExprs(original, generated)
-		f.gen.recordSubjectNoCopy(generated.Operand(0).Value.(Var), term)
+		local := generated.Operand(0).Value.(Var)
+		f.gen.recordSubjectNoCopy(local, term)
+		if cacheable {
+			cache.add(v, local)
+		}
 		return result, result[len(result)-1].Operand(0)
 	case *Array:
 		for i := range v.Len() {
 			var t *Term
-			result, t = rewriteDynamicsOne(original, f, v.Elem(i), result)
+			result, t = rewriteDynamicsOne(original, f, cache, v.Elem(i), result)
 			v.set(i, t)
 		}
 		return result, term
@@ -7517,8 +7561,8 @@ func rewriteDynamicsOne(original *Expr, f *equalityFactory, term *Term, result B
 		pairs := make([][2]*Term, v.Len())
 		for j, elem := range v.sortedKeys() {
 			var key, value *Term
-			result, key = rewriteDynamicsOne(original, f, elem.key, result)
-			result, value = rewriteDynamicsOne(original, f, elem.value, result)
+			result, key = rewriteDynamicsOne(original, f, cache, elem.key, result)
+			result, value = rewriteDynamicsOne(original, f, cache, elem.value, result)
 			pairs[j] = [2]*Term{key, value}
 		}
 		return result, ObjectTerm(pairs...).SetLocation(term.Location)
@@ -7526,7 +7570,7 @@ func rewriteDynamicsOne(original *Expr, f *equalityFactory, term *Term, result B
 		terms := make([]*Term, 0, v.Len())
 		for _, term := range v.Slice() {
 			var rw *Term
-			result, rw = rewriteDynamicsOne(original, f, term, result)
+			result, rw = rewriteDynamicsOne(original, f, cache, term, result)
 			terms = append(terms, rw)
 		}
 		return result, SetTerm(terms...).SetLocation(term.Location)

@@ -7093,7 +7093,7 @@ func TestRewriteDeclaredVars(t *testing.T) {
 				package test
 				x = []
 				y = {}
-				p if { __local1__ = data.test.y; __local2__ = data.test.y; walk(__local1__, [__local0__, __local2__]) }
+				p if { __local1__ = data.test.y; walk(__local1__, [__local0__, __local1__]) }
 			`,
 		},
 		{
@@ -8492,7 +8492,7 @@ func TestCompilerRewriteDynamicTerms(t *testing.T) {
 		{`obj_compr if { {"a": "b" | [str]} }`, `{"a": "b" | __local0__ = data.test.str; [__local0__]}`},
 		{`obj_compr2 if { {"a": "b" | {"a": "b" | [str]}} }`, `{"a": "b" | {"a": "b" | __local0__ = data.test.str; [__local0__]}}`},
 		{`equality if { str = str }`, `data.test.str = data.test.str`},
-		{`equality2 if { [str] = [str] }`, `__local0__ = data.test.str; __local1__ = data.test.str; [__local0__] = [__local1__]`},
+		{`equality2 if { [str] = [str] }`, `__local0__ = data.test.str; [__local0__] = [__local0__]`},
 		{`call if { startswith(str, "") }`, `__local0__ = data.test.str; startswith(__local0__, "")`},
 		{`call2 if { count([str], n) }`, `__local0__ = data.test.str; count([__local0__], n)`},
 		{`eq_with if { [str] = [1] with input as 1 }`, `__local0__ = data.test.str with input as 1; [__local0__] = [1] with input as 1`},
@@ -8506,6 +8506,18 @@ func TestCompilerRewriteDynamicTerms(t *testing.T) {
 		{`every_domain_array_w_calls if { every _ in [1 / 2, "foo", abs(-1)] { true } }`, `div(1, 2, __local2__); abs(-1, __local3__); __local1__ = [__local2__, "foo", __local3__]; every __local0__, _ in __local1__ { true }`},
 		{`every_body if { every _ in [] { [str] } }`,
 			`__local1__ = []; every __local0__, _ in __local1__ { __local2__ = data.test.str; [__local2__] }`},
+		{`repeated_ref if { input.x > 0; input.x < 10; input.x != 5 }`,
+			`__local0__ = input.x; gt(__local0__, 0); lt(__local0__, 10); neq(__local0__, 5)`},
+		{`repeated_ref_with if { input.x > 0; input.x < 10 with input as {"x": 1} }`,
+			`__local0__ = input.x; gt(__local0__, 0); __local1__ = input.x with input as {"x": 1}; lt(__local1__, 10) with input as {"x": 1}`},
+		{`repeated_ref_with_first if { input.x > 0 with input as {"x": 1}; input.x < 10 }`,
+			`__local0__ = input.x with input as {"x": 1}; gt(__local0__, 0) with input as {"x": 1}; __local1__ = input.x; lt(__local1__, 10)`},
+		{`repeated_ref_non_ground if { some i; input.arr[i] > 0; input.arr[i] < 10 }`,
+			`__local1__ = input.arr[__local0__]; gt(__local1__, 0); __local2__ = input.arr[__local0__]; lt(__local2__, 10)`},
+		{`repeated_ref_compr_scope if { input.x > 0; [1 | input.x < 10] }`,
+			`__local0__ = input.x; gt(__local0__, 0); [1 | __local1__ = input.x; lt(__local1__, 10)]`},
+		{`repeated_ref_every_scope if { input.x > 0; every _ in [] { input.x < 10 } }`,
+			`__local2__ = input.x; gt(__local2__, 0); __local1__ = []; every __local0__, _ in __local1__ { __local3__ = input.x; lt(__local3__, 10) }`},
 	}
 
 	for _, tc := range tests {
@@ -8519,6 +8531,81 @@ func TestCompilerRewriteDynamicTerms(t *testing.T) {
 			result := c.Modules["test"].Rules[1].Body
 			if result.Compare(expected) != 0 {
 				t.Fatalf("\nExp: %v\nGot: %v", expected, result)
+			}
+		})
+	}
+}
+
+func TestCompilerRewriteDynamicTermsReusedLocations(t *testing.T) {
+	c := NewCompiler()
+	c.Modules["test"] = MustParseModuleWithOpts(`package test
+
+r if {
+	input.x > 0
+	input.x < 10
+}
+`, ParserOptions{AllFutureKeywords: true})
+	compileStages(c, StageRewriteDynamicTerms)
+	assertNotFailed(t, c)
+
+	body := c.Modules["test"].Rules[0].Body
+	if len(body) != 3 {
+		t.Fatalf("expected 3 exprs, got %d: %v", len(body), body)
+	}
+	firstArg := body[1].Operands()[0]
+	secondArg := body[2].Operands()[0]
+	if firstArg == secondArg {
+		t.Fatal("reused local term pointer must not be shared across expressions")
+	}
+	if firstArg.Location == nil || secondArg.Location == nil {
+		t.Fatalf("expected non-nil locations, got %v and %v", firstArg.Location, secondArg.Location)
+	}
+	if firstArg.Location.Row != 4 || secondArg.Location.Row != 5 {
+		t.Fatalf("expected distinct rows 4 and 5, got %d and %d", firstArg.Location.Row, secondArg.Location.Row)
+	}
+}
+
+func TestCompilerRewriteDynamicTermsNegatedNotReused(t *testing.T) {
+	tests := []struct {
+		name     string
+		module   string
+		expected string
+	}{
+		{
+			name: "negated_after",
+			module: `package test
+
+r if {
+	input.x > 0
+	not input.x < 10
+}
+`,
+			expected: `__local0__ = input.x; gt(__local0__, 0); __local1__ = input.x; not lt(__local1__, 10)`,
+		},
+		{
+			name: "negated_before",
+			module: `package test
+
+r if {
+	not input.x < 10
+	input.x > 0
+}
+`,
+			expected: `__local0__ = input.x; not lt(__local0__, 10); __local1__ = input.x; gt(__local1__, 0)`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewCompiler()
+			c.Modules["test"] = MustParseModule(tc.module)
+			compileStages(c, StageRewriteDynamicTerms)
+			assertNotFailed(t, c)
+
+			body := c.Modules["test"].Rules[0].Body
+			expected := MustParseBody(tc.expected)
+			if body.Compare(expected) != 0 {
+				t.Fatalf("\nExp: %v\nGot: %v", expected, body)
 			}
 		})
 	}
