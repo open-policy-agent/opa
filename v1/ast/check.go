@@ -43,6 +43,7 @@ type typeChecker struct {
 	withTrees           map[string]*typeTreeNode
 	replacedRules       func() map[*Rule]struct{}
 	replaced            map[*Rule]struct{}
+	dedupedRefs         map[*Expr][]Ref
 }
 
 // newTypeChecker returns a new typeChecker object that has no errors.
@@ -73,7 +74,7 @@ func (tc *typeChecker) newEnv(exist *TypeEnv) *TypeEnv {
 // the compilation that produced them, and the builtins in those closures are
 // already recorded by checkClosures.
 func (tc *typeChecker) copyForEnv() *typeChecker {
-	return tc.copy().WithRequiredCapabilities(nil)
+	return tc.copy().WithRequiredCapabilities(nil).WithDedupedRefs(nil)
 }
 
 func (tc *typeChecker) copy() *typeChecker {
@@ -87,11 +88,17 @@ func (tc *typeChecker) copy() *typeChecker {
 		WithBuiltins(tc.builtins).
 		WithDependentsResolver(tc.dependentsResolver).
 		WithDependenciesResolver(tc.dependencies).
-		WithRequiredCapabilities(tc.required)
+		WithRequiredCapabilities(tc.required).
+		WithDedupedRefs(tc.dedupedRefs)
 	// Closures are checked while CheckTypes runs, and need the rule
 	// environments it has recorded.
 	cpy.withTargets = tc.withTargets
 	return cpy
+}
+
+func (tc *typeChecker) WithDedupedRefs(refs map[*Expr][]Ref) *typeChecker {
+	tc.dedupedRefs = refs
+	return tc
 }
 
 func (tc *typeChecker) WithRequiredCapabilities(c *Capabilities) *typeChecker {
@@ -197,10 +204,11 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 	var errors []*Error
 
 	env = tc.newEnv(env)
-	vis := newRefChecker(env, tc.varRewriter)
+	vis := newRefChecker(env, tc.varRewriter, tc.dedupedRefs)
 	gv := NewGenericVisitor(vis.Visit)
 
 	var withExprs []*Expr
+	hasDedupedErrs := false
 	for _, bexpr := range body {
 		WalkExprs(bexpr, func(expr *Expr) bool {
 			exprEnv, exprVis, exprGV := env, vis, gv
@@ -210,7 +218,7 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 
 				if withEnv := tc.withEnv(env, expr); withEnv != env {
 					exprEnv = withEnv
-					exprVis = newRefChecker(withEnv, tc.varRewriter)
+					exprVis = newRefChecker(withEnv, tc.varRewriter, tc.dedupedRefs)
 					exprGV = NewGenericVisitor(exprVis.Visit)
 				}
 			}
@@ -220,7 +228,12 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 
 			// reset errors from previous iteration
 			exprVis.errs = nil
+			exprVis.dedupedErrs = nil
 			exprGV.Walk(expr)
+			if len(exprVis.dedupedErrs) > 0 {
+				hasDedupedErrs = true
+				errors = append(errors, exprVis.dedupedErrs...)
+			}
 			errors = append(errors, exprVis.errs...)
 
 			if err := tc.checkExpr(exprEnv, expr); err != nil {
@@ -240,6 +253,10 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 	}
 
 	errors = append(errors, tc.checkWithTargets(env, withExprs)...)
+
+	if hasDedupedErrs && len(errors) > 1 {
+		Errors(errors).Sort()
+	}
 
 	tc.err(errors...)
 	return env, errors
@@ -264,6 +281,7 @@ func (tc *typeChecker) CheckTypes(env *TypeEnv, sorted []util.T, as *AnnotationS
 	// The returned env keeps tc to type closures lazily, which needs none of
 	// the recorded environments.
 	tc.withTargets = nil
+	tc.dedupedRefs = nil
 	tc.errs.Sort()
 	return env, tc.errs
 }
@@ -819,7 +837,7 @@ func (tc *typeChecker) checkWithTarget(env *TypeEnv, ref Ref, exprs []*Expr) *Er
 // otherwise whether env has a type for ref, for a prefix of it or for something
 // below it.
 func (tc *typeChecker) withTargetDefined(env *TypeEnv, ref Ref) (bool, *Error) {
-	rc := newRefChecker(env, tc.varRewriter)
+	rc := newRefChecker(env, tc.varRewriter, nil)
 	if err := rc.checkRef(env, env.tree, ref, 0); err != nil {
 		return false, err
 	}
@@ -1189,14 +1207,16 @@ func (tc *typeChecker) err(errors ...*Error) {
 type refChecker struct {
 	env         *TypeEnv
 	errs        Errors
+	dedupedErrs Errors
 	varRewriter varRewriter
+	dedupedRefs map[*Expr][]Ref
 }
 
 func rewriteVarsNop(node Ref) Ref {
 	return node
 }
 
-func newRefChecker(env *TypeEnv, f varRewriter) *refChecker {
+func newRefChecker(env *TypeEnv, f varRewriter, dedupedRefs map[*Expr][]Ref) *refChecker {
 	if f == nil {
 		f = rewriteVarsNop
 	}
@@ -1204,6 +1224,17 @@ func newRefChecker(env *TypeEnv, f varRewriter) *refChecker {
 	return &refChecker{
 		env:         env,
 		varRewriter: f,
+		dedupedRefs: dedupedRefs,
+	}
+}
+
+func (rc *refChecker) checkDedupedRef(ref Ref) {
+	if err := rc.checkApply(rc.env, ref); err != nil {
+		rc.dedupedErrs = append(rc.dedupedErrs, err)
+		return
+	}
+	if err := rc.checkRef(rc.env, rc.env.tree, ref, 0); err != nil {
+		rc.dedupedErrs = append(rc.dedupedErrs, err)
 	}
 }
 
@@ -1212,6 +1243,9 @@ func (rc *refChecker) Visit(x any) bool {
 	case *ArrayComprehension, *ObjectComprehension, *SetComprehension:
 		return true
 	case *Expr:
+		for _, ref := range rc.dedupedRefs[x] {
+			rc.checkDedupedRef(ref)
+		}
 		switch terms := x.Terms.(type) {
 		case []*Term:
 			vis := NewGenericVisitor(rc.Visit)

@@ -2187,7 +2187,7 @@ func TestTopDownPartialEval(t *testing.T) {
 		{
 			note:        "copy propagation: tautology in query, input ref",
 			query:       "input.a == input.a",
-			wantQueries: []string{`__localq1__ = input.a`},
+			wantQueries: []string{`__localq0__ = input.a`},
 		},
 		{
 			note:        "copy propagation: tautology in query, var ref, var is input",
