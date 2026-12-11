@@ -21,6 +21,8 @@ import (
 	"github.com/open-policy-agent/opa/internal/debug"
 	"github.com/open-policy-agent/opa/internal/file/archive"
 	"github.com/open-policy-agent/opa/internal/ref"
+	"github.com/open-policy-agent/opa/internal/wasm/encoding"
+	"github.com/open-policy-agent/opa/internal/wasm/module"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/open-policy-agent/opa/v1/format"
@@ -28,6 +30,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/loader"
 	"github.com/open-policy-agent/opa/v1/util"
 	"github.com/open-policy-agent/opa/v1/util/test"
+	"github.com/open-policy-agent/opa/v1/version"
 )
 
 func TestCompilerV1Module(t *testing.T) {
@@ -2161,6 +2164,20 @@ func TestCompilerWasmTarget(t *testing.T) {
 
 			if len(compiler.bundle.WasmModules) == 0 {
 				t.Fatal("expected to find compiled wasm module")
+			}
+
+			mod, err := encoding.ReadModule(bytes.NewReader(compiler.bundle.WasmModules[0].Raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(mod.Customs, func(section module.CustomSection) bool {
+				return section.Name == "opa_version"
+			})
+			if i < 0 {
+				t.Fatal("expected to find an opa_version custom section")
+			}
+			if got := string(mod.Customs[i].Data); got != version.Version {
+				t.Errorf("opa_version = %q, want %q", got, version.Version)
 			}
 
 			if len(compiler.bundle.Wasm) != 0 {
