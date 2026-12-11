@@ -5,7 +5,6 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
 
 	"github.com/spf13/cobra"
@@ -41,7 +40,7 @@ the same as '` + root.Name() + ` run' without --server.
 			cmd.SilenceErrors = true
 			cmd.SilenceUsage = true
 
-			ctx := context.Background()
+			ctx := cmd.Context()
 			rt, err := initRuntime(ctx, cmdParams, args, false)
 			if err != nil {
 				fmt.Println("error:", err)
