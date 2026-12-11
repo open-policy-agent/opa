@@ -2120,6 +2120,56 @@ p if {
 	}
 }
 
+func TestCompilerOptimizationV0SupportRuleLocations(t *testing.T) {
+	files := map[string]string{
+		"a.rego": `package x
+import rego.v1
+r[k] if { some k in input.ks }
+`,
+		"main.rego": `package x
+contains[y] { y := input.ys[_] }
+allow { r[input.k] == true; contains[input.y] }
+`,
+	}
+
+	test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+		buf := bytes.NewBuffer(nil)
+		compiler := New().
+			WithRegoVersion(ast.RegoV0).
+			WithFS(fsys).
+			WithPaths(root).
+			WithOptimizationLevel(1).
+			WithEntrypoints("x/allow").
+			WithOutput(buf)
+		if err := compiler.Build(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		b, err := bundle.NewReader(buf).WithRegoVersion(ast.RegoV0).Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rs, err := rego.New(
+			rego.Query("data.x.allow"),
+			rego.ParsedBundle("bundle.tar.gz", &b),
+			rego.Input(map[string]any{
+				"ks": []string{"a"},
+				"k":  "a",
+				"ys": []string{"z"},
+				"y":  "z",
+			}),
+			rego.SetRegoVersion(ast.RegoV0),
+		).Eval(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rs) != 1 || len(rs[0].Expressions) != 1 || rs[0].Expressions[0].Value != true {
+			t.Fatalf("expected data.x.allow to be true, got %v", rs)
+		}
+	})
+}
+
 func modulesToString(modules []bundle.ModuleFile) string {
 	var buf bytes.Buffer
 	for i, m := range modules {
@@ -2635,34 +2685,111 @@ func TestCompilerWasmTargetLazyCompile(t *testing.T) {
 	}
 }
 
-func TestCompilerWasmTargetOptimizedWithoutLocations(t *testing.T) {
+func TestCompilerPlanTargetOptimizationLocations(t *testing.T) {
 	files := map[string]string{
 		"test.rego": `package test
+import rego.v1
 
-# METADATA
-# entrypoint: true
-p := true`,
+r[k] := "first" if { k := input.k }
+r[k] := "second" if { k := input.k }
+`,
 	}
 
-	for _, level := range []int{1, 2, 3} {
-		t.Run(fmt.Sprintf("O%d", level), func(t *testing.T) {
+	test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+		compiler := New().
+			WithRegoVersion(ast.RegoV1).
+			WithFS(fsys).
+			WithPaths(root).
+			WithTarget(TargetPlan).
+			WithEntrypoints("test/r").
+			WithOptimizationLevel(1)
+		if err := compiler.Build(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		var locations []*ir.Location
+		var walkBlock func(*ir.Block)
+		walkBlock = func(block *ir.Block) {
+			for _, stmt := range block.Stmts {
+				switch stmt := stmt.(type) {
+				case *ir.ObjectInsertOnceStmt:
+					locations = append(locations, stmt.GetLocation())
+				case *ir.BlockStmt:
+					for _, nested := range stmt.Blocks {
+						walkBlock(nested)
+					}
+				case *ir.ScanStmt:
+					walkBlock(stmt.Block)
+				case *ir.NotStmt:
+					walkBlock(stmt.Block)
+				case *ir.WithStmt:
+					walkBlock(stmt.Block)
+				}
+			}
+		}
+
+		for _, plan := range compiler.policy.Plans.Plans {
+			for _, block := range plan.Blocks {
+				walkBlock(block)
+			}
+		}
+		for _, fn := range compiler.policy.Funcs.Funcs {
+			for _, block := range fn.Blocks {
+				walkBlock(block)
+			}
+		}
+
+		if len(locations) != 2 {
+			t.Fatalf("expected two ObjectInsertOnceStmt locations, got %d", len(locations))
+		}
+		for i, wantRow := range []int{4, 5} {
+			loc := locations[i]
+			if loc == nil {
+				t.Fatalf("ObjectInsertOnceStmt %d has no location", i)
+			}
+			if loc.Row != wantRow {
+				t.Errorf("ObjectInsertOnceStmt %d: expected row %d, got %d", i, wantRow, loc.Row)
+			}
+			if got := compiler.policy.Static.Files[loc.File].Value; got != "test.rego" {
+				t.Errorf("ObjectInsertOnceStmt %d: expected file test.rego, got %q", i, got)
+			}
+		}
+	})
+}
+
+func TestCompilerWasmTargetOptimizeDynamicBuiltin(t *testing.T) {
+	files := map[string]string{
+		"policy.rego": `package authz
+		import rego.v1
+
+		default allow := false
+
+		allow if {
+			"Group:1001" in graph.reachable(data.membership, {input.user})
+			"ResourceGroup:1001" in graph.reachable(data.membership, {input.resource})
+		}`,
+	}
+
+	for _, level := range []int{1, 2} {
+		t.Run(fmt.Sprintf("optimization_level_%d", level), func(t *testing.T) {
 			test.WithTestFS(files, true, func(root string, fsys fs.FS) {
 				compiler := New().
+					WithRegoVersion(ast.RegoV1).
 					WithFS(fsys).
 					WithPaths(root).
 					WithTarget(TargetWasm).
-					WithRegoAnnotationEntrypoints(true).
+					WithEntrypoints("authz/allow").
 					WithOptimizationLevel(level).
 					WithCapabilities(wasmABIVersions(ast.WasmABIVersion{Version: 1}))
 				if err := compiler.Build(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-
-				if len(compiler.bundle.WasmModules) == 0 {
-					t.Fatal("expected to find compiled wasm module")
+				if len(compiler.policy.Static.Files) == 0 {
+					t.Fatal("expected source file locations in compiled policy")
 				}
-
-				ensureEntrypointRemoved(t, compiler.bundle, "test/p")
+				if len(compiler.bundle.WasmModules) != 1 {
+					t.Fatalf("expected 1 Wasm module, got %d", len(compiler.bundle.WasmModules))
+				}
 			})
 		})
 	}
