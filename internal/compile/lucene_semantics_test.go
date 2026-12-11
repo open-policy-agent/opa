@@ -198,9 +198,6 @@ func toAny(xs []string) []any {
 func regoHolds(t *testing.T, c luceneCase, doc map[string]any) bool {
 	t.Helper()
 	module := luceneModule(c)
-	if !c.v2 {
-		module = strings.Replace(module, "package filters\n", "package filters\nimport future.keywords.not\n", 1)
-	}
 	rs, err := rego.New(
 		rego.Module("f.rego", module),
 		rego.Query("data.filters.include"),
@@ -246,7 +243,7 @@ func TestLuceneMatchesRego(t *testing.T) {
 		{note: "independent wildcards", rego: "input.doc.tags[_] == \"a\"\ninput.doc.colors[_] == \"b\""},
 		{note: "disjunction", rego: "include if \"a\" in input.doc.tags\ninclude if \"b\" in input.doc.colors"},
 		{note: "count is zero", rego: `count(input.doc.tags) == 0`},
-		{note: "not count is zero", rego: `not count(input.doc.tags) == 0`, reject: "nested call operand"},
+		{note: "not count is zero", rego: `not count(input.doc.tags) == 0`, reject: "no field operand"},
 		{note: "empty", rego: `input.doc.tags == []`},
 		{note: "not empty", rego: `input.doc.tags != []`},
 		{note: "not empty, negated", rego: `not input.doc.tags == []`},
@@ -328,6 +325,11 @@ func TestLuceneMatchesRego(t *testing.T) {
 		{note: "any prefix, none", rego: `strings.any_prefix_match(input.doc.name, set())`},
 		{note: "any suffix, empty", rego: `strings.any_suffix_match(input.doc.name, "")`},
 		{note: "not any prefix", rego: `not strings.any_prefix_match(input.doc.name, ["a", "c"])`},
+		{note: "assigned value, not", rego: "x := input.doc.name\nnot x == \"a\""},
+		{note: "assigned value, not startswith", rego: "x := input.doc.name\nnot startswith(x, \"a\")"},
+		{note: "assigned value, not, v2", rego: "x := input.doc.name\nnot x == \"a\"", v2: true},
+		{note: "unified value, not", rego: "input.doc.name = x\nnot x == \"a\""},
+		{note: "assigned value, also used positively, not", rego: "x := input.doc.name\nx != \"b\"\nnot x == \"a\""},
 		{note: "startswith, known first", rego: `startswith("abc", input.doc.name)`, reject: "must be known"},
 		{note: "not in", rego: `not input.doc.name in {"a", "b"}`},
 		{note: "null", rego: `input.doc.name == null`, reject: "missing, not null"},
@@ -352,6 +354,8 @@ func TestLuceneMatchesRego(t *testing.T) {
 		// Without a schema, the policy's use decides.
 		{note: "inferred, both", rego: "\"a\" in input.doc.tags\nnot input.doc.name == \"b\"\ninput.doc.level >= 2", inferred: true},
 		{note: "inferred, every and range", rego: "every p in input.doc.tags { p != \"a\" }\ninput.doc.level > 1", inferred: true},
+		{note: "inferred, not known in field", rego: `not "a" in input.doc.tags`, inferred: true},
+		{note: "inferred, not lt", rego: `not input.doc.level < 2`, inferred: true},
 		{note: "inferred, one field both ways", rego: "\"a\" in input.doc.tags\ninput.doc.tags != \"b\"", inferred: true, reject: "used both as an array and as a single value"},
 		{note: "inferred, both ways in two rules", rego: "include if \"a\" in input.doc.tags\ninclude if input.doc.tags == \"b\"", inferred: true, reject: "used both"},
 
@@ -407,6 +411,49 @@ func TestLuceneMatchesRego(t *testing.T) {
 				if want, got := regoHolds(t, c, doc), holds(doc); want != got {
 					t.Fatalf("rego=%v lucene=%v for %v", want, got, doc)
 				}
+			}
+		})
+	}
+}
+
+// A value that is bound before a negation is not defined if the field is missing,
+// so the filter has to require the field: documents without it are not included.
+func TestFilterAssignedValueUnderNegation(t *testing.T) {
+	for _, tc := range []struct {
+		note   string
+		rego   string
+		lucene string
+		sql    string
+	}{
+		{
+			note:   "assigned value",
+			rego:   "x := input.doc.name\nnot x == \"a\"",
+			lucene: `(name:[* TO *] AND NOT name:"a")`,
+			sql:    `(NOT doc.name = E'a' AND doc.name IS NOT NULL)`,
+		},
+		{
+			note:   "unified value",
+			rego:   "input.doc.name = x\nnot x == \"a\"",
+			lucene: `(name:[* TO *] AND NOT name:"a")`,
+			sql:    `(NOT doc.name = E'a' AND doc.name IS NOT NULL)`,
+		},
+		{
+			note:   "negation of the field, no binding",
+			rego:   `not input.doc.name == "a"`,
+			lucene: `(*:* AND NOT name:"a")`,
+			sql:    `NOT doc.name = E'a'`,
+		},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			node, all, none, err := translate(t, luceneCase{rego: tc.rego, v2: false})
+			if err != nil || all || none {
+				t.Fatalf("expected a filter, got all=%v none=%v err=%v", all, none, err)
+			}
+			if got, err := node.AsLucene(); err != nil || got != tc.lucene {
+				t.Errorf("lucene: expected %q, got %q (err: %v)", tc.lucene, got, err)
+			}
+			if got, err := node.AsSQL("postgres"); err != nil || !strings.HasSuffix(got, tc.sql) {
+				t.Errorf("sql: expected %q at the end, got %q (err: %v)", tc.sql, got, err)
 			}
 		})
 	}
