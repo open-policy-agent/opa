@@ -9,10 +9,8 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  actions: read # SARIF upload looks up the workflow run (private repos)
   contents: read
   pull-requests: read # gen-checks-input.sh reads the PR via the API (private repos)
-  security-events: write
 
 jobs:
   # Check what types of changes this PR contains
@@ -296,14 +294,23 @@ jobs:
     runs-on: ubuntu-24.04
     needs: check-changes
     if: ${{ needs.check-changes.outputs.yaml == 'true' }}
+    permissions:
+      contents: read
+      security-events: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
+      # Private forks have no code scanning to upload to, so report inline
+      # and fail on what code scanning would block.
       - name: Run zizmor
         uses: zizmorcore/zizmor-action@v0.9.2
+        with:
+          advanced-security: ${{ !github.event.repository.private }}
+          annotations: ${{ github.event.repository.private }}
+          min-severity: ${{ github.event.repository.private && 'medium' || '' }}
 
   # Fails when .github/workflows/actions.lock is out of sync with the
   # workflows or a locked pin no longer verifies upstream.
