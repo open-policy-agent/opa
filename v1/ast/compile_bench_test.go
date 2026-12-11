@@ -224,3 +224,37 @@ func BenchmarkCompileRuleLayers(b *testing.B) {
 		})
 	}
 }
+
+// Rules typed with a schema for a path in data, like Regal's LSP rules. At 1000 rules:
+//
+//	81406003 ns/op // type of data computed for each rule
+//	10279679 ns/op // nodes along the path copied instead
+func BenchmarkCompileDataSchemaAnnotations(b *testing.B) {
+	for _, n := range []int{100, 1000} {
+		var sb strings.Builder
+		sb.WriteString(`# METADATA
+# scope: subpackages
+# schemas:
+#   - data.config: {"type": "object", "properties": {"enabled": {"type": "boolean"}}}
+package bench
+
+`)
+		for i := range n {
+			fmt.Fprintf(&sb, "r%d if data.config.enabled\n", i)
+		}
+		base := MustParseModuleWithOpts(sb.String(), ParserOptions{ProcessAnnotation: true})
+
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			for b.Loop() {
+				b.StopTimer()
+				mod := base.Copy()
+				b.StartTimer()
+
+				c := NewCompiler().WithUseTypeCheckAnnotations(true)
+				if c.Compile(map[string]*Module{"a.rego": mod}); c.Failed() {
+					b.Fatal(c.Errors)
+				}
+			}
+		})
+	}
+}
