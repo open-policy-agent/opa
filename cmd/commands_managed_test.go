@@ -14,6 +14,7 @@ func TestCommandVersionCheckFlagsHidden(t *testing.T) {
 		hidden        bool
 	}{
 		{command: "run", flag: "skip-version-check", hidden: true},
+		{command: "repl", flag: "skip-version-check", hidden: true},
 		{command: "version", flag: "check", hidden: true},
 	}
 

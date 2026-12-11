@@ -1,0 +1,25 @@
+# Verify that 'opa repl' evaluates queries read from stdin against the
+# policies it loaded.
+
+stdin queries.txt
+exec $OPA repl --skip-version-check ./policy/example.rego
+stdout '^true\nfalse\n'
+
+# Verify that 'opa repl' rejects the server flags, which 'opa run' accepts and
+# ignores without --server.
+
+! exec $OPA repl --addr localhost:8181
+stderr 'unknown flag: --addr'
+
+! exec $OPA repl --server
+stderr 'unknown flag: --server'
+
+-- queries.txt --
+data.example.allow with input as {"user": "alice"}
+data.example.allow with input as {"user": ""}
+-- policy/example.rego --
+package example
+
+default allow := false
+
+allow if input.user != ""
