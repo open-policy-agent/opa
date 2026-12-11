@@ -83,6 +83,12 @@ type evalCommandParams struct {
 	v2Compatible              bool
 	traceVarValues            bool
 	ReadAstValuesFromStore    bool
+	algorithm                 string
+	scope                     string
+	pubKey                    string
+	pubKeyID                  string
+	skipBundleVerify          bool
+	excludeVerifyFiles        []string
 	// seed, when set, seeds non-deterministic builtins via rego.EvalSeed,
 	// making their results reproducible across evaluation passes.
 	seed io.Reader
@@ -112,6 +118,8 @@ func newEvalCommandParams() evalCommandParams {
 		profileLimit:    newIntFlag(defaultProfileLimit),
 		prettyLimit:     newIntFlag(defaultPrettyLimit),
 		schema:          &schemaFlags{},
+		pubKeyID:        defaultPublicKeyID,
+		algorithm:       defaultTokenSigningAlg,
 	}
 }
 
@@ -255,6 +263,12 @@ ignored.
 See https://www.openpolicyagent.org/docs/latest/management-bundles/ for more details
 on bundle directory structures.
 
+The 'eval' command can also verify the signature of a signed bundle when used with
+the --bundle flag by providing --verification-key (and optionally --verification-key-id,
+--signing-alg, --scope, --exclude-files-verify, or --skip-verify).
+
+    $ ` + executable + ` eval --verification-key secret --signing-alg HS256 --bundle bundle.tar.gz 'data'
+
 The --data flag can be used to recursively load ALL *.rego, *.json, and
 *.yaml files under the specified directory.
 
@@ -382,6 +396,14 @@ access.
 	addStrictFlag(evalCommand.Flags(), &params.strict, false)
 	addCompatibleFlag(evalCommand.Flags(), &params.v0Compatible, &params.v1Compatible, &params.v2Compatible)
 	addReadAstValuesFromStoreFlag(evalCommand.Flags(), &params.ReadAstValuesFromStore, false)
+
+	// bundle verification config
+	addVerificationKeyFlag(evalCommand.Flags(), &params.pubKey)
+	addVerificationKeyIDFlag(evalCommand.Flags(), &params.pubKeyID, defaultPublicKeyID)
+	addSigningAlgFlag(evalCommand.Flags(), &params.algorithm, defaultTokenSigningAlg)
+	addBundleVerificationScopeFlag(evalCommand.Flags(), &params.scope)
+	addBundleVerificationSkipFlag(evalCommand.Flags(), &params.skipBundleVerify, false)
+	addBundleVerificationExcludeFilesFlag(evalCommand.Flags(), &params.excludeVerifyFiles)
 
 	root.AddCommand(evalCommand)
 }
@@ -610,12 +632,23 @@ func setupEval(args []string, params evalCommandParams) (*evalContext, error) {
 		return nil, err
 	}
 
+	bvc, err := buildVerificationConfig(params.pubKey, params.pubKeyID, params.algorithm, params.scope, params.excludeVerifyFiles)
+	if err != nil {
+		return nil, err
+	}
+	if bvc != nil && !params.bundlePaths.isFlagSet() {
+		return nil, errors.New("enable bundle mode (ie. --bundle) to verify bundle files or directories")
+	}
+
+	skipBundleVerify := params.skipBundleVerify || bvc == nil
+
 	regoArgs := []func(*rego.Rego){
 		rego.Query(query),
 		rego.Runtime(runtimeInfo),
 		rego.SetRegoVersion(params.regoVersion()),
 		rego.StoreReadAST(params.ReadAstValuesFromStore),
-		rego.SkipBundleVerification(true),
+		rego.BundleVerificationConfig(bvc),
+		rego.SkipBundleVerification(skipBundleVerify),
 	}
 
 	evalArgs := []rego.EvalOption{
@@ -640,7 +673,7 @@ func setupEval(args []string, params evalCommandParams) (*evalContext, error) {
 		if params.optimizationLevel <= 0 {
 			regoArgs = append(regoArgs, rego.Load(params.dataPaths.v, ignored(params.ignore).Apply))
 		} else {
-			b, err := generateOptimizedBundle(params, false, ignored(params.ignore).Apply, params.dataPaths.v)
+			b, err := generateOptimizedBundle(params, false, ignored(params.ignore).Apply, params.dataPaths.v, nil, true)
 			if err != nil {
 				return nil, err
 			}
@@ -656,7 +689,7 @@ func setupEval(args []string, params evalCommandParams) (*evalContext, error) {
 			}
 			regoArgs = append(regoArgs, rego.WithFilter(buildCommandLoaderFilter(true, params.ignore)))
 		} else {
-			b, err := generateOptimizedBundle(params, true, buildCommandLoaderFilter(true, params.ignore), params.bundlePaths.v)
+			b, err := generateOptimizedBundle(params, true, buildCommandLoaderFilter(true, params.ignore), params.bundlePaths.v, bvc, skipBundleVerify)
 			if err != nil {
 				return nil, err
 			}
@@ -927,7 +960,7 @@ func (vis *astLocationResetVisitor) visit(x any) bool {
 	return false
 }
 
-func generateOptimizedBundle(params evalCommandParams, asBundle bool, filter loader.Filter, paths []string) (*bundle.Bundle, error) {
+func generateOptimizedBundle(params evalCommandParams, asBundle bool, filter loader.Filter, paths []string, bvc *bundle.VerificationConfig, skipBundleVerify bool) (*bundle.Bundle, error) {
 	capabilities := params.capabilities.C
 	if capabilities == nil {
 		capabilities = ast.CapabilitiesForThisVersion(ast.CapabilitiesRegoVersion(params.regoVersion()))
@@ -944,7 +977,12 @@ func generateOptimizedBundle(params evalCommandParams, asBundle bool, filter loa
 		WithRegoAnnotationEntrypoints(true).
 		WithPaths(paths...).
 		WithFilter(filter).
-		WithRegoVersion(params.regoVersion())
+		WithRegoVersion(params.regoVersion()).
+		WithSkipBundleVerification(skipBundleVerify)
+
+	if bvc != nil {
+		compiler = compiler.WithBundleVerificationConfig(bvc)
+	}
 
 	if err := compiler.Build(context.Background()); err != nil {
 		return nil, err

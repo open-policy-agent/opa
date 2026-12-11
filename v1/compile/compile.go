@@ -102,6 +102,7 @@ type Compiler struct {
 	bvc                          *bundle.VerificationConfig // represents the key configuration used to verify a signed bundle
 	bsc                          *bundle.SigningConfig      // represents the key configuration used to generate a signed bundle
 	keyID                        string                     // represents the name of the default key used to verify a signed bundle
+	skipBundleVerify             bool                       // optionally skip verification of signed bundles
 	enableBundleLazyLoadingMode  bool                       // bundle lazy loading mode
 	metadata                     *map[string]any            // represents additional data included in .manifest file
 	fsys                         fs.FS                      // file system to use when loading paths
@@ -237,6 +238,12 @@ func (c *Compiler) WithBundle(b *bundle.Bundle) *Compiler {
 // WithBundleVerificationConfig sets the key configuration to use to verify a signed bundle
 func (c *Compiler) WithBundleVerificationConfig(config *bundle.VerificationConfig) *Compiler {
 	c.bvc = config
+	return c
+}
+
+// WithSkipBundleVerification configures the compiler to skip verifying a signed bundle.
+func (c *Compiler) WithSkipBundleVerification(skip bool) *Compiler {
+	c.skipBundleVerify = skip
 	return c
 }
 
@@ -576,7 +583,7 @@ func (c *Compiler) initBundle(usePath bool) error {
 		c.filter,
 		c.asBundle,
 		c.bvc,
-		false,
+		c.skipBundleVerify,
 		c.enableBundleLazyLoadingMode,
 		c.followSymlinks,
 		c.fsys)
