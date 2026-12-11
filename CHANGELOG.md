@@ -140,6 +140,55 @@ For more details, see the [Security Advisory](https://github.com/open-policy-age
 
 Authored by @johanfylling, reported by @korosuke587.
 
+### Security Fix: Partial evaluation and optimized builds drop authored defined-checks of variables when only used in negation ([GHSA-9fg8-2894-vcxm](https://github.com/open-policy-agent/opa/security/advisories/GHSA-9fg8-2894-vcxm))
+
+Optimized and partially evaluated policies could allow queries that the original policy rejected: when a variable is
+bound to a value that may be missing and is then only used in a negated expression (`not`), the optimized policy no
+longer requires the value to be defined.
+
+The affected shape is a variable bound to an unknown value (for `opa build -O 2`, a value from `input` or from `data`
+outside the bundle roots) with `:=` or `=`, which is then used only inside `not`. This includes a function whose body
+negates its argument, as successful function invocation is effectively a presence check on all arguments. When the value
+is missing, the semantics of the authored and the optimized policy diverge: the authored policy requires the value to be
+defined, the optimized policy does not. Evaluating the policy without optimization is not affected, and OPA itself is not
+compromised: the wrong decision is returned to the application relying on it (the CVSS v4 subsequent system).
+
+For example, given this policy:
+
+```rego
+package policy
+
+allow if {
+	role := input.user.role   # requires input.user.role to be defined
+	not role == "banned"
+}
+```
+
+`allow` is undefined when `input.user.role` is missing. Optimized with `opa build -O 2` by an affected release:
+
+```rego
+allow if {
+	not input.user.role = "banned"   # succeeds when input.user.role is missing
+}
+```
+
+The fixed optimization:
+
+```rego
+allow if {
+	not input.user.role = "banned"
+	_ = input.user.role              # requires input.user.role to be defined, as the binding did
+}
+```
+
+The binding `role := input.user.role` was removed and `input.user.role` plugged into the negation, which has no
+requirement of its own for the value to exist. With input `{}`, the authored policy gives `undefined`, the optimized
+policy from an affected release gives `true`, and from a fixed release again gives `undefined`.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-9fg8-2894-vcxm).
+
+Authored by @johanfylling, reported by @alech, @wnoelll, and @Commando-X
+
 ## 1.23.2
 
 This release addresses a security issue in OPA, and is otherwise the same code as v1.23.1.
