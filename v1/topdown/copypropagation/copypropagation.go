@@ -6,6 +6,8 @@ package copypropagation
 
 import (
 	"fmt"
+	"slices"
+	"strconv"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/util"
@@ -36,6 +38,8 @@ type CopyPropagator struct {
 	// placeholders holds vars synthesized to keep a ref alive for its definedness.
 	// They appear nowhere else, so their bindings can be emitted as the bare ref.
 	placeholders ast.VarSet
+	// wildcards counts the wildcards generated, shared with the propagators of not bodies.
+	wildcards *int
 }
 
 type localVarGenerator struct {
@@ -49,6 +53,12 @@ func (l *localVarGenerator) Generate() ast.Var {
 
 }
 
+// wildcard returns a fresh wildcard term.
+func (p *CopyPropagator) wildcard() *ast.Term {
+	*p.wildcards++
+	return ast.VarTerm(ast.WildcardPrefix + "cp" + strconv.Itoa(*p.wildcards))
+}
+
 // generatePlaceholder returns a fresh local variable, recorded as a placeholder.
 func (p *CopyPropagator) generatePlaceholder() ast.Var {
 	v := p.localvargen.Generate()
@@ -59,7 +69,7 @@ func (p *CopyPropagator) generatePlaceholder() ast.Var {
 // New returns a new CopyPropagator that optimizes queries while preserving vars
 // in the livevars set.
 func New(livevars ast.VarSet) *CopyPropagator {
-	return &CopyPropagator{livevars: livevars, sorted: util.KeysSorted(livevars), localvargen: &localVarGenerator{}, placeholders: ast.NewVarSet()}
+	return &CopyPropagator{livevars: livevars, sorted: util.KeysSorted(livevars), localvargen: &localVarGenerator{}, placeholders: ast.NewVarSet(), wildcards: new(int)}
 }
 
 // WithEnsureNonEmptyBody configures p to ensure that results are always non-empty.
@@ -99,6 +109,23 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 		return false
 	})
 
+	// Vars used in a negated expression. A call bound to such a var is not plugged
+	// anywhere, so that the call is evaluated once and its result reused.
+	negvars := ast.NewVarSet()
+	for _, expr := range query {
+		if expr.IsNegated() {
+			ast.WalkVars(expr, func(v ast.Var) bool {
+				if root, ok := uf.Find(v); ok {
+					if rv, ok := root.Value().(ast.Var); ok {
+						v = rv
+					}
+				}
+				negvars.Add(v)
+				return false
+			})
+		}
+	}
+
 	result := ast.NewBody()
 	removedEqs := ast.NewValueMap()
 
@@ -108,6 +135,7 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 			uf:         uf,
 			negated:    expr.IsNegated(),
 			headvars:   headvars,
+			negvars:    negvars,
 		}
 
 		expr = p.plugBindings(pctx, expr)
@@ -118,6 +146,7 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 			innerCp := New(innerLive).
 				WithEnsureNonEmptyBody(true).
 				WithCompiler(p.compiler)
+			innerCp.wildcards = p.wildcards
 			n.Body = innerCp.Apply(n.Body)
 		}
 
@@ -175,7 +204,14 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 	safe.Update(ast.OutputVarsFromBody(p.compiler, result, safe))
 	unsafe := result.Vars(ast.SafetyCheckVisitorParamsWithArity(p.compiler.GetArity)).Diff(safe)
 
-	for _, b := range sortbindings(removedEqs) {
+	// Calls and longer refs first: a re-added call already requires the refs it
+	// contains to be defined, which makes their own bindings redundant.
+	sorted := sortbindings(removedEqs)
+	slices.SortStableFunc(sorted, func(a, b *binding) int {
+		return definednessRank(b.v) - definednessRank(a.v)
+	})
+
+	for _, b := range sorted {
 		removedEq := ast.Equality.Expr(ast.NewTerm(b.k), ast.NewTerm(b.v))
 
 		providesSafety := false
@@ -194,7 +230,20 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 			}
 		}
 
-		if providesSafety || (!safevarRef && !containedIn(b.v, result)) {
+		// A use under negation does not require the bound value to be defined.
+		// If the value is only used that way, removing the binding would make
+		// the query succeed where it originally failed, so the definedness is
+		// required explicitly.
+		positive, negated := usedIn(b.v, result)
+
+		if !providesSafety && !safevarRef && !positive && negated {
+			// The bound var has no other use in the result than being negated: only
+			// require the value to be defined, without binding a named var.
+			result.Append(ast.Equality.Expr(p.wildcard(), ast.NewTerm(b.v)))
+			continue
+		}
+
+		if providesSafety || (!safevarRef && !positive) {
 			// For a placeholder key, emit the bare ref rather than `__localcp0__ =
 			// input.project`: both only require the ref to be defined, but the
 			// equality leaks the internal var into results (#6378).
@@ -278,6 +327,9 @@ func (bindingPlugTransform) plugBindingsVar(pctx *plugContext, v ast.Var) ast.Va
 		return result
 	}
 	if pctx.negated && !b.IsGround() {
+		return result
+	}
+	if isCall(b) && (pctx.negated || pctx.negvars.Contains(v)) {
 		return result
 	}
 
@@ -405,13 +457,15 @@ func (p *CopyPropagator) updateBindingsEqAsymmetric(a, b *ast.Term) (ast.Var, as
 // live when recursing into a Not body. A variable is live if it appears in the
 // Not body and is bound or visible in the outer scope.
 func (p *CopyPropagator) computeNotBodyLivevars(uf *unionFind, removedEqs *ast.ValueMap, body ast.Body) ast.VarSet {
-	bodyVars := body.Vars(ast.SafetyCheckVisitorParams)
 	innerLive := ast.NewVarSet()
-	for v := range bodyVars {
+	// Closures, including nested not bodies, can use vars of the outer scope too,
+	// so all vars of the body are considered.
+	ast.WalkVars(body, func(v ast.Var) bool {
 		if p.livevars.Contains(v) || ufFound(uf, v) || removedEqs.Get(v) != nil {
 			innerLive.Add(v)
 		}
-	}
+		return false
+	})
 	return innerLive
 }
 
@@ -424,6 +478,7 @@ type plugContext struct {
 	removedEqs *ast.ValueMap
 	uf         *unionFind
 	headvars   ast.VarSet
+	negvars    ast.VarSet
 	negated    bool
 }
 
@@ -431,12 +486,31 @@ type binding struct {
 	k, v ast.Value
 }
 
-func containedIn(value ast.Value, x any) bool {
-	var stop bool
+// usedIn reports whether value is used in x outside of negated expressions
+// (positive), and whether it is used under negation (negated).
+func usedIn(value ast.Value, x any) (positive, negated bool) {
+	var negDepth int
 
 	var vis *ast.GenericVisitor
 	vis = ast.NewGenericVisitor(func(x any) bool {
 		switch x := x.(type) {
+		case *ast.Expr:
+			if x.IsNegated() {
+				// Walk the expression here, as the visitor has no post-visit hook.
+				negDepth++
+				if terms, ok := x.Terms.([]*ast.Term); ok {
+					for _, t := range terms {
+						vis.Walk(t)
+					}
+				} else {
+					vis.Walk(x.Terms)
+				}
+				for _, w := range x.With {
+					vis.Walk(w)
+				}
+				negDepth--
+				return true
+			}
 		case *ast.Every: // skip body
 			vis.Walk(x.Key)
 			vis.Walk(x.Value)
@@ -451,20 +525,27 @@ func containedIn(value ast.Value, x any) bool {
 			} else {
 				match = x.Equal(value)
 			}
-			if stop || match {
-				stop = true
-				return stop
+			if match {
+				return record(negDepth, &positive, &negated)
 			}
 		case ast.Value:
-			if stop || x.Compare(value) == 0 {
-				stop = true
-				return stop
+			if x.Compare(value) == 0 {
+				return record(negDepth, &positive, &negated)
 			}
 		}
-		return stop
+		return positive
 	})
 	vis.Walk(x)
-	return stop
+	return positive, negated
+}
+
+func record(negDepth int, positive, negated *bool) bool {
+	if negDepth > 0 {
+		*negated = true
+		return false
+	}
+	*positive = true
+	return true
 }
 
 func sortbindings(bindings *ast.ValueMap) []*binding {
@@ -538,4 +619,23 @@ func isNoop(expr *ast.Expr) bool {
 		// *ast.Every, *ast.Not, *ast.LogicalAnd, *ast.LogicalOr — none are no-ops.
 		return false
 	}
+}
+
+const largerThanAnyRef = 1 << 20
+
+// definednessRank orders values by how much of the definedness they imply: calls
+// (which require their ref arguments to be defined) before refs, and longer refs
+// before shorter ones.
+func definednessRank(v ast.Value) int {
+	switch v := v.(type) {
+	case ast.Ref:
+		return len(v)
+	default:
+		return largerThanAnyRef
+	}
+}
+
+func isCall(v ast.Value) bool {
+	_, ok := v.(ast.Call)
+	return ok
 }
