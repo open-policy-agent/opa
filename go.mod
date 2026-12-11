@@ -14,7 +14,7 @@ require (
 	github.com/google/go-cmp v0.7.0
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/golang-lru/v2 v2.0.7
-	github.com/huandu/go-sqlbuilder v1.44.3
+	github.com/huandu/go-sqlbuilder v1.45.0
 	github.com/klauspost/compress v1.20.5
 	github.com/lestrrat-go/jwx/v3 v3.5.1
 	github.com/olekukonko/tablewriter v1.1.5
