@@ -1193,6 +1193,38 @@ func partialEvalTestCases() []partialEvalTestCase {
 			wantQueries: []string{"data.test.q with data.foo as [input.x]"},
 		},
 		{
+			note:  "with: array index into unknown input",
+			query: "data.test.p = true",
+			modules: []string{
+				`package test
+
+				p if { x := input with input.a[0] as 9; x.a[0] == 9 }`,
+			},
+			wantQueries: []string{`__local0__1 = input with input.a[0] as 9; __local0__1.a[0] = 9`},
+		},
+		{
+			note:     "with: array index into partly unknown input",
+			query:    "data.test.p = true",
+			unknowns: []string{"input.a[1]"},
+			modules: []string{
+				`package test
+
+				p if { x := input with input.a[0] as 9; x.a[0] == 9 }`,
+			},
+			wantQueries: []string{`__local0__1 = input with input.a[0] as 9; __local0__1.a[0] = 9`},
+		},
+		{
+			note:     "with: array index into unknown data",
+			query:    "data.test.p = x",
+			unknowns: []string{"data.store"},
+			modules: []string{
+				`package test
+
+				p := y if { y := data.store.arr with data.store.arr[0] as 9 }`,
+			},
+			wantQueries: []string{`x = data.store.arr with data.store.arr[0] as 9`},
+		},
+		{
 			note:  "with: unknown value propagates to outputs (eq)",
 			query: "data.test.p = z",
 			modules: []string{

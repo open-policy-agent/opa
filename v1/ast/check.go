@@ -886,6 +886,18 @@ func (tc *typeChecker) withEnv(env *TypeEnv, expr *Expr) *TypeEnv {
 		}
 
 		if !isFunc {
+			// A number in the target indexes into an array, which the type tree
+			// cannot represent (the number would become an object key). Type the
+			// array being modified as any instead.
+			if i := slices.IndexFunc(target[1:], func(t *Term) bool {
+				_, ok := t.Value.(Number)
+				return ok
+			}); i >= 0 {
+				targets = append(targets, target[:i+1].GroundPrefix())
+				targetTypes = append(targetTypes, types.A)
+				continue
+			}
+
 			// A non-ground target replaces an unknown part of the document, so
 			// nothing more specific than any can be said about its prefix.
 			tpe := types.A
