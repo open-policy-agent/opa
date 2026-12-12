@@ -2011,6 +2011,12 @@ allow if {
 ```
 
 :::info
+Replacing array elements with `with` is not supported yet when building
+policies for Wasm or plan targets (`opa build -t wasm` or `opa build -t plan`).
+See [#9768](https://github.com/open-policy-agent/opa/issues/9768).
+:::
+
+:::info
 When applied to the `data` document, the `<target>` must not attempt to
 partially define virtual documents. For example, given a virtual document at
 path `data.foo.bar`, the compiler will generate an error if the policy
