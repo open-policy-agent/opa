@@ -6,21 +6,25 @@ package keys
 
 import (
 	"encoding/json"
-	"runtime"
-	"strings"
 	"testing"
+
+	"github.com/open-policy-agent/opa/internal/mldsasig"
 )
 
+// The keys config must accept an ML-DSA algorithm only in builds that can sign
+// and verify with it. The mldsasig tests pin which builds those are.
 func TestParseKeysConfigMLDSA(t *testing.T) {
-	_, err := ParseKeysConfig(json.RawMessage(`{"pq": {"key": "pem", "algorithm": "ML-DSA-87"}}`))
+	for _, alg := range []string{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"} {
+		_, err := ParseKeysConfig(json.RawMessage(`{"pq": {"key": "pem", "algorithm": "` + alg + `"}}`))
 
-	if strings.HasPrefix(runtime.Version(), "go1.26") {
-		if err == nil {
-			t.Fatal("expected ML-DSA-87 to be rejected when built with Go 1.26")
+		if mldsasig.Supported(alg) {
+			if err != nil {
+				t.Errorf("expected %s to be accepted: %v", alg, err)
+			}
+			continue
 		}
-		return
-	}
-	if err != nil {
-		t.Fatalf("expected ML-DSA-87 to be accepted: %v", err)
+		if err == nil {
+			t.Errorf("expected %s to be rejected in a build without ML-DSA", alg)
+		}
 	}
 }

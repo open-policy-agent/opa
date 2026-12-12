@@ -16,8 +16,8 @@ import (
 	"fmt"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
-	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jws/jwsbb"
+	"github.com/open-policy-agent/opa/internal/mldsasig"
 	"github.com/open-policy-agent/opa/v1/util"
 )
 
@@ -171,8 +171,11 @@ func verifyJWTSignature(token string, bvc *VerificationConfig) (*DecodedSignatur
 		return nil, err
 	}
 
+	// jwx v3 has no ML-DSA support, so OPA verifies these signatures itself.
+	isMLDSA := mldsasig.IsAlgorithm(keyConfig.Algorithm)
+
 	alg, ok := jwa.LookupSignatureAlgorithm(keyConfig.Algorithm)
-	if !ok {
+	if !ok && !isMLDSA {
 		return nil, fmt.Errorf("unknown signature algorithm: %s", keyConfig.Algorithm)
 	}
 
@@ -192,11 +195,12 @@ func verifyJWTSignature(token string, bvc *VerificationConfig) (*DecodedSignatur
 	signbuf[len(hdrb64)] = '.'
 	copy(signbuf[len(hdrb64)+1:], payloadb64)
 
-	verifier, err := jws.VerifierFor(alg)
-	if err != nil {
-		return nil, err
+	if isMLDSA {
+		err = mldsasig.Verify(keyConfig.Algorithm, parsedKey, signbuf, signature)
+	} else {
+		err = jwsbb.Verify(parsedKey, alg.String(), signbuf, signature)
 	}
-	if err := verifier.Verify(parsedKey, signbuf, signature); err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("failed to verify JWT signature: %w", err)
 	}
 

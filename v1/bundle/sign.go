@@ -6,12 +6,16 @@
 package bundle
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
-	"github.com/lestrrat-go/jwx/v3/jws"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+
+	"github.com/open-policy-agent/opa/internal/mldsasig"
+	"github.com/open-policy-agent/opa/v1/util"
 )
 
 const defaultSignerID = "_default"
@@ -60,6 +64,11 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 		return "", err
 	}
 
+	// jwx v3 has no ML-DSA support, so OPA signs these tokens itself.
+	if mldsasig.IsAlgorithm(sc.Algorithm) {
+		return signMLDSA(token, sc.Algorithm, privateKey, keyID)
+	}
+
 	// Parse the algorithm string to jwa.SignatureAlgorithm
 	alg, ok := jwa.LookupSignatureAlgorithm(sc.Algorithm)
 	if !ok {
@@ -71,9 +80,7 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 	// the key as a JWK from the start)
 	jwkKey, err := jwk.Import(privateKey)
 	if err != nil {
-		// jwx has no JWK form for some key types, such as ML-DSA, so sign with
-		// the raw key and carry the key ID in the protected header instead.
-		return signWithRawKey(token, alg, privateKey, keyID)
+		return "", fmt.Errorf("failed to import private key: %w", err)
 	}
 	if err := jwkKey.Set(jwk.KeyIDKey, keyID); err != nil {
 		return "", fmt.Errorf("failed to set key ID on JWK: %w", err)
@@ -88,16 +95,31 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 	return string(signed), nil
 }
 
-func signWithRawKey(token jwt.Token, alg jwa.SignatureAlgorithm, privateKey any, keyID string) (string, error) {
-	headers := jws.NewHeaders()
-	if err := headers.Set(jws.KeyIDKey, keyID); err != nil {
-		return "", fmt.Errorf("failed to set key ID header: %w", err)
-	}
-	signed, err := jwt.Sign(token, jwt.WithKey(alg, privateKey, jws.WithProtectedHeaders(headers)))
+// signMLDSA returns token as a compact JWS signed with ML-DSA. The protected
+// header has the same fields that jwx writes for the other algorithms, except
+// that "kid" is left out when keyID is empty.
+func signMLDSA(token jwt.Token, alg string, privateKey any, keyID string) (string, error) {
+	header, err := json.Marshal(struct {
+		Algorithm string `json:"alg"`
+		KeyID     string `json:"kid,omitempty"`
+		Type      string `json:"typ"`
+	}{Algorithm: alg, KeyID: keyID, Type: "JWT"})
 	if err != nil {
 		return "", err
 	}
-	return string(signed), nil
+	payload, err := json.Marshal(token)
+	if err != nil {
+		return "", err
+	}
+
+	encoding := base64.RawURLEncoding
+	signingInput := encoding.EncodeToString(header) + "." + encoding.EncodeToString(payload)
+
+	signature, err := mldsasig.Sign(alg, privateKey, util.StringToByteSlice(signingInput))
+	if err != nil {
+		return "", err
+	}
+	return signingInput + "." + encoding.EncodeToString(signature), nil
 }
 
 func generateToken(files []FileInfo, sc *SigningConfig, keyID string) (jwt.Token, error) {

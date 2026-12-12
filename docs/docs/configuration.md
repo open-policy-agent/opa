@@ -927,8 +927,13 @@ The following signing algorithms are supported:
 | `ML-DSA-87` | ML-DSA (FIPS 204) with parameter set ML-DSA-87 |
 
 The ML-DSA algorithms are only available when OPA is built with Go 1.27 or later, which official OPA releases are.
-Their keys use the PEM encodings from [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html): `PUBLIC KEY` (PKIX) for
+They are not available in builds that use the FIPS 140-3 Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0`), because
+that module does not include ML-DSA. A build without ML-DSA rejects these algorithms when it loads the configuration.
+ML-DSA keys use the PEM encodings from [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html): `PUBLIC KEY` (PKIX) for
 verification and `PRIVATE KEY` (PKCS #8) for signing.
+
+The ML-DSA algorithms sign and verify bundles only. Other features that take a key from this configuration, such as
+the OAuth2 JWT bearer grant, do not support them.
 
 ## Caching
 

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/open-policy-agent/opa/internal/mldsasig"
 	"github.com/open-policy-agent/opa/v1/util"
 )
 
@@ -17,10 +18,11 @@ var supportedAlgos = map[string]struct{}{
 	"RS256": {}, "RS384": {}, "RS512": {},
 }
 
-// IsSupportedAlgorithm true if provided alg is supported
+// IsSupportedAlgorithm true if provided alg is supported. The ML-DSA
+// algorithms are supported only in builds that can sign and verify with them.
 func IsSupportedAlgorithm(alg string) bool {
 	_, ok := supportedAlgos[alg]
-	return ok
+	return ok || mldsasig.Supported(alg)
 }
 
 // Config holds the keys used to sign or verify bundles and tokens
