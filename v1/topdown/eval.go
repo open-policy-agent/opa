@@ -151,11 +151,11 @@ var (
 	deecPool          = util.NewSyncPool[deferredEarlyExitContainer]()
 	resolverPool      = util.NewSyncPool[evalResolver]()
 	arraysRecPool     = util.NewSyncPool[biunifyArraysRecParams]()
+	stepContPool      = util.NewResettablePool[stepCont]()
 	evalFuncPool      = util.NewResettablePool[evalFunc]()
 	evalBuiltinPool   = util.NewResettablePool[evalBuiltin]()
 	evalTermNextPool  = util.NewResettablePool[evalTermNext]()
 	bodyContainerPool = util.NewSyncPoolWithConstructor(newBodyContainer)
-	stepContPool      = util.NewResettablePool[stepCont]()
 )
 
 func (e *eval) Run(iter evalIterator) error {

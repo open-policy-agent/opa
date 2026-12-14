@@ -180,8 +180,8 @@ func compareJSONNumber(a, b json.Number) int {
 	if a == b {
 		return 0
 	}
-	if ai, ok := Atoi(string(a)); ok {
-		if bi, ok := Atoi(string(b)); ok {
+	if ai, ok := Atoi(a); ok {
+		if bi, ok := Atoi(b); ok {
 			return cmp.Compare(ai, bi)
 		}
 	}

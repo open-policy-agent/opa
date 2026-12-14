@@ -8,75 +8,16 @@ import (
 	"github.com/open-policy-agent/opa/v1/ast"
 )
 
-func builtinIsNumber(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	switch operands[0].Value.(type) {
-	case ast.Number:
-		return iter(ast.InternedTerm(true))
-	default:
-		return iter(ast.InternedTerm(false))
-	}
-}
-
-func builtinIsString(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	switch operands[0].Value.(type) {
-	case ast.String:
-		return iter(ast.InternedTerm(true))
-	default:
-		return iter(ast.InternedTerm(false))
-	}
-}
-
-func builtinIsBoolean(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	switch operands[0].Value.(type) {
-	case ast.Boolean:
-		return iter(ast.InternedTerm(true))
-	default:
-		return iter(ast.InternedTerm(false))
-	}
-}
-
-func builtinIsArray(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	switch operands[0].Value.(type) {
-	case *ast.Array:
-		return iter(ast.InternedTerm(true))
-	default:
-		return iter(ast.InternedTerm(false))
-	}
-}
-
-func builtinIsSet(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	switch operands[0].Value.(type) {
-	case ast.Set:
-		return iter(ast.InternedTerm(true))
-	default:
-		return iter(ast.InternedTerm(false))
-	}
-}
-
-func builtinIsObject(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	switch operands[0].Value.(type) {
-	case ast.Object:
-		return iter(ast.InternedTerm(true))
-	default:
-		return iter(ast.InternedTerm(false))
-	}
-}
-
-func builtinIsNull(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	switch operands[0].Value.(type) {
-	case ast.Null:
-		return iter(ast.InternedTerm(true))
-	default:
-		return iter(ast.InternedTerm(false))
-	}
+func builtinIs[T ast.Value](_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
+	return iter(ast.InternedTerm(ast.TermValueIs[T](operands[0])))
 }
 
 func init() {
-	RegisterBuiltinFunc(ast.IsNumber.Name, builtinIsNumber)
-	RegisterBuiltinFunc(ast.IsString.Name, builtinIsString)
-	RegisterBuiltinFunc(ast.IsBoolean.Name, builtinIsBoolean)
-	RegisterBuiltinFunc(ast.IsArray.Name, builtinIsArray)
-	RegisterBuiltinFunc(ast.IsSet.Name, builtinIsSet)
-	RegisterBuiltinFunc(ast.IsObject.Name, builtinIsObject)
-	RegisterBuiltinFunc(ast.IsNull.Name, builtinIsNull)
+	RegisterBuiltinFunc(ast.IsNumber.Name, builtinIs[ast.Number])
+	RegisterBuiltinFunc(ast.IsString.Name, builtinIs[ast.String])
+	RegisterBuiltinFunc(ast.IsBoolean.Name, builtinIs[ast.Boolean])
+	RegisterBuiltinFunc(ast.IsArray.Name, builtinIs[*ast.Array])
+	RegisterBuiltinFunc(ast.IsSet.Name, builtinIs[ast.Set])
+	RegisterBuiltinFunc(ast.IsObject.Name, builtinIs[ast.Object])
+	RegisterBuiltinFunc(ast.IsNull.Name, builtinIs[ast.Null])
 }

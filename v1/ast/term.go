@@ -803,7 +803,7 @@ func (num Number) Find(path Ref) (Value, error) {
 // Hash returns the hash code for the Value.
 func (num Number) Hash() int {
 	if len(num) < 4 {
-		if i, ok := util.Atoi(string(num)); ok {
+		if i, ok := util.Atoi(num); ok {
 			return i
 		}
 	}

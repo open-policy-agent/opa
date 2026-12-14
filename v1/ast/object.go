@@ -2,18 +2,11 @@ package ast
 
 import (
 	"slices"
-	"sync"
 
 	"github.com/open-policy-agent/opa/v1/util"
 )
 
-var ObjectBuilderPool = &util.SyncPool[ObjectBuilder]{
-	Pool: sync.Pool{
-		New: func() any {
-			return newObjectBuilder(32)
-		},
-	},
-}
+var ObjectBuilderPool = util.NewSyncPoolWithConstructor(func() *ObjectBuilder { return newObjectBuilder(32) })
 
 // ObjectBuilder is a builder to help building ast.Object values without having to step through intermediate
 // formats and conversions, and with things like resource pooling and interning of keys handled conveniently.
