@@ -2171,13 +2171,17 @@ func TestCompilerWasmTarget(t *testing.T) {
 				t.Fatal(err)
 			}
 			i := slices.IndexFunc(mod.Customs, func(section module.CustomSection) bool {
-				return section.Name == "opa_version"
+				return section.Name == "producers"
 			})
 			if i < 0 {
-				t.Fatal("expected to find an opa_version custom section")
+				t.Fatal("expected to find a producers custom section")
 			}
-			if got := string(mod.Customs[i].Data); got != version.Version {
-				t.Errorf("opa_version = %q, want %q", got, version.Version)
+			// The producers section holds length-prefixed names, so check that
+			// both the tool name and the version were recorded in it.
+			for _, want := range []string{"opa", version.Version} {
+				if !bytes.Contains(mod.Customs[i].Data, []byte(want)) {
+					t.Errorf("producers section %q does not mention %q", mod.Customs[i].Data, want)
+				}
 			}
 
 			if len(compiler.bundle.Wasm) != 0 {
