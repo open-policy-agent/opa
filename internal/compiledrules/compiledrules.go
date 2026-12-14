@@ -51,6 +51,8 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/internal/semver"
@@ -377,6 +379,11 @@ type encoder struct {
 	row     int
 	col     int
 	line    int
+
+	// locals renames the compiler's generated locals of the rule being encoded,
+	// if inRule, to be numbered from 0 in each rule.
+	inRule bool
+	locals map[ast.Var]ast.Var
 }
 
 // Sources returns the source text of a file, nil if there is none.
@@ -403,7 +410,54 @@ func (e *encoder) rootRule(r *ast.Rule) {
 			e.uvarint(e.col)
 		}
 	}
+	clear(e.locals)
+	e.inRule = true
 	e.rule(r)
+	e.inRule = false
+}
+
+// compiledLocalPrefix starts the names of a compiled rule's generated locals,
+// which no compiler generates, so that they never coincide with those of the
+// compiler using the rule; like __localq of query compilers.
+const compiledLocalPrefix = ast.LocalVarPrefix + "c"
+
+// local returns the name v is encoded with: generated locals are numbered in
+// the order the rule's encoding meets them, so that a rule's encoding doesn't
+// depend on the other rules compiled with it.
+func (e *encoder) local(v ast.Var) ast.Var {
+	if !e.inRule || !isGeneratedLocal(v) {
+		return v
+	}
+	if n, ok := e.locals[v]; ok {
+		return n
+	}
+	if e.locals == nil {
+		e.locals = map[ast.Var]ast.Var{}
+	}
+	n := ast.Var(compiledLocalPrefix + strconv.Itoa(len(e.locals)) + "__")
+	e.locals[v] = n
+	return n
+}
+
+// isGeneratedLocal reports whether v is named like the locals the compiler
+// generates, __local, digits, __, or like those of compiled rules, which a rule
+// may hold already.
+func isGeneratedLocal(v ast.Var) bool {
+	digits, ok := strings.CutPrefix(string(v), ast.LocalVarPrefix)
+	if !ok {
+		return false
+	}
+	digits = strings.TrimPrefix(digits, "c")
+	digits, ok = strings.CutSuffix(digits, "__")
+	if !ok || digits == "" {
+		return false
+	}
+	for _, c := range digits {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // position derives the row, column and tabs of offset in a rule's source, as
@@ -709,7 +763,7 @@ func (e *encoder) term(t *ast.Term) {
 		e.str(string(v))
 	case ast.Var:
 		e.byte(tagVar)
-		e.str(string(v))
+		e.str(string(e.local(v)))
 	case ast.Ref:
 		e.byte(tagRef)
 		e.terms(v)
