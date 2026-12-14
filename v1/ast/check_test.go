@@ -3519,6 +3519,27 @@ func TestCheckWithModifiers(t *testing.T) {
 			},
 			err: "rego_type_error: sum: invalid argument(s)",
 		},
+		{
+			note: "array element replaced compared with array",
+			modules: []string{
+				`package p
+				p if { input.users == ["bob", "carol"] with input.users[0] as "bob" }`,
+			},
+		},
+		{
+			note: "array element replaced passed to built-in function",
+			modules: []string{
+				`package p
+				p if { count(input.users) == 2 with input.users[0] as "x" }`,
+			},
+		},
+		{
+			note: "nested field of array element replaced",
+			modules: []string{
+				`package p
+				p if { input.users == [{"name": "bob"}] with input.users[0].name as "bob" }`,
+			},
+		},
 	}
 
 	for _, tc := range tests {
