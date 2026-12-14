@@ -2313,6 +2313,28 @@ func BenchmarkFormatLargePolicy(b *testing.B) {
 	}
 }
 
+// Each rule carries METADATA comments, so a module of n rules has 4n comments.
+func BenchmarkFormatCommentedRules(b *testing.B) {
+	for _, n := range []int{1000, 5000, 10000} {
+		var sb strings.Builder
+		sb.WriteString("package p\n")
+		for i := range n {
+			fmt.Fprintf(&sb, "\n# METADATA\n# labels:\n#   id: \"rule-%d\"\n#   version: \"1\"\n"+
+				"allow if {\n\tinput.account == \"account-%d\"\n\tstartswith(input.resource, \"store:%d:\")\n}\n", i, i, i%10)
+		}
+		module := ast.MustParseModuleWithOpts(sb.String(), ast.ParserOptions{ProcessAnnotation: true})
+		opts := Opts{RegoVersion: ast.RegoV1, SkipDefensiveCopying: true}
+
+		b.Run(fmt.Sprintf("rules=%d", n), func(b *testing.B) {
+			for b.Loop() {
+				if _, err := AstWithOpts(module, opts); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // Parsing always runs in full, before any layout, and it is the bulk of the cost below: roughly 30k
 // of these allocs. BenchmarkFormatLargePolicy lays out the same module pre-parsed for 3188 allocs,
 // so the layout is all FailFast can skip, and the savings on the last row are the layout it skipped.
