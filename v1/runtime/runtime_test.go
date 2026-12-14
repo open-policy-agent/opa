@@ -2311,6 +2311,35 @@ func TestRegisterHookDoesNotDropParamsHooks(t *testing.T) {
 	}
 }
 
+type managerHook struct{ collector prometheus_sdk.Collector }
+
+func (h *managerHook) OnManagerInit(_ context.Context, m *plugins.Manager) error {
+	return m.PrometheusRegister().Register(h.collector)
+}
+
+func TestManagerHookServesMetrics(t *testing.T) {
+	counter := prometheus_sdk.NewCounter(prometheus_sdk.CounterOpts{Name: "test_hook_counter"})
+	params := NewParams()
+	params.Hooks = hooks.New(&managerHook{collector: counter})
+
+	rt, err := NewRuntime(t.Context(), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter.Inc()
+
+	families, err := rt.metrics.Gatherer().Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() == "test_hook_counter" {
+			return
+		}
+	}
+	t.Fatal("test_hook_counter not served by the runtime's registry")
+}
+
 func TestRegisterHookConfigDiscovery(t *testing.T) {
 	ctx := t.Context()
 	server := sdktest.MustNewServer(

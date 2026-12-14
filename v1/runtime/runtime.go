@@ -489,7 +489,7 @@ func NewRuntime(ctx context.Context, params Params) (*Runtime, error) {
 	}
 	registeredHooksMux.Unlock()
 
-	if err := params.Hooks.Validate(); err != nil {
+	if err := plugins.ValidateHooks(params.Hooks); err != nil {
 		return nil, err
 	}
 
