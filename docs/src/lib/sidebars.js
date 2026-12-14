@@ -112,6 +112,7 @@ module.exports = {
       ],
     },
     SidebarTitle("Developers"),
+    "rest-api",
     {
       type: "category",
       label: "Policy Authoring",
@@ -143,7 +144,6 @@ module.exports = {
       items: [
         "integration",
         "extensions",
-        "rest-api",
         {
           type: "category",
           label: "Alternative Runtimes",
