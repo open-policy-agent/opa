@@ -10,6 +10,8 @@ code:
 - https://github.com/michaelcgood/raivana
 blogs:
 - https://www.michaelcgood.com/research/mcp-deterministic-guardrails/
+tutorials:
+- https://michaelcgood.github.io/raivana/opa/
 docs_features:
   policy-testing:
     note: |
