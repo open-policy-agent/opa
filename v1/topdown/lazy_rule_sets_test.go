@@ -48,7 +48,13 @@ func TestRegoLazyRuleSets(t *testing.T) {
 // rule set the compiler can summarize kept out of memory.
 func TestPartialEvalLazyRuleSets(t *testing.T) {
 	t.Parallel()
-	runPartialEvalTestsWith(t, partialEvalTestCases(), compileModulesLazily)
+	for _, encoded := range []bool{false, true} {
+		t.Run(map[bool]string{false: "copied", true: "encoded"}[encoded], func(t *testing.T) {
+			runPartialEvalTestsWith(t, partialEvalTestCases(), func(t *testing.T, modules map[string]*ast.Module, _ ast.ParserOptions) *ast.Compiler {
+				return compileModulesLazily(t, modules, encoded)
+			})
+		})
+	}
 }
 
 // compileLazily compiles modules, and then again with every rule set the first
@@ -80,8 +86,9 @@ func compileLazily(t testing.TB, modules map[string]string, opts ast.CompileOpts
 	return compileWithLazyRuleSets(t, full, parsed, c, sources)
 }
 
-// compileModulesLazily is compileLazily for parsed modules.
-func compileModulesLazily(t *testing.T, modules map[string]*ast.Module, _ ast.ParserOptions) *ast.Compiler {
+// compileModulesLazily is compileLazily for parsed modules, whose encoding has
+// no sources to give locations as spans of.
+func compileModulesLazily(t *testing.T, modules map[string]*ast.Module, encoded bool) *ast.Compiler {
 	t.Helper()
 
 	copies := func() map[string]*ast.Module {
@@ -95,7 +102,11 @@ func compileModulesLazily(t *testing.T, modules map[string]*ast.Module, _ ast.Pa
 	if full.Compile(copies()); full.Failed() {
 		t.Fatal(full.Errors)
 	}
-	return compileWithLazyRuleSets(t, full, copies(), ast.NewCompiler(), nil)
+	var sources compiledrules.Sources
+	if encoded {
+		sources = func(string) []byte { return nil }
+	}
+	return compileWithLazyRuleSets(t, full, copies(), ast.NewCompiler(), sources)
 }
 
 // compileWithLazyRuleSets compiles modules with c, with every rule set full can
