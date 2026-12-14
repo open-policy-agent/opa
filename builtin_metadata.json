@@ -266,7 +266,7 @@
       "id": "java",
       "label": "Java",
       "repo": "open-policy-agent/java-opa-sdk",
-      "version": "0.9.0"
+      "version": "0.10.0"
     }
   ],
   "abs": {
@@ -9371,7 +9371,9 @@
       "edge"
     ],
     "description": "Returns a string which represents a version of the pattern where all asterisks have been escaped.",
-    "implementations": {},
+    "implementations": {
+      "java": "0.10.0"
+    },
     "introduced": "v0.17.0",
     "result": {
       "description": "the escaped string of `pattern`",
@@ -11328,7 +11330,9 @@
       "edge"
     ],
     "description": "Returns a HTTP response to the given HTTP request.",
-    "implementations": {},
+    "implementations": {
+      "java": "0.10.0"
+    },
     "introduced": "v0.17.0",
     "result": {
       "description": "the HTTP response object",
@@ -12127,6 +12131,7 @@
       "edge"
     ],
     "implementations": {
+      "java": "0.10.0",
       "swift": "0.0.1"
     },
     "introduced": "v1.12.0",
