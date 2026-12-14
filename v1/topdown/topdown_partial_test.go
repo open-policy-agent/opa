@@ -5379,11 +5379,13 @@ func TestTopDownPartialEvalLoopback(t *testing.T) {
 
 func runPartialEvalTests(t *testing.T, tests []partialEvalTestCase) {
 	t.Helper()
-	runPartialEvalTestsWith(t, tests, nil)
+	runPartialEvalTestsWith(t, tests, nil, false)
 }
 
 // runPartialEvalTestsWith compiles the test cases' modules with compile, if set.
-func runPartialEvalTestsWith(t *testing.T, tests []partialEvalTestCase, compile func(*testing.T, map[string]*ast.Module, ast.ParserOptions) *ast.Compiler) {
+// With moduloLocals, results are compared modulo the numbering of generated
+// locals in each query and rule, and the order of rules that follows from it.
+func runPartialEvalTestsWith(t *testing.T, tests []partialEvalTestCase, compile func(*testing.T, map[string]*ast.Module, ast.ParserOptions) *ast.Compiler, moduloLocals bool) {
 	t.Helper()
 
 	ctx := t.Context()
@@ -5464,6 +5466,9 @@ func runPartialEvalTestsWith(t *testing.T, tests []partialEvalTestCase, compile 
 				}
 			}
 
+			if moduloLocals {
+				partials, expectedQueries = numberLocalsInBodies(partials), numberLocalsInBodies(expectedQueries)
+			}
 			queriesA, queriesB := bodySet(partials), bodySet(expectedQueries)
 			if !queriesB.Equal(queriesA, tc.ignoreOrder) {
 				missing := queriesB.Diff(queriesA, tc.ignoreOrder)
@@ -5481,6 +5486,9 @@ func runPartialEvalTestsWith(t *testing.T, tests []partialEvalTestCase, compile 
 				for i := range tc.wantSupport {
 					expectedSupport = append(expectedSupport, ast.MustParseModuleWithOpts(tc.wantSupport[i], popts))
 				}
+			}
+			if moduloLocals {
+				support, expectedSupport = numberLocalsInModules(support), numberLocalsInModules(expectedSupport)
 			}
 			supportA, supportB := moduleSet(support), moduleSet(expectedSupport)
 			if !supportA.Equal(supportB) {

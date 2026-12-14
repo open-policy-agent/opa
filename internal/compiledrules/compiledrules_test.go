@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -114,7 +115,7 @@ func TestRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for a, b := r, dec; a != nil || b != nil; a, b = a.Else, b.Else {
+			for a, b := numberLocals(r), numberLocals(dec); a != nil || b != nil; a, b = a.Else, b.Else {
 				if a == nil || b == nil || !a.Equal(b) || a.Default != b.Default || !sameAnnotations(a, b) {
 					t.Fatalf("rule set %v, rule %d: expected\n%v\ngot\n%v", want.Path, j, r, dec)
 				}
@@ -124,7 +125,7 @@ func TestRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for a, b := withoutAnnotations(r), bare; a != nil || b != nil; a, b = withoutAnnotations(a.Else), b.Else {
+			for a, b := withoutAnnotations(numberLocals(r)), numberLocals(bare); a != nil || b != nil; a, b = withoutAnnotations(a.Else), b.Else {
 				if a == nil || b == nil || !a.Equal(b) || b.Location != nil || b.Annotations != nil {
 					t.Fatalf("rule set %v, rule %d: expected to index\n%v\ngot\n%v", want.Path, j, r, bare)
 				}
@@ -248,6 +249,81 @@ func TestKey(t *testing.T) {
 }
 
 func refEqual(a, b ast.Ref) bool { return a.Equal(b) }
+
+// numberLocals returns a copy of r with its generated locals numbered in the
+// order a walk of r meets them, for comparing rules modulo that numbering.
+func numberLocals(r *ast.Rule) *ast.Rule {
+	names := map[ast.Var]ast.Var{}
+	x, err := ast.TransformVars(r.Copy(), func(v ast.Var) (ast.Value, error) {
+		if !isGeneratedLocal(v) {
+			return v, nil
+		}
+		n, ok := names[v]
+		if !ok {
+			n = ast.Var(fmt.Sprintf("%s%d__", ast.LocalVarPrefix, len(names)))
+			names[v] = n
+		}
+		return n, nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return x.(*ast.Rule)
+}
+
+func TestLocalsNumberedPerRule(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("package p\n")
+	for i := range 10 {
+		fmt.Fprintf(&src, "\nallow if {\n\tstartswith(input.a, \"%d\")\n\tsome x in input.xs\n\tx == input.b\n}\n", i)
+	}
+	// A var named like the locals of compiled rules stays apart from them.
+	src.WriteString("\nallow if {\n\t__localc0__ = input.c\n\tstartswith(input.a, __localc0__)\n}\n")
+	c, err := ast.CompileModulesWithOpt(map[string]string{"p.rego": src.String()}, ast.CompileOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := ast.MustParseRef("data.p.allow")
+	s, err := c.Summarize(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := c.RuleTree.Find(path).Values
+	var buf bytes.Buffer
+	if err := Write(&buf, Key{Version: "1.0.0"}, []Set{{Summary: s, Rules: rules}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, sets, err := Read(buf.Bytes(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locals := func(r *ast.Rule) []string {
+		seen := map[string]bool{}
+		ast.WalkVars(r, func(v ast.Var) bool {
+			if isGeneratedLocal(v) {
+				seen[string(v)] = true
+			}
+			return false
+		})
+		return slices.Sorted(maps.Keys(seen))
+	}
+	for i, r := range rules {
+		dec, err := sets[0].Rules.Rule(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for j := range locals(r) {
+			want = append(want, fmt.Sprintf("%s%d__", compiledLocalPrefix, j))
+		}
+		if got := locals(dec); len(want) < 2 || !slices.Equal(got, want) || !numberLocals(r).Equal(numberLocals(dec)) {
+			t.Errorf("rule %d: expected locals %v, got %v in\n%v\ncompiled as\n%v", i, want, got, dec, r)
+		}
+	}
+	if slices.Equal(locals(rules[0]), locals(rules[9])) {
+		t.Fatalf("expected the compiler to number locals across rules, got %v and %v", rules[0], rules[9])
+	}
+}
 
 // withoutAnnotations returns a copy of r without its annotations, nil for nil.
 func withoutAnnotations(r *ast.Rule) *ast.Rule {
