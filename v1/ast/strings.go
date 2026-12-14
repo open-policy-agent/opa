@@ -26,7 +26,7 @@ func ValueName(x Value) string {
 		return "string"
 	case Boolean:
 		return "boolean"
-	case Number:
+	case Numeric:
 		return "number"
 	case Null:
 		return "null"

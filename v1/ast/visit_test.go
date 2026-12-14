@@ -189,9 +189,15 @@ func TestGenericVisitorLazyObject(t *testing.T) {
 	o := LazyObject(map[string]any{"foo": 3})
 	act := 0
 	WalkTerms(o, func(n *Term) bool {
-		switch n.Value {
-		case String("foo"), Number("3"):
-			act++
+		switch v := n.Value.(type) {
+		case String:
+			if v == "foo" {
+				act++
+			}
+		case Numeric:
+			if i, ok := v.Int64(); ok && i == 3 {
+				act++
+			}
 		}
 
 		return false
@@ -209,9 +215,15 @@ func TestGenericBeforeAfterVisitorLazyObject(t *testing.T) {
 		if !ok {
 			return false
 		}
-		switch t.Value {
-		case String("foo"), Number("3"):
-			act++
+		switch v := t.Value.(type) {
+		case String:
+			if v == "foo" {
+				act++
+			}
+		case Numeric:
+			if i, ok := v.Int64(); ok && i == 3 {
+				act++
+			}
 		}
 
 		return false

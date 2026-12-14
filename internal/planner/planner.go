@@ -1439,9 +1439,8 @@ func (p *Planner) planCallArgs(terms []*ast.Term, idx int, args []ir.Operand, it
 }
 
 func (p *Planner) planUnify(a, b *ast.Term, iter planiter) error {
-
 	switch va := a.Value.(type) {
-	case ast.Null, ast.Boolean, ast.Number, ast.String, ast.Ref, ast.Set, *ast.SetComprehension, *ast.ArrayComprehension, *ast.ObjectComprehension:
+	case ast.Null, ast.Boolean, ast.Numeric, ast.String, ast.Ref, ast.Set, *ast.SetComprehension, *ast.ArrayComprehension, *ast.ObjectComprehension:
 		return p.planTerm(a, func() error {
 			return p.planUnifyLocal(p.ltarget, b, iter)
 		})
@@ -1527,7 +1526,7 @@ func (p *Planner) planUnifyLocal(a ir.Operand, b *ast.Term, iter planiter) error
 	}
 
 	switch vb := b.Value.(type) {
-	case ast.Null, ast.Boolean, ast.Number, ast.String, ast.Ref, ast.Set, *ast.SetComprehension, *ast.ArrayComprehension, *ast.ObjectComprehension:
+	case ast.Null, ast.Boolean, ast.Numeric, ast.String, ast.Ref, ast.Set, *ast.SetComprehension, *ast.ArrayComprehension, *ast.ObjectComprehension:
 		return p.planTerm(b, func() error {
 			p.appendStmt(&ir.EqualStmt{
 				A: a,
@@ -1746,7 +1745,7 @@ func (p *Planner) planValue(t ast.Value, loc *ast.Location, iter planiter) error
 		return p.planNull(v, iter)
 	case ast.Boolean:
 		return p.planBoolean(v, iter)
-	case ast.Number:
+	case ast.Numeric:
 		return p.planNumber(v, iter)
 	case ast.String:
 		return p.planString(v, iter)
@@ -1793,9 +1792,9 @@ func (p *Planner) planBoolean(b ast.Boolean, iter planiter) error {
 	return iter()
 }
 
-func (p *Planner) planNumber(num ast.Number, iter planiter) error {
+func (p *Planner) planNumber(num ast.Numeric, iter planiter) error {
 
-	index := p.getStringConst(string(num))
+	index := p.getStringConst(num.String())
 	target := p.newLocal()
 
 	p.appendStmt(&ir.MakeNumberRefStmt{

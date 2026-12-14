@@ -10,6 +10,7 @@ import (
 
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/topdown/builtins"
+	"github.com/open-policy-agent/opa/v1/util"
 )
 
 // Arithmetic runs in the narrowest representation that holds the operands exactly: an int
@@ -21,7 +22,7 @@ const (
 	maxSmallInt = 1<<31 - 1
 )
 
-func smallInt(n ast.Number) (int64, bool) {
+func smallInt(n ast.Int64er) (int64, bool) {
 	i, ok := n.Int64()
 	return i, ok && minSmallInt <= i && i <= maxSmallInt
 }
@@ -40,7 +41,7 @@ type arithOp struct {
 	noFloat error
 }
 
-func (op arithOp) eval(n1, n2 ast.Number) (*ast.Term, error) {
+func (op arithOp) eval(n1, n2 ast.Numeric) (*ast.Term, error) {
 	if x, ok := smallInt(n1); ok {
 		if y, ok := smallInt(n2); ok {
 			r, ok, err := op.small(x, y)
@@ -56,8 +57,8 @@ func (op arithOp) eval(n1, n2 ast.Number) (*ast.Term, error) {
 	if op.exact != nil {
 		// Going through floats would round integers needing more significant bits than
 		// big.Float's default mantissa holds.
-		if x, err := builtins.NumberToInt(n1); err == nil {
-			if y, err := builtins.NumberToInt(n2); err == nil {
+		if x, err := numericToBigInt(n1); err == nil {
+			if y, err := numericToBigInt(n2); err == nil {
 				r, err := op.exact(new(big.Int), x, y)
 				if err != nil {
 					return nil, err
@@ -71,7 +72,7 @@ func (op arithOp) eval(n1, n2 ast.Number) (*ast.Term, error) {
 		return nil, op.noFloat
 	}
 
-	r, err := op.float(new(big.Float), builtins.NumberToFloat(n1), builtins.NumberToFloat(n2))
+	r, err := op.float(new(big.Float), numericIntoFloat(nil, n1), numericIntoFloat(nil, n2))
 	if err != nil {
 		return nil, err
 	}
@@ -80,11 +81,11 @@ func (op arithOp) eval(n1, n2 ast.Number) (*ast.Term, error) {
 
 func (op arithOp) builtin() BuiltinFunc {
 	return func(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-		n1, err := builtins.NumberOperand(operands[0].Value, 1)
+		n1, err := numericOperand(operands[0].Value, 1)
 		if err != nil {
 			return err
 		}
-		n2, err := builtins.NumberOperand(operands[1].Value, 2)
+		n2, err := numericOperand(operands[1].Value, 2)
 		if err != nil {
 			return err
 		}
@@ -96,6 +97,13 @@ func (op arithOp) builtin() BuiltinFunc {
 	}
 }
 
+func numericOperand(x ast.Value, pos int) (ast.Numeric, error) {
+	if v, ok := x.(ast.Numeric); ok {
+		return v, nil
+	}
+	return nil, builtins.NewOperandTypeErr(pos, x, "number")
+}
+
 // arithUnary is a unary operation on numbers.
 type arithUnary struct {
 	// small operates on ints in the int32 window.
@@ -105,14 +113,14 @@ type arithUnary struct {
 
 func (op arithUnary) builtin() BuiltinFunc {
 	return func(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-		n, err := builtins.NumberOperand(operands[0].Value, 1)
+		n, err := numericOperand(operands[0].Value, 1)
 		if err != nil {
 			return err
 		}
 		if x, ok := smallInt(n); ok {
 			return iter(ast.IntNumberTerm(int(op.small(x))))
 		}
-		return iter(ast.NewTerm(builtins.FloatToNumber(op.float(builtins.NumberToFloat(n)))))
+		return iter(ast.NewTerm(builtins.FloatToNumber(op.float(numericIntoFloat(nil, n)))))
 	}
 }
 
@@ -186,18 +194,16 @@ var (
 		float: func(x *big.Float) *big.Float { return x.Abs(x) },
 	}
 
-	opRound = arithUnary{small: identity, float: arithRound}
-	opCeil  = arithUnary{small: identity, float: arithCeil}
-	opFloor = arithUnary{small: identity, float: arithFloor}
+	opRound = arithUnary{small: util.Identity[int64], float: arithRound}
+	opCeil  = arithUnary{small: util.Identity[int64], float: arithCeil}
+	opFloor = arithUnary{small: util.Identity[int64], float: arithFloor}
 
 	errDivideByZero     = errors.New("divide by zero")
 	errModuloByZero     = errors.New("modulo by zero")
 	errModuloOnFloating = errors.New("modulo on floating-point number")
+
+	halfAwayFromZero = big.NewFloat(0.5)
 )
-
-func identity(x int64) int64 { return x }
-
-var halfAwayFromZero = big.NewFloat(0.5)
 
 func arithRound(a *big.Float) *big.Float {
 	var i *big.Int
@@ -226,8 +232,8 @@ func arithFloor(a *big.Float) *big.Float {
 }
 
 func builtinMinus(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	n1, ok1 := operands[0].Value.(ast.Number)
-	n2, ok2 := operands[1].Value.(ast.Number)
+	n1, ok1 := operands[0].Value.(ast.Numeric)
+	n2, ok2 := operands[1].Value.(ast.Numeric)
 
 	if ok1 && ok2 {
 		t, err := opMinus.eval(n1, n2)

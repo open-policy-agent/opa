@@ -95,12 +95,12 @@ func (r *Resolver) Eval(ctx context.Context, input resolver.Input) (resolver.Res
 		return resolver.Result{}, fmt.Errorf("unknown entrypoint %s", input.Ref)
 	}
 
-	numValue, ok := v.(ast.Number)
+	numValue, ok := v.(ast.Int64er)
 	if !ok {
 		return resolver.Result{}, fmt.Errorf("internal error: invalid entrypoint id %s", numValue)
 	}
 
-	epID, ok := numValue.Int()
+	epID, ok := numValue.Int64()
 	if !ok {
 		return resolver.Result{}, fmt.Errorf("internal error: invalid entrypoint id %s", numValue)
 	}

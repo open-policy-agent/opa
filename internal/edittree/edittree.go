@@ -375,7 +375,7 @@ func (e *EditTree) Insert(key, value *ast.Term) (*EditTree, error) {
 		return e.unsafeInsertArray(idx, value), nil
 	default:
 		// Catch all primitive types.
-		return nil, fmt.Errorf("expected composite type, found value: %v (type: %T)", x, x)
+		return nil, fmt.Errorf("expected composite type, found value: %v (type: %s)", x, ast.ValueName(x))
 	}
 }
 
@@ -604,7 +604,10 @@ func (e *EditTree) Delete(key *ast.Term) (*EditTree, error) {
 		return deletedChild, nil
 	default:
 		// Catch all primitive types.
-		return nil, fmt.Errorf("expected composite type, found value: %v (type: %T)", e.value.Value, e.value.Value)
+		return nil, fmt.Errorf(
+			"expected composite type, found value: %v (type: %s)",
+			e.value.Value, ast.ValueName(e.value.Value),
+		)
 	}
 }
 
@@ -775,7 +778,7 @@ func (e *EditTree) Unfold(path ast.Ref) (*EditTree, error) {
 		return nil, fmt.Errorf("path %v does not exist in array term %v", ast.InternedTerm(idx), e.value.Value)
 	default:
 		// Catch all primitive types.
-		return nil, fmt.Errorf("expected composite type for path %v, found value: %v (type: %T)", path[0], x, x)
+		return nil, fmt.Errorf("expected composite type for path %v, found value: %v (type: %s)", path[0], x, ast.ValueName(x))
 	}
 }
 
@@ -1090,15 +1093,17 @@ func toIndex(arrayLength int, term *ast.Term) (int, error) {
 	i := 0
 	var ok bool
 	switch v := term.Value.(type) {
-	case ast.Number:
-		if i, ok = v.Int(); !ok {
+	case ast.Int64er:
+		i64, ok := v.Int64()
+		if !ok {
 			return 0, errors.New("invalid number type for indexing")
 		}
+		i = int(i64)
 	case ast.String:
 		if v == "-" {
 			return arrayLength, nil
 		}
-		if i, ok = ast.Number(v).Int(); !ok {
+		if i, ok = util.Atoi(v); !ok {
 			return 0, errors.New("invalid string for indexing")
 		}
 		if v != "0" && strings.HasPrefix(string(v), "0") {

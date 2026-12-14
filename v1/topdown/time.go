@@ -333,18 +333,18 @@ func tzTime(a ast.Value) (t time.Time, lay string, err error) {
 	switch va := a.(type) {
 	case *ast.Array:
 		if va.Len() == 0 {
-			return time.Time{}, layout, builtins.NewOperandTypeErr(1, a, "either number (ns) or [number (ns), string (tz)]")
+			return t, layout, builtins.NewOperandTypeErr(1, a, "either number (ns) or [number (ns), string (tz)]")
 		}
 
-		nVal, err = builtins.NumberOperand(va.Elem(0).Value, 1)
+		nVal, err = numericOperand(va.Elem(0).Value, 1)
 		if err != nil {
-			return time.Time{}, layout, err
+			return t, layout, err
 		}
 
 		if va.Len() > 1 {
 			tzVal, err := builtins.StringOperand(va.Elem(1).Value, 1)
 			if err != nil {
-				return time.Time{}, layout, err
+				return t, layout, err
 			}
 
 			tzName := string(tzVal)
@@ -366,7 +366,7 @@ func tzTime(a ast.Value) (t time.Time, lay string, err error) {
 					loc, err = time.LoadLocation(tzName)
 					if err != nil {
 						tzCacheMutex.Unlock()
-						return time.Time{}, layout, err
+						return t, layout, err
 					}
 					tzCache[tzName] = loc
 				}
@@ -377,32 +377,33 @@ func tzTime(a ast.Value) (t time.Time, lay string, err error) {
 		if va.Len() > 2 {
 			lay, err := builtins.StringOperand(va.Elem(2).Value, 1)
 			if err != nil {
-				return time.Time{}, layout, err
+				return t, layout, err
 			}
 			layout = string(lay)
 		}
 
-	case ast.Number:
+	case ast.Numeric:
 		nVal = a
 
 	default:
-		return time.Time{}, layout, builtins.NewOperandTypeErr(1, a, "either number (ns) or [number (ns), string (tz)]")
+		return t, layout, builtins.NewOperandTypeErr(1, a, "either number (ns) or [number (ns), string (tz)]")
 	}
 
-	value, err := builtins.NumberOperand(nVal, 1)
+	value, err := numericOperand(nVal, 1)
 	if err != nil {
-		return time.Time{}, layout, err
+		return t, layout, err
 	}
 
-	f := builtins.NumberToFloat(value)
-	i64, acc := f.Int64()
+	if i64, ok := value.Int64(); ok {
+		return time.Unix(0, i64).In(loc), layout, nil
+	}
+
+	i64, acc := numericIntoFloat(nil, value).Int64()
 	if acc != big.Exact {
-		return time.Time{}, layout, errors.New("timestamp too big")
+		return t, layout, errors.New("timestamp too big")
 	}
 
-	t = time.Unix(0, i64).In(loc)
-
-	return t, layout, nil
+	return time.Unix(0, i64).In(loc), layout, nil
 }
 
 func int64ToJSONNumber(i int64) json.Number {

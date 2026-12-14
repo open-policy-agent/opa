@@ -5,7 +5,7 @@
 package topdown
 
 import (
-	"math"
+	"errors"
 	"math/big"
 	"slices"
 
@@ -38,7 +38,7 @@ type termIterable interface {
 //
 // That float path accumulates in a big.Float carrying the default mantissa, so integers needing
 // more significant bits are silently rounded.
-func exactIntAccumulate(a termIterable, init int64, op func(z, x, y *big.Int) *big.Int) (ast.Number, bool) {
+func exactIntAccumulate[T termIterable](a T, init int64, op func(z, x, y *big.Int) *big.Int) (ast.Number, bool) {
 	acc := big.NewInt(init)
 	exact := true
 
@@ -46,12 +46,12 @@ func exactIntAccumulate(a termIterable, init int64, op func(z, x, y *big.Int) *b
 		if !exact {
 			return nil
 		}
-		n, ok := x.Value.(ast.Number)
+		n, ok := x.Value.(ast.Numeric)
 		if !ok {
 			exact = false
 			return nil
 		}
-		i, err := builtins.NumberToInt(n)
+		i, err := numericToBigInt(n)
 		if err != nil {
 			exact = false
 			return nil
@@ -66,23 +66,49 @@ func exactIntAccumulate(a termIterable, init int64, op func(z, x, y *big.Int) *b
 	return builtins.IntToNumber(acc), true
 }
 
-// addInt returns x+y, reporting false if the sum overflows an int so the caller
-// can fall back to exact big.Int accumulation instead of wrapping silently.
-func addInt(x, y int) (int, bool) {
-	if (y > 0 && x > math.MaxInt-y) || (y < 0 && x < math.MinInt-y) {
-		return 0, false
+func numericToBigInt(n ast.Numeric) (*big.Int, error) {
+	// Avoid parsing string if n can be represented as an int64 directly.
+	if i64, ok := n.Int64(); ok {
+		return big.NewInt(i64), nil
 	}
-	return x + y, true
+	// Integer literals are parsed exactly. Going through NumberToFloat first would round any
+	// value needing more than the big.Float default mantissa, and because the rounded value is
+	// itself an integer, the accuracy check below cannot detect that it happened.
+	if i, ok := new(big.Int).SetString(n.String(), 10); ok {
+		return i, nil
+	}
+	// Fractional and exponent forms. big.Rat parses both exactly, so a value such as 1e30 stays
+	// exact, and a genuinely fractional value is rejected rather than silently truncated.
+	r, ok := new(big.Rat).SetString(n.String())
+	if !ok || !r.IsInt() {
+		return nil, errors.New("illegal value")
+	}
+	return new(big.Int).Set(r.Num()), nil
+}
+
+func numericIntoFloat(dst *big.Float, n ast.Numeric) *big.Float {
+	dst = util.Or(dst, util.New)
+	if _, ok := dst.SetString(n.String()); !ok {
+		panic("illegal value")
+	}
+	return dst
+}
+
+// addInt returns x+y, reporting false if the sum overflows an int64 so the caller
+// can fall back to exact big.Int accumulation instead of wrapping silently.
+func addInt(x, y int64) (int64, bool) {
+	sum := x + y
+	return sum, !(((x ^ sum) & (y ^ sum)) < 0) // branchless overflow check
 }
 
 func builtinSum(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
 	switch a := operands[0].Value.(type) {
 	case *ast.Array:
 		// Fast path for arrays of integers
-		is := 0
+		var is int64
 		bail := a.Until(func(x *ast.Term) bool {
-			if n, ok := x.Value.(ast.Number); ok {
-				if i, ok := n.Int(); ok {
+			if n, ok := x.Value.(ast.Int64er); ok {
+				if i, ok := n.Int64(); ok {
 					if s, ok := addInt(is, i); ok {
 						is = s
 						return false
@@ -105,11 +131,11 @@ func builtinSum(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) err
 		sum := new(big.Float)
 		tmp := new(big.Float)
 		err := a.Iter(func(x *ast.Term) error {
-			n, ok := x.Value.(ast.Number)
+			n, ok := x.Value.(ast.Numeric)
 			if !ok {
 				return builtins.NewOperandElementErr(1, a, x.Value, "number")
 			}
-			sum = sum.Add(sum, builtins.NumberToFloatInto(tmp, n))
+			sum = sum.Add(sum, numericIntoFloat(tmp, n))
 			return nil
 		})
 		if err != nil {
@@ -118,11 +144,11 @@ func builtinSum(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) err
 		return iter(ast.NewTerm(builtins.FloatToNumber(sum)))
 	case ast.Set:
 		// Fast path for sets of integers
-		is := 0
+		var is int64
 		bail := false
 		for _, term := range a.Slice() {
-			if n, ok := term.Value.(ast.Number); ok {
-				if i, ok := n.Int(); ok {
+			if n, ok := term.Value.(ast.Int64er); ok {
+				if i, ok := n.Int64(); ok {
 					if s, ok := addInt(is, i); ok {
 						is = s
 						continue
@@ -144,11 +170,11 @@ func builtinSum(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) err
 		tmp := new(big.Float)
 
 		for _, term := range a.Slice() {
-			n, ok := term.Value.(ast.Number)
+			n, ok := term.Value.(ast.Numeric)
 			if !ok {
 				return builtins.NewOperandElementErr(1, a, term.Value, "number")
 			}
-			sum = sum.Add(sum, builtins.NumberToFloatInto(tmp, n))
+			sum = sum.Add(sum, numericIntoFloat(tmp, n))
 		}
 		return iter(ast.NewTerm(builtins.FloatToNumber(sum)))
 	}
@@ -165,11 +191,11 @@ func builtinProduct(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term)
 		product := big.NewFloat(1)
 		tmp := new(big.Float)
 		err := a.Iter(func(x *ast.Term) error {
-			n, ok := x.Value.(ast.Number)
+			n, ok := x.Value.(ast.Numeric)
 			if !ok {
 				return builtins.NewOperandElementErr(1, a, x.Value, "number")
 			}
-			product = product.Mul(product, builtins.NumberToFloatInto(tmp, n))
+			product = product.Mul(product, numericIntoFloat(tmp, n))
 			return nil
 		})
 		if err != nil {
@@ -184,11 +210,11 @@ func builtinProduct(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term)
 		product := big.NewFloat(1)
 		tmp := new(big.Float)
 		err := a.Iter(func(x *ast.Term) error {
-			n, ok := x.Value.(ast.Number)
+			n, ok := x.Value.(ast.Numeric)
 			if !ok {
 				return builtins.NewOperandElementErr(1, a, x.Value, "number")
 			}
-			product = product.Mul(product, builtins.NumberToFloatInto(tmp, n))
+			product = product.Mul(product, numericIntoFloat(tmp, n))
 			return nil
 		})
 		if err != nil {
@@ -260,16 +286,8 @@ func builtinAll(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) err
 	case ast.Set:
 		return iter(ast.InternedTerm(util.Every(val.Slice(), ast.InternedBooleanTrue.Equal)))
 	case *ast.Array:
-		res := true
-		match := ast.InternedTerm(true)
-		val.Until(func(term *ast.Term) bool {
-			if !match.Equal(term) {
-				res = false
-				return true
-			}
-			return false
-		})
-		return iter(ast.InternedTerm(res))
+		notTrue := func(term *ast.Term) bool { return !ast.InternedBooleanTrue.Equal(term) }
+		return iter(ast.InternedTerm(!val.Until(notTrue)))
 	default:
 		return builtins.NewOperandTypeErr(1, operands[0].Value, "array", "set")
 	}
@@ -281,16 +299,7 @@ func builtinAny(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) err
 		res := val.Len() > 0 && val.Contains(ast.InternedTerm(true))
 		return iter(ast.InternedTerm(res))
 	case *ast.Array:
-		res := false
-		match := ast.InternedTerm(true)
-		val.Until(func(term *ast.Term) bool {
-			if match.Equal(term) {
-				res = true
-				return true
-			}
-			return false
-		})
-		return iter(ast.InternedTerm(res))
+		return iter(ast.InternedTerm(val.Until(ast.InternedTerm(true).Equal)))
 	default:
 		return builtins.NewOperandTypeErr(1, operands[0].Value, "array", "set")
 	}

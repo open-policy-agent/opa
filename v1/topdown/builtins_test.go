@@ -22,10 +22,10 @@ func TestCustomBuiltinIterator(t *testing.T) {
 				if bctx.Context == nil {
 					t.Fatal("context must be non-nil")
 				}
-				n, ok := terms[0].Value.(ast.Number)
+				n, ok := terms[0].Value.(ast.Numeric)
 				if ok {
-					if i, ok := n.Int(); ok {
-						return iter(ast.IntNumberTerm(i + 1))
+					if i, ok := n.Int64(); ok {
+						return iter(ast.IntNumberTerm(int(i) + 1))
 					}
 				}
 				return nil

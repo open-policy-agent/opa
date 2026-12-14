@@ -25,8 +25,8 @@ type testResolver struct {
 
 func (r testResolver) Resolve(ref Ref) (Value, error) {
 	if ref[0].Equal(FunctionArgRootDocument) {
-		if v, ok := ref[1].Value.(Number); ok {
-			if i, ok := v.Int(); ok && 0 <= i && i < len(r.args) {
+		if v, ok := ref[1].Value.(Int64er); ok {
+			if i, ok := v.Int64(); ok && i >= 0 && int(i) < len(r.args) {
 				return r.args[i], nil
 			}
 		}
