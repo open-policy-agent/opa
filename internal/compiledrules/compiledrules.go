@@ -5,8 +5,8 @@
 // Package compiledrules encodes compiled rule sets, so that a compiler can read
 // their rules on demand rather than holding them; see ast.LazyRuleSet.
 //
-// An encoding is, with numbers as unsigned varints and strings as indices into
-// the string table unless said otherwise:
+// An encoding is, with numbers as unsigned varints and strings as 1 plus their
+// index into the string table unless said otherwise:
 //
 //	magic      "OPACRS\x00" and the format version, one byte
 //	key        length, then Key as JSON
@@ -23,10 +23,12 @@
 //
 // A rule is its flags (default, else), location, annotations, head, body and
 // else branch, expressions and terms following the AST, a term as a tag and its
-// value. Each rule decodes on its own: it reads only its bytes and the string
-// table. An annotation is its scope, its labels (none, string pairs where all
-// values are strings, or a term), its other fields as JSON if it has any, and
-// its location.
+// value. A string only one rule uses, once, is 0, then 1 plus the index of a
+// prefix in the string table or 0 for none, then the length and bytes of the
+// rest of it. Each rule decodes on its own: it reads only its bytes and the
+// string table. An annotation is its scope, its labels (none, string pairs
+// where all values are strings, or a term), its other fields as JSON if it has
+// any, and its location.
 //
 // Locations are encoded as spans of the source of the rules' modules, which
 // Write and Read are given; Read refuses sources of other lengths. A located
@@ -105,8 +107,40 @@ func Write(w io.Writer, key Key, sets []Set, sources Sources) error {
 	if err != nil {
 		return err
 	}
-	e := &encoder{strings: map[string]uint64{}, sources: sources, files: map[string]int{}}
+	// The first pass counts the uses of strings, for the second to write those
+	// used once into the rules rather than the string table.
+	counter := &encoder{strings: map[string]uint64{}, sources: sources, files: map[string]int{}, uses: map[string]int{}, counting: true}
+	if _, err := counter.sets(sets); err != nil {
+		return err
+	}
+	e := &encoder{strings: map[string]uint64{}, sources: sources, files: map[string]int{}, uses: counter.uses}
+	body, err := e.sets(sets)
+	if err != nil {
+		return err
+	}
 
+	out := append([]byte(magic), binary.AppendUvarint(nil, uint64(len(keyJSON)))...)
+	out = append(out, keyJSON...)
+	out = binary.AppendUvarint(out, uint64(len(e.table)))
+	for _, s := range e.table {
+		out = binary.AppendUvarint(out, uint64(len(s)))
+		out = append(out, s...)
+	}
+	out = binary.AppendUvarint(out, uint64(len(e.files)))
+	for _, file := range slices.Sorted(maps.Keys(e.files)) {
+		out = binary.AppendUvarint(out, e.strings[file]+1)
+		out = binary.AppendUvarint(out, uint64(e.files[file]))
+	}
+	out = binary.AppendUvarint(out, uint64(len(sets)))
+	if _, err := w.Write(out); err != nil {
+		return err
+	}
+	_, err = w.Write(body)
+	return err
+}
+
+// sets encodes the rule sets, which a string table goes before.
+func (e *encoder) sets(sets []Set) ([]byte, error) {
 	var body bytes.Buffer
 	for _, set := range sets {
 		e.located = false // summaries carry no locations
@@ -124,7 +158,7 @@ func Write(w io.Writer, key Key, sets []Set, sources Sources) error {
 			e.rootRule(r)
 		}
 		if e.err != nil {
-			return fmt.Errorf("rule set %v: %w", set.Summary.Path, e.err)
+			return nil, fmt.Errorf("rule set %v: %w", set.Summary.Path, e.err)
 		}
 		offsets = binary.LittleEndian.AppendUint32(offsets, uint32(len(e.buf)))
 		body.Write(binary.AppendUvarint(nil, uint64(len(set.Rules))))
@@ -132,7 +166,7 @@ func Write(w io.Writer, key Key, sets []Set, sources Sources) error {
 		body.Write(binary.AppendUvarint(nil, uint64(len(e.buf))))
 		body.Write(e.buf)
 		if len(set.Keys) != 0 && len(set.Keys) != len(set.Rules) {
-			return fmt.Errorf("rule set %v: %d keys for %d rules", set.Summary.Path, len(set.Keys), len(set.Rules))
+			return nil, fmt.Errorf("rule set %v: %d keys for %d rules", set.Summary.Path, len(set.Keys), len(set.Rules))
 		}
 		body.Write(binary.AppendUvarint(nil, uint64(len(set.Keys))))
 		for _, k := range set.Keys {
@@ -140,24 +174,7 @@ func Write(w io.Writer, key Key, sets []Set, sources Sources) error {
 		}
 	}
 
-	out := append([]byte(magic), binary.AppendUvarint(nil, uint64(len(keyJSON)))...)
-	out = append(out, keyJSON...)
-	out = binary.AppendUvarint(out, uint64(len(e.table)))
-	for _, s := range e.table {
-		out = binary.AppendUvarint(out, uint64(len(s)))
-		out = append(out, s...)
-	}
-	out = binary.AppendUvarint(out, uint64(len(e.files)))
-	for _, file := range slices.Sorted(maps.Keys(e.files)) {
-		out = binary.AppendUvarint(out, e.strings[file])
-		out = binary.AppendUvarint(out, uint64(e.files[file]))
-	}
-	out = binary.AppendUvarint(out, uint64(len(sets)))
-	if _, err := w.Write(out); err != nil {
-		return err
-	}
-	_, err = w.Write(body.Bytes())
-	return err
+	return body.Bytes(), nil
 }
 
 // ReadKey decodes what the rules encoded in bs were compiled with. It fails for
@@ -384,6 +401,14 @@ type encoder struct {
 	// if inRule, to be numbered from 0 in each rule.
 	inRule bool
 	locals map[ast.Var]ast.Var
+
+	// uses counts the uses of each string, while counting, for strings used
+	// once to be written where they are used; recent are the last such strings,
+	// next the one to replace.
+	counting bool
+	uses     map[string]int
+	recent   [recentStrings]string
+	next     int
 }
 
 // Sources returns the source text of a file, nil if there is none.
@@ -404,7 +429,7 @@ func (e *encoder) rootRule(r *ast.Rule) {
 			e.line = bytes.LastIndexByte(e.src[:e.base], '\n') + 1
 			e.files[e.file] = len(e.src)
 			e.byte(1)
-			e.str(e.file)
+			e.tableStr(e.file)
 			e.uvarint(e.base)
 			e.uvarint(e.row)
 			e.uvarint(e.col)
@@ -517,7 +542,7 @@ func (e *encoder) loc(l *ast.Location) {
 	e.uvarint(len(l.Text))
 	e.byte(l.Text...)
 	e.uvarint(l.Offset)
-	e.str(l.File)
+	e.tableStr(l.File)
 	e.uvarint(l.Row)
 	e.uvarint(l.Col)
 	e.uvarint(len(l.Tabs))
@@ -536,14 +561,69 @@ func (e *encoder) byte(b ...byte) { e.buf = append(e.buf, b...) }
 
 func (e *encoder) uvarint(n int) { e.buf = binary.AppendUvarint(e.buf, uint64(n)) }
 
+// str encodes a string as 1 plus its index into the string table, or, if a rule
+// uses it once, as 0, 1 plus the index of a prefix it shares with a recent such
+// string or 0 for none, and the rest of its bytes.
 func (e *encoder) str(s string) {
+	if e.counting {
+		e.uses[s]++
+	} else if e.inRule && e.uses[s] == 1 {
+		p := 0
+		for _, r := range e.recent {
+			p = max(p, sharedPrefix(r, s))
+		}
+		e.recent[e.next] = s
+		e.next = (e.next + 1) % recentStrings
+		e.uvarint(0)
+		if p > 0 {
+			e.tableStr(s[:p])
+		} else {
+			e.uvarint(0)
+		}
+		e.uvarint(len(s) - p)
+		e.buf = append(e.buf, s[p:]...)
+		return
+	}
+	e.tableStr(s)
+}
+
+// tableStr encodes a string as 1 plus its index into the string table.
+func (e *encoder) tableStr(s string) {
 	i, ok := e.strings[s]
 	if !ok {
 		i = uint64(len(e.table))
 		e.strings[s] = i
 		e.table = append(e.table, s)
 	}
-	e.buf = binary.AppendUvarint(e.buf, i)
+	e.buf = binary.AppendUvarint(e.buf, i+1)
+}
+
+const (
+	// minSharedPrefix is the length of the shortest prefix worth a table entry.
+	minSharedPrefix = 8
+	// recentStrings is how many of the last strings used once a string's prefix
+	// is looked for in: a rule uses a few such strings, like a label and a
+	// constant, and their predecessors are in the rule before.
+	recentStrings = 8
+)
+
+// sharedPrefix returns the length of the prefix s shares with prev up to and
+// including a byte that isn't a letter or digit, like the "/" of a path, so
+// that strings differing in an id share the same prefix; 0 if it's too short.
+func sharedPrefix(prev, s string) int {
+	n := 0
+	for n < len(prev) && n < len(s) && prev[n] == s[n] {
+		n++
+	}
+	for ; n > 0; n-- {
+		if c := s[n-1]; !('a' <= c && c <= 'z' || 'A' <= c && c <= 'Z' || '0' <= c && c <= '9') {
+			break
+		}
+	}
+	if n < minSharedPrefix || n == len(s) {
+		return 0
+	}
+	return n
 }
 
 func (e *encoder) summary(s *ast.RuleSetSummary) []byte {
@@ -896,11 +976,24 @@ func (d *decoder) bytesString() string {
 
 func (d *decoder) str() string {
 	i := d.uvarint()
-	if i >= len(d.strings) {
-		d.fail(fmt.Errorf("compiled rules: string %d out of range", i))
+	if i == 0 {
+		var prefix string
+		if p := d.uvarint(); p > len(d.strings) {
+			d.fail(fmt.Errorf("compiled rules: string %d out of range", p-1))
+		} else if p > 0 {
+			prefix = d.strings[p-1]
+		}
+		rest := d.take(d.uvarint())
+		if prefix == "" {
+			return util.ByteSliceToString(rest)
+		}
+		return prefix + string(rest)
+	}
+	if i > len(d.strings) {
+		d.fail(fmt.Errorf("compiled rules: string %d out of range", i-1))
 		return ""
 	}
-	return d.strings[i]
+	return d.strings[i-1]
 }
 
 func (d *decoder) summary() (*ast.RuleSetSummary, error) {
