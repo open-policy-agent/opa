@@ -482,6 +482,25 @@ func WithDistributedTracingOpts(tr tracing.Options) func(*Manager) {
 	}
 }
 
+// ManagerHook is handed the plugin manager when it is initialized, before any
+// bundle is activated, so hooks can use what it carries, like its Prometheus
+// registerer and tracer provider. It lives here rather than in package hooks,
+// which cannot import this one.
+type ManagerHook interface {
+	OnManagerInit(context.Context, *Manager) error
+}
+
+// ValidateHooks is hooks.Hooks.Validate, also accepting a ManagerHook.
+func ValidateHooks(hs hooks.Hooks) error {
+	var rest []hooks.Hook
+	hs.Each(func(h hooks.Hook) {
+		if _, ok := h.(ManagerHook); !ok {
+			rest = append(rest, h)
+		}
+	})
+	return hooks.New(rest...).Validate()
+}
+
 // WithHooks allows passing hooks to the plugin manager.
 func WithHooks(hs hooks.Hooks) func(*Manager) {
 	return func(m *Manager) {
@@ -647,6 +666,18 @@ func New(raw []byte, id string, store storage.Store, opts ...func(*Manager)) (*M
 func (m *Manager) Init(ctx context.Context) error {
 	if m.initialized {
 		return nil
+	}
+
+	var errs []error
+	m.hooks.Each(func(h hooks.Hook) {
+		if f, ok := h.(ManagerHook); ok {
+			if err := f.OnManagerInit(ctx, m); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	})
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 
 	params := storage.TransactionParams{
