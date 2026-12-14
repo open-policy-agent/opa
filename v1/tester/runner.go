@@ -967,10 +967,10 @@ func injectTestCaseFunc(compiler *ast.Compiler) *ast.Error {
 			}
 
 			// Find the earliest point where the test case function can be injected
-			injectBelow := -1
+			var injectBelow int64 = -1
 			injectBelowMap.Iter(func(_, v ast.Value) bool {
-				if n, err := strconv.Atoi(string(v.(ast.Number))); err == nil {
-					if n > injectBelow {
+				if in, ok := v.(ast.Int64er); ok {
+					if n, ok := in.Int64(); ok && n > injectBelow {
 						injectBelow = n
 					}
 				}
@@ -1002,12 +1002,12 @@ func isLocalVar(v ast.Value) bool {
 	return false
 }
 
-func insertExpr(body ast.Body, expr *ast.Expr, index int) ast.Body {
+func insertExpr(body ast.Body, expr *ast.Expr, index int64) ast.Body {
 	if index <= 0 {
 		return append(ast.Body{expr}, body...)
 	}
 
-	if index >= len(body) {
+	if int(index) >= len(body) {
 		return append(body, expr)
 	}
 

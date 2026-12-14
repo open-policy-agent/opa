@@ -200,7 +200,7 @@ func TestParseDurationNanos_ExtendedUnits(t *testing.T) {
 			err := builtinParseDurationNanos(BuiltinContext{}, []*ast.Term{
 				ast.StringTerm(tc.input),
 			}, func(a *ast.Term) error {
-				v, ok := a.Value.(ast.Number).Int64()
+				v, ok := a.Value.(ast.Int64er).Int64()
 				if !ok {
 					t.Fatal("expected int64 result")
 				}

@@ -13,7 +13,7 @@ func builtinIs[T ast.Value](_ BuiltinContext, operands []*ast.Term, iter func(*a
 }
 
 func init() {
-	RegisterBuiltinFunc(ast.IsNumber.Name, builtinIs[ast.Number])
+	RegisterBuiltinFunc(ast.IsNumber.Name, builtinIs[ast.Numeric])
 	RegisterBuiltinFunc(ast.IsString.Name, builtinIs[ast.String])
 	RegisterBuiltinFunc(ast.IsBoolean.Name, builtinIs[ast.Boolean])
 	RegisterBuiltinFunc(ast.IsArray.Name, builtinIs[*ast.Array])

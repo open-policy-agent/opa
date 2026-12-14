@@ -1,126 +1,95 @@
 package topdown
 
 import (
-	"fmt"
+	"math"
 	"slices"
 	"testing"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 )
 
-// 36.80 ns/op	       0 B/op	       0 allocs/op
-func BenchmarkSumIntArray(b *testing.B) {
-	bcx := BuiltinContext{}
-	arr := ast.ArrayTerm(
-		ast.InternedTerm(1),
-		ast.InternedTerm(2),
-		ast.InternedTerm(3),
-		ast.InternedTerm(4),
-		ast.InternedTerm(5),
-		ast.InternedTerm(6),
-	)
-	exp := ast.InternedTerm(21)
+// BenchmarkSumInt/array-16         	37944013	        29.12 ns/op	       0 B/op	       0 allocs/op
+// BenchmarkSumInt/set-16           	39113215	        29.92 ns/op	       0 B/op	       0 allocs/op
+func BenchmarkSumInt(b *testing.B) {
+	rng := slices.Collect(ast.InternedIntRange(1, 7))
+	arr := ast.ArrayTerm(rng...)
+	set := ast.SetTerm(rng...)
+	exp := eqIter(ast.InternedTerm(21))
 
-	verify := func(x *ast.Term) error {
-		// Can do simple equality check since we are using interned terms
-		if x != exp {
-			return fmt.Errorf("expected %v, got %v", exp.Value, x.Value)
+	b.Run("array", func(b *testing.B) {
+		for b.Loop() {
+			checkNoErr(b, builtinSum(BuiltinContext{}, []*ast.Term{arr}, exp))
 		}
-		return nil
-	}
+	})
 
-	for b.Loop() {
-		err := builtinSum(bcx, []*ast.Term{arr}, verify)
-		if err != nil {
-			b.Fatalf("unexpected error: %v", err)
+	b.Run("set", func(b *testing.B) {
+		for b.Loop() {
+			checkNoErr(b, builtinSum(BuiltinContext{}, []*ast.Term{set}, exp))
 		}
-	}
+	})
 }
 
-// 1857 ns/op	    2736 B/op	      80 allocs/op
-func BenchmarkSumFloatArray(b *testing.B) {
-	bcx := BuiltinContext{}
-	arr := ast.ArrayTerm(
-		ast.FloatNumberTerm(1.1),
-		ast.FloatNumberTerm(2.2),
-		ast.FloatNumberTerm(3.3),
-		ast.FloatNumberTerm(4.4),
-		ast.FloatNumberTerm(5.5),
-		ast.FloatNumberTerm(6.6),
-	)
-	exp := ast.FloatNumberTerm(23.1)
-
-	verify := func(x *ast.Term) error {
-		if x.Value != exp.Value {
-			return fmt.Errorf("expected %v, got %v", exp.Value, x.Value)
-		}
-		return nil
+// BenchmarkSumFloat/array-16         	  719290	      1673 ns/op	    1824 B/op	      61 allocs/op
+// BenchmarkSumFloat/set-16           	  727786	      1779 ns/op	    1824 B/op	      61 allocs/op
+func BenchmarkSumFloat(b *testing.B) {
+	rng := []*ast.Term{
+		ast.FloatNumberTerm(1.1), ast.FloatNumberTerm(2.2), ast.FloatNumberTerm(3.3),
+		ast.FloatNumberTerm(4.4), ast.FloatNumberTerm(5.5), ast.FloatNumberTerm(6.6),
 	}
+	arr := ast.ArrayTerm(rng...)
+	set := ast.SetTerm(rng...)
+	exp := eqIter(ast.FloatNumberTerm(23.1))
 
-	for b.Loop() {
-		err := builtinSum(bcx, []*ast.Term{arr}, verify)
-		if err != nil {
-			b.Fatalf("unexpected error: %v", err)
+	b.Run("array", func(b *testing.B) {
+		for b.Loop() {
+			checkNoErr(b, builtinSum(BuiltinContext{}, []*ast.Term{arr}, exp))
 		}
-	}
+	})
+
+	b.Run("set", func(b *testing.B) {
+		for b.Loop() {
+			checkNoErr(b, builtinSum(BuiltinContext{}, []*ast.Term{set}, exp))
+		}
+	})
 }
 
-func BenchmarkSumIntSet(b *testing.B) {
-	bcx := BuiltinContext{}
-	set := ast.SetTerm(
-		ast.InternedTerm(1),
-		ast.InternedTerm(2),
-		ast.InternedTerm(3),
-		ast.InternedTerm(4),
-		ast.InternedTerm(5),
-		ast.InternedTerm(6),
-	)
-	exp := ast.InternedTerm(21)
-
-	verify := func(x *ast.Term) error {
-		if x != exp {
-			return fmt.Errorf("expected %v, got %v", exp.Value, x.Value)
-		}
-		return nil
+// BenchmarkSumMixed/array-16         	  719431	      1637 ns/op	    1872 B/op	      64 allocs/op
+// BenchmarkSumMixed/set-16           	  738159	      1831 ns/op	    1872 B/op	      64 allocs/op
+func BenchmarkSumMixed(b *testing.B) {
+	rng := []*ast.Term{
+		ast.InternedTerm(1), ast.InternedTerm(2), ast.InternedTerm(3),
+		ast.FloatNumberTerm(4.4), ast.FloatNumberTerm(5.5), ast.FloatNumberTerm(6.6),
 	}
+	arr := ast.ArrayTerm(rng...)
+	set := ast.SetTerm(rng...)
+	exp := eqIter(ast.FloatNumberTerm(22.5))
 
-	for b.Loop() {
-		err := builtinSum(bcx, []*ast.Term{set}, verify)
-		if err != nil {
-			b.Fatalf("unexpected error: %v", err)
+	b.Run("array", func(b *testing.B) {
+		for b.Loop() {
+			checkNoErr(b, builtinSum(BuiltinContext{}, []*ast.Term{arr}, exp))
 		}
-	}
+	})
+
+	b.Run("set", func(b *testing.B) {
+		for b.Loop() {
+			checkNoErr(b, builtinSum(BuiltinContext{}, []*ast.Term{set}, exp))
+		}
+	})
 }
 
-func BenchmarkSumFloatSet(b *testing.B) {
-	bcx := BuiltinContext{}
-	set := ast.SetTerm(
-		ast.FloatNumberTerm(1.1),
-		ast.FloatNumberTerm(2.2),
-		ast.FloatNumberTerm(3.3),
-		ast.FloatNumberTerm(4.4),
-		ast.FloatNumberTerm(5.5),
-		ast.FloatNumberTerm(6.6),
-	)
-	exp := ast.FloatNumberTerm(23.1)
-
-	verify := func(x *ast.Term) error {
-		if x.Value != exp.Value {
-			return fmt.Errorf("expected %v, got %v", exp.Value, x.Value)
-		}
-		return nil
-	}
+// Allocs are for the result which is outside the interned range
+// 1157 ns/op	      45 B/op	       3 allocs/op
+func BenchmarkSumAllUint8sArray(b *testing.B) {
+	arr := ast.ArrayTerm(slices.Collect(ast.InternedIntRange(0, math.MaxUint8+1))...)
+	ops := []*ast.Term{arr}
 
 	for b.Loop() {
-		err := builtinSum(bcx, []*ast.Term{set}, verify)
-		if err != nil {
-			b.Fatalf("unexpected error: %v", err)
-		}
+		checkNoErr(b, builtinSum(BuiltinContext{}, ops, noOpIter))
 	}
 }
 
 // BenchmarkMember/set-16         	81601833	        14.58 ns/op	       0 B/op	       0 allocs/op
-// BenchmarkMember/array-16       	  579356	         1988 ns/op	       0 B/op	       0 allocs/op
+// BenchmarkMember/array-16       	 1245658	        961.1 ns/op	       0 B/op	       0 allocs/op
 // BenchmarkMember/object-16      	90483236	        13.14 ns/op	       0 B/op	       0 allocs/op
 func BenchmarkMember(b *testing.B) {
 	key := ast.InternedTerm(99)
@@ -128,31 +97,24 @@ func BenchmarkMember(b *testing.B) {
 	exp := eqIter(ast.InternedTerm(true))
 
 	b.Run("set", func(b *testing.B) {
-		bcx := BuiltinContext{}
 		set := ast.SetTerm(slices.Collect(ast.InternedIntRange(1, 100))...)
 		ops := []*ast.Term{key, set}
 
 		for b.Loop() {
-			if err := builtinMember(bcx, ops, exp); err != nil {
-				b.Fatalf("unexpected error: %v", err)
-			}
+			checkNoErr(b, builtinMember(BuiltinContext{}, ops, exp))
 		}
 	})
 
 	b.Run("array", func(b *testing.B) {
-		bcx := BuiltinContext{}
 		arr := ast.ArrayTerm(slices.Collect(ast.InternedIntRange(1, 100))...)
 		ops := []*ast.Term{key, arr}
 
 		for b.Loop() {
-			if err := builtinMember(bcx, ops, exp); err != nil {
-				b.Fatalf("unexpected error: %v", err)
-			}
+			checkNoErr(b, builtinMember(BuiltinContext{}, ops, exp))
 		}
 	})
 
 	b.Run("object", func(b *testing.B) {
-		bcx := BuiltinContext{}
 		obj := ast.NewObject()
 		for i := 1; i <= 100; i++ {
 			obj.Insert(ast.InternedTerm(i), ast.InternedTerm(i))
@@ -160,9 +122,7 @@ func BenchmarkMember(b *testing.B) {
 		ops := []*ast.Term{key, val, ast.NewTerm(obj)}
 
 		for b.Loop() {
-			if err := builtinMemberWithKey(bcx, ops, exp); err != nil {
-				b.Fatalf("unexpected error: %v", err)
-			}
+			checkNoErr(b, builtinMemberWithKey(BuiltinContext{}, ops, exp))
 		}
 	})
 }
@@ -178,33 +138,26 @@ func BenchmarkMember(b *testing.B) {
 // BenchmarkMemberWithKey/object-16      	96117901	        12.63 ns/op	       0 B/op	       0 allocs/op
 func BenchmarkMemberWithKey(b *testing.B) {
 	key, val := ast.InternedTerm(99), ast.InternedTerm(99)
-	exp := eqIter(ast.InternedTerm(true))
+	exp := eqIter(ast.InternedBooleanTrue)
 
 	b.Run("set", func(b *testing.B) {
-		bcx := BuiltinContext{}
 		ops := []*ast.Term{key, key, ast.SetTerm(slices.Collect(ast.InternedIntRange(1, 100))...)}
 
 		for b.Loop() {
-			if err := builtinMemberWithKey(bcx, ops, exp); err != nil {
-				b.Fatalf("unexpected error: %v", err)
-			}
+			checkNoErr(b, builtinMemberWithKey(BuiltinContext{}, ops, exp))
 		}
 	})
 
 	b.Run("array", func(b *testing.B) {
-		bcx := BuiltinContext{}
 		key := ast.InternedTerm(98)
 		ops := []*ast.Term{key, val, ast.ArrayTerm(slices.Collect(ast.InternedIntRange(1, 100))...)}
 
 		for b.Loop() {
-			if err := builtinMemberWithKey(bcx, ops, exp); err != nil {
-				b.Fatalf("unexpected error: %v", err)
-			}
+			checkNoErr(b, builtinMemberWithKey(BuiltinContext{}, ops, exp))
 		}
 	})
 
 	b.Run("object", func(b *testing.B) {
-		bcx := BuiltinContext{}
 		obj := ast.NewObject()
 		for i := 1; i <= 100; i++ {
 			obj.Insert(ast.InternedTerm(i), ast.InternedTerm(i))
@@ -212,9 +165,13 @@ func BenchmarkMemberWithKey(b *testing.B) {
 		ops := []*ast.Term{key, val, ast.NewTerm(obj)}
 
 		for b.Loop() {
-			if err := builtinMemberWithKey(bcx, ops, exp); err != nil {
-				b.Fatalf("unexpected error: %v", err)
-			}
+			checkNoErr(b, builtinMemberWithKey(BuiltinContext{}, ops, exp))
 		}
 	})
+}
+
+func checkNoErr(tb testing.TB, err error) {
+	if err != nil {
+		tb.Fatalf("unexpected error: %v", err)
+	}
 }

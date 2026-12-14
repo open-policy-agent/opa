@@ -1010,7 +1010,7 @@ func createCacheableHTTPStatusCodes() {
 
 func parseTimeout(timeoutVal ast.Value) (timeout time.Duration, err error) {
 	switch t := timeoutVal.(type) {
-	case ast.Number:
+	case ast.Int64er:
 		if timeoutInt, ok := t.Int64(); ok {
 			return time.Duration(timeoutInt), nil
 		}
@@ -1047,15 +1047,15 @@ func getNumberValFromReqObj(req ast.Object, key *ast.Term) (int, error) {
 		return 0, nil
 	}
 
-	if t, ok := term.Value.(ast.Number); ok {
-		num, ok := t.Int()
+	if t, ok := term.Value.(ast.Int64er); ok {
+		num, ok := t.Int64()
 		if !ok || num < 0 {
-			return 0, fmt.Errorf("invalid value %v for field %v", t.String(), key.String())
+			return 0, fmt.Errorf("invalid value %v for field %v", term.Value, key.String())
 		}
-		return num, nil
+		return int(num), nil
 	}
 
-	return 0, fmt.Errorf("invalid value %v for field %v", term.String(), key.String())
+	return 0, fmt.Errorf("invalid value %v for field %v", term, key)
 }
 
 func getCachingMode(req ast.Object) (cachingMode, error) {
@@ -1224,7 +1224,7 @@ func canStore(headers http.Header) bool {
 }
 
 func getCurrentTime(now *ast.Term) time.Time {
-	if valueNum, ok := now.Value.(ast.Number); ok {
+	if valueNum, ok := now.Value.(ast.Int64er); ok {
 		if valueNumInt, ok := valueNum.Int64(); ok {
 			return time.Unix(0, valueNumInt).UTC()
 		}

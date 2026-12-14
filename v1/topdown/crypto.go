@@ -190,7 +190,7 @@ func extractVerifyOpts(options ast.Object) (verifyOpt x509.VerifyOptions, err er
 			}
 			verifyOpt.DNSName = strings.Trim(string(dns), "\"")
 		case "CurrentTime":
-			c, ok := options.Get(key).Value.(ast.Number)
+			c, ok := options.Get(key).Value.(ast.Int64er)
 			if !ok {
 				return verifyOpt, errors.New("'CurrentTime' should be a number")
 			}
@@ -200,15 +200,15 @@ func extractVerifyOpts(options ast.Object) (verifyOpt x509.VerifyOptions, err er
 			}
 			verifyOpt.CurrentTime = time.Unix(0, nanosecs)
 		case "MaxConstraintComparisons":
-			c, ok := options.Get(key).Value.(ast.Number)
+			c, ok := options.Get(key).Value.(ast.Int64er)
 			if !ok {
 				return verifyOpt, errors.New("'MaxConstraintComparisons' should be a number")
 			}
-			maxComparisons, ok := c.Int()
+			maxComparisons, ok := c.Int64()
 			if !ok {
 				return verifyOpt, errors.New("'MaxConstraintComparisons' should be a valid number")
 			}
-			verifyOpt.MaxConstraintComparisions = maxComparisons
+			verifyOpt.MaxConstraintComparisions = int(maxComparisons)
 		case "KeyUsages":
 			type forEach interface {
 				Foreach(func(*ast.Term))

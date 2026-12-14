@@ -243,40 +243,31 @@ func anyStartsWithAny(strs []string, prefixes []string) bool {
 }
 
 func builtinFormatInt(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-
-	input, err := builtins.NumberOperand(operands[0].Value, 1)
+	input, err := numericOperand(operands[0].Value, 1)
 	if err != nil {
 		return err
 	}
 
-	base, err := builtins.NumberOperand(operands[1].Value, 2)
+	radix, err := builtins.IntOperand(operands[1].Value, 2)
 	if err != nil {
 		return err
 	}
 
 	var format string
-	var radix int
-	switch base {
-	case ast.Number("2"):
+	switch radix {
+	case 2:
 		format = "%b"
-		radix = 2
-	case ast.Number("8"):
+	case 8:
 		format = "%o"
-		radix = 8
-	case ast.Number("10"):
+	case 10:
 		// Fast path: for numbers whose decimal string is already interned (e.g.
 		// "0"–"100"), we can skip strconv.ParseInt entirely.
-		if term := ast.InternedStringTermFromNumber(input); term != nil {
-			return iter(term)
-		}
-		if i, ok := input.Int(); ok {
-			return iter(ast.InternedIntegerString(i))
+		if i, ok := input.Int64(); ok {
+			return iter(ast.InternedIntegerString(int(i)))
 		}
 		format = "%d"
-		radix = 10
-	case ast.Number("16"):
+	case 16:
 		format = "%x"
-		radix = 16
 	default:
 		return builtins.NewOperandEnumErr(2, "2", "8", "10", "16")
 	}
@@ -284,13 +275,13 @@ func builtinFormatInt(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Ter
 	// For integer inputs, format the exact big.Int. Routing integers through a
 	// float (as the fractional path below does) loses precision for values that
 	// need more than a float64's 53-bit mantissa, e.g. 18446744073709551617.
-	if i, ok := new(big.Int).SetString(string(input), 10); ok {
-		return iter(ast.InternedTerm(i.Text(radix)))
+	if i, ok := new(big.Int).SetString(input.String(), 10); ok {
+		return iter(ast.InternedTerm(i.Text(int(radix))))
 	}
 
 	// Fractional inputs (e.g. 15.9) are truncated toward zero, matching the
 	// historical behaviour: format_int(15.9, 16) == "f", format_int(-15.9, 16) == "-f".
-	f := builtins.NumberToFloat(input)
+	f := numericIntoFloat(nil, input)
 	i, _ := f.Int(nil)
 
 	return iter(ast.InternedTerm(fmt.Sprintf(format, i)))
@@ -969,12 +960,12 @@ func builtinSprintf(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term)
 	// Optimized path for where sprintf is used as a "to_string" function for
 	// a single integer, i.e. sprintf("%d", [x]) where x is an integer.
 	if s == "%d" && a.Len() == 1 {
-		if n, ok := a.Elem(0).Value.(ast.Number); ok && !isFloatNumber(string(n)) {
-			if i, ok := n.Int(); ok {
-				if interned := ast.InternedIntegerString(i); interned != nil {
+		if n, ok := a.Elem(0).Value.(ast.Numeric); ok && !isFloatNumber(n.String()) {
+			if i, ok := n.Int64(); ok {
+				if interned := ast.InternedIntegerString(int(i)); interned != nil {
 					return iter(interned)
 				}
-				return iter(ast.StringTerm(strconv.Itoa(i)))
+				return iter(ast.StringTerm(strconv.Itoa(int(i))))
 			}
 		}
 	}
@@ -984,15 +975,15 @@ func builtinSprintf(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term)
 	for i := range args {
 		t := a.Elem(i)
 		switch v := t.Value.(type) {
-		case ast.Number:
-			ns := string(v)
+		case ast.Numeric:
+			ns := v.String()
 			if isFloatNumber(ns) {
 				if f, ok := v.Float64(); ok {
 					args[i] = f
 				} else {
 					args[i] = ns
 				}
-			} else if x, ok := util.Atoi64(ns); ok {
+			} else if x, ok := v.Int64(); ok {
 				args[i] = x
 			} else if b, ok := new(big.Int).SetString(ns, 10); ok {
 				args[i] = b

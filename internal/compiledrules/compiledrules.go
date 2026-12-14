@@ -835,9 +835,9 @@ func (e *encoder) term(t *ast.Term) {
 		} else {
 			e.byte(tagFalse)
 		}
-	case ast.Number:
+	case ast.Numeric:
 		e.byte(tagNumber)
-		e.str(string(v))
+		e.str(v.String())
 	case ast.String:
 		e.byte(tagString)
 		e.str(string(v))

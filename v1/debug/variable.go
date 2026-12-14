@@ -39,7 +39,12 @@ func (nv namedVar) Name() string {
 }
 
 func (nv namedVar) Type() string {
-	return valueTypeName(nv.value)
+	switch nv.value.(type) {
+	case ast.Null, ast.Boolean, ast.Numeric, ast.String, *ast.Array, ast.Object, ast.Set, ast.Ref:
+		return ast.ValueName(nv.value)
+	default:
+		return "unknown"
+	}
 }
 
 func (nv namedVar) Value() string {
@@ -119,29 +124,6 @@ func truncatedString(s string, max int) string {
 		return s[:max-2] + "..."
 	}
 	return s
-}
-
-func valueTypeName(v ast.Value) string {
-	switch v.(type) {
-	case ast.Null:
-		return "null"
-	case ast.Boolean:
-		return "boolean"
-	case ast.Number:
-		return "number"
-	case ast.String:
-		return "string"
-	case *ast.Array:
-		return "array"
-	case ast.Object:
-		return "object"
-	case ast.Set:
-		return "set"
-	case ast.Ref:
-		return "ref"
-	default:
-		return "unknown"
-	}
 }
 
 func (vs *variableManager) subVars(v ast.Value) VarRef {

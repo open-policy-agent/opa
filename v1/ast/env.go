@@ -58,7 +58,7 @@ func (env *TypeEnv) GetByValue(v Value) types.Type {
 		return types.Nl
 	case Boolean:
 		return types.B
-	case Number:
+	case Numeric:
 		return types.N
 	case String, *TemplateString:
 		return types.S
@@ -205,7 +205,7 @@ func (env *TypeEnv) getRefRecExtent(node *typeTreeNode) types.Type {
 		// before -- only supporting strings. But since we cannot differentiate sets and arrays
 		// that way, we could reconsider.
 		switch key.(type) {
-		case String, Number, Boolean: // skip anything else
+		case String, Numeric, Boolean: // skip anything else
 			propKey, err := JSON(key)
 			if err != nil {
 				panic(fmt.Errorf("unreachable, ValueToInterface: %w", err))

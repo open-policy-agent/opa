@@ -65,7 +65,7 @@ func builtinPrintCrossProductOperands(loc *ast.Location, buf []string, operands 
 	case ast.String:
 		buf[i] = string(x)
 		return builtinPrintCrossProductOperands(loc, buf, operands, i+1, f)
-	case ast.Number, ast.Boolean, ast.Null:
+	case ast.Numeric, ast.Boolean, ast.Null:
 		buf[i] = x.String()
 		return builtinPrintCrossProductOperands(loc, buf, operands, i+1, f)
 	}

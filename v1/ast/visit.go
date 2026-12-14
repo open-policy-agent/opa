@@ -1066,7 +1066,7 @@ func (vis *VarVisitor) WalkBody(body Body) {
 func (vis *VarVisitor) walkTerm(t *Term) {
 	if vis.params.customVisit == nil {
 		switch v := t.Value.(type) {
-		case Boolean, Number, String, Null:
+		case Boolean, Numeric, String, Null:
 			return
 		case Var:
 			if !(vis.params.SkipWildcardVars && v.IsWildcard()) {

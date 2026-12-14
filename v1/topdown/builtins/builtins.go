@@ -56,7 +56,10 @@ func (c NDBCache) Put(name string, k, v ast.Value) {
 // Get returns the cached value for k for the named builtin.
 func (c NDBCache) Get(name string, k ast.Value) (ast.Value, bool) {
 	if m, ok := c[name]; ok {
-		v := m.Get(ast.NewTerm(k))
+		kt := ast.TermPtrPool.Get()
+		kt.Value = k
+		v := m.Get(kt)
+		ast.TermPtrPool.Put(kt)
 		if v != nil {
 			return v.Value, true
 		}
@@ -121,8 +124,10 @@ func (err ErrOperand) Error() string {
 
 // NewOperandErr returns a generic operand error.
 func NewOperandErr(pos int, f string, a ...any) error {
-	f = fmt.Sprintf("operand %v ", pos) + f
-	return ErrOperand(fmt.Sprintf(f, a...))
+	if f = fmt.Sprintf("operand %d ", pos) + f; len(a) > 0 {
+		f = fmt.Sprintf(f, a...)
+	}
+	return ErrOperand(f)
 }
 
 // NewOperandTypeErr returns an operand error indicating the operand's type was wrong.
@@ -138,7 +143,6 @@ func NewOperandTypeErr(pos int, got ast.Value, expected ...string) error {
 // composite operand was wrong.
 func NewOperandElementErr(pos int, composite ast.Value, got ast.Value, expected ...string) error {
 	tpe := ast.ValueName(composite)
-
 	if len(expected) == 1 {
 		return NewOperandErr(pos, "must be %v of %vs but got %v containing %v", tpe, expected[0], tpe, ast.ValueName(got))
 	}
@@ -158,27 +162,27 @@ func NewOperandEnumErr(pos int, expected ...string) error {
 // IntOperand converts x to an int. If the cast fails, a descriptive error is
 // returned.
 func IntOperand(x ast.Value, pos int) (int, error) {
-	n, ok := x.(ast.Number)
+	n, ok := x.(ast.Int64er)
 	if !ok {
 		return 0, NewOperandTypeErr(pos, x, "number")
 	}
 
-	i, ok := n.Int()
+	i, ok := n.Int64()
 	if !ok {
 		return 0, NewOperandErr(pos, "must be integer number but got floating-point number")
 	}
 
-	return i, nil
+	return int(i), nil
 }
 
 // BigIntOperand converts x to a big int. If the cast fails, a descriptive error
 // is returned.
 func BigIntOperand(x ast.Value, pos int) (*big.Int, error) {
-	n, err := NumberOperand(x, 1)
+	n, err := numericOperand(x, pos)
 	if err != nil {
 		return nil, NewOperandTypeErr(pos, x, "integer")
 	}
-	bi, err := NumberToInt(n)
+	bi, err := numericToBigInt(n)
 	if err != nil {
 		return nil, NewOperandErr(pos, "must be integer number but got floating-point number")
 	}
@@ -189,27 +193,28 @@ func BigIntOperand(x ast.Value, pos int) (*big.Int, error) {
 // NumberOperand converts x to a number. If the cast fails, a descriptive error is
 // returned.
 func NumberOperand(x ast.Value, pos int) (ast.Number, error) {
-	if n, ok := x.(ast.Number); ok {
+	// For backwards compatibility, this returns an ast.Number
+	// regardless of the underlying numeric type. Use numericOperand
+	// for internal code.
+	num, err := numericOperand(x, pos)
+	if err != nil {
+		return ast.Number(""), NewOperandTypeErr(pos, x, "number")
+	}
+	if n, ok := num.(ast.Number); ok {
 		return n, nil
 	}
-	return ast.Number(""), NewOperandTypeErr(pos, x, "number")
+	return ast.Number(num.String()), nil
 }
 
 // SetOperand converts x to a set. If the cast fails, a descriptive error is
 // returned.
 func SetOperand(x ast.Value, pos int) (ast.Set, error) {
-	if s, ok := x.(ast.Set); ok {
-		return s, nil
-	}
-	return nil, NewOperandTypeErr(pos, x, "set")
+	return operand[ast.Set](x, pos, "set")
 }
 
 // StringOperand returns x as [ast.String], or a descriptive error if the conversion fails.
 func StringOperand(x ast.Value, pos int) (ast.String, error) {
-	if s, ok := x.(ast.String); ok {
-		return s, nil
-	}
-	return ast.String(""), NewOperandTypeErr(pos, x, "string")
+	return operand[ast.String](x, pos, "string")
 }
 
 // StringOperandByteSlice returns x a []byte, assuming x is [ast.String], or a descriptive error
@@ -217,28 +222,19 @@ func StringOperand(x ast.Value, pos int) (ast.String, error) {
 // the string, and should not be modified.
 func StringOperandByteSlice(x ast.Value, pos int) ([]byte, error) {
 	s, err := StringOperand(x, pos)
-	if err != nil {
-		return nil, err
-	}
-	return util.StringToByteSlice(string(s)), nil
+	return util.StringToByteSlice(s), err
 }
 
 // ObjectOperand converts x to an object. If the conversion fails, a descriptive
 // error is returned.
 func ObjectOperand(x ast.Value, pos int) (o ast.Object, err error) {
-	if o, ok := x.(ast.Object); ok {
-		return o, nil
-	}
-	return nil, NewOperandTypeErr(pos, x, "object")
+	return operand[ast.Object](x, pos, "object")
 }
 
 // ArrayOperand converts x to an array. If the conversion fails, a descriptive
 // error is returned.
 func ArrayOperand(x ast.Value, pos int) (*ast.Array, error) {
-	if a, ok := x.(*ast.Array); ok {
-		return a, nil
-	}
-	return nil, NewOperandTypeErr(pos, x, "array")
+	return operand[*ast.Array](x, pos, "array")
 }
 
 // NumberToFloat converts n to a big float.
@@ -248,10 +244,8 @@ func NumberToFloat(n ast.Number) *big.Float {
 
 // NumberToFloatInto converts n to a big float, storing it in dst when provided.
 func NumberToFloatInto(dst *big.Float, n ast.Number) *big.Float {
-	if dst == nil {
-		dst = new(big.Float)
-	}
-	if _, ok := dst.SetString(string(n)); !ok {
+	dst = util.Or(dst, util.New)
+	if _, ok := dst.SetString(n.String()); !ok {
 		panic("illegal value")
 	}
 	return dst
@@ -269,6 +263,10 @@ func FloatToNumber(f *big.Float) ast.Number {
 // NumberToInt converts n to a big int.
 // If n cannot be converted to an big int, an error is returned.
 func NumberToInt(n ast.Number) (*big.Int, error) {
+	// Avoid parsing string if n can be represented as an int64 directly.
+	if i64, ok := n.Int64(); ok {
+		return big.NewInt(i64), nil
+	}
 	// Integer literals are parsed exactly. Going through NumberToFloat first would round any
 	// value needing more than the big.Float default mantissa, and because the rounded value is
 	// itself an integer, the accuracy check below cannot detect that it happened.
@@ -342,4 +340,38 @@ func RuneSliceOperand(x ast.Value, pos int) ([]rune, error) {
 	}
 
 	return f, nil
+}
+
+func operand[T ast.Value](x ast.Value, pos int, tpe string) (zero T, err error) {
+	if v, ok := x.(T); ok {
+		return v, nil
+	}
+	return zero, NewOperandTypeErr(pos, x, tpe)
+}
+
+func numericOperand(x ast.Value, pos int) (ast.Numeric, error) {
+	if v, ok := x.(ast.Numeric); ok {
+		return v, nil
+	}
+	return nil, NewOperandTypeErr(pos, x, "number")
+}
+
+func numericToBigInt(n ast.Numeric) (*big.Int, error) {
+	// Avoid parsing string if n can be represented as an int64 directly.
+	if i64, ok := n.Int64(); ok {
+		return big.NewInt(i64), nil
+	}
+	// Integer literals are parsed exactly. Going through NumberToFloat first would round any
+	// value needing more than the big.Float default mantissa, and because the rounded value is
+	// itself an integer, the accuracy check below cannot detect that it happened.
+	if i, ok := new(big.Int).SetString(n.String(), 10); ok {
+		return i, nil
+	}
+	// Fractional and exponent forms. big.Rat parses both exactly, so a value such as 1e30 stays
+	// exact, and a genuinely fractional value is rejected rather than silently truncated.
+	r, ok := new(big.Rat).SetString(n.String())
+	if !ok || !r.IsInt() {
+		return nil, errors.New("illegal value")
+	}
+	return new(big.Int).Set(r.Num()), nil
 }
