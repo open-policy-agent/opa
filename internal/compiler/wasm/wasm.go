@@ -323,10 +323,7 @@ func (c *Compiler) Compile() (*module.Module, error) {
 		}
 	}
 
-	c.module.Customs = append(c.module.Customs, module.CustomSection{
-		Name: "opa_version",
-		Data: []byte(version.Version),
-	})
+	c.module.Customs = setProducerVersion(c.module.Customs, "opa", version.Version)
 	return c.module, nil
 }
 
