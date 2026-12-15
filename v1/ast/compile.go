@@ -6314,12 +6314,32 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 
 	reordered := make(Body, 0, len(body))
 	output := NewVarSet()
+
+	// Closures only make an expression unsafe through body vars that are not
+	// globals. We collect those once per expression, as they don't change while
+	// we reorder. When there are none, we skip walking the closures entirely.
 	unsVis := varVisitorPool.Get()
+	var closed []VarSet
+	if local := bodyVars.Diff(globals); len(local) > 0 {
+		closed = make([]VarSet, len(body))
+		for i, e := range body {
+			unsafeVarsInClosures(e, unsVis)
+			if vs := unsVis.Vars(); len(vs) > 0 {
+				closed[i] = vs.Intersect(local)
+			}
+			unsVis.Clear()
+		}
+	}
+
+	// ob holds the outputs of the reordered body that are not safe yet. It
+	// only changes when we append to the reordered body, so we compute it on
+	// first use and reuse it until then.
+	var ob VarSet
 
 	for {
 		n := len(reordered)
 
-		for _, e := range body {
+		for i, e := range body {
 			if reordered.Contains(e) {
 				continue
 			}
@@ -6328,17 +6348,25 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 
 			// check closures: is this expression closing over variables that
 			// haven't been made safe by what's already included in `reordered`?
-			unsafeVarsInClosures(e, unsVis)
-			cv := unsVis.Vars().Intersect(bodyVars).Diff(globals)
-			unsVis.Clear()
+			var cv VarSet
+			if closed != nil {
+				cv = closed[i]
+			}
 
-			// ob is the expensive part of this loop, and an empty cv makes the
-			// comparisons below hold whatever it is.
 			if len(cv) > 0 {
-				ob := outputVarsForBody(reordered, arity, safe, vis)
+				// ob holds no safe vars, so it can only remove the vars of cv
+				// that are not safe yet. When there are none, we skip it.
+				var uv VarSet
+				if cv.DiffCount(safe) > 0 {
+					if ob == nil {
+						ob = outputVarsForBody(reordered, arity, safe, vis)
+					}
+					uv = cv.Diff(ob)
+				} else {
+					uv = cv.Copy()
+				}
 
-				if cv.DiffCount(ob) > 0 {
-					uv := cv.Diff(ob)
+				if len(uv) > 0 {
 					if uv.Equal(ovs) { // special case "closure-self"
 						continue
 					}
@@ -6357,6 +6385,7 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 				delete(unsafe, e)
 				reordered.Append(e)
 				safe.Update(ovs) // this expression's outputs are safe
+				ob = nil
 			}
 		}
 

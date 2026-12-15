@@ -143,6 +143,79 @@ func BenchmarkCompileLongRuleBodies(b *testing.B) {
 	}
 }
 
+// We time only the body safety check, on bodies with closures.
+func BenchmarkCheckSafetyRuleBodiesClosures(b *testing.B) {
+	tests := []struct {
+		note  string
+		sizes []int
+		mod   func(n int) string
+	}{
+		{
+			// No closure body has locals, so there is nothing to close over.
+			note:  "nested",
+			sizes: []int{10, 100, 1000},
+			mod: func(n int) string {
+				return "p := " + strings.Repeat("[1 | ", n) + "true" + strings.Repeat("]", n)
+			},
+		},
+		{
+			// Each comprehension closes over the local bound just before it.
+			note:  "in-order",
+			sizes: []int{20, 50, 200},
+			mod: func(n int) string {
+				var sb strings.Builder
+				sb.WriteString("p if {\n\tx0 := input.v\n")
+				for i := 1; i < n; i++ {
+					fmt.Fprintf(&sb, "\tx%d := [x%d | true]\n", i, i-1)
+				}
+				sb.WriteString("}")
+				return sb.String()
+			},
+		},
+		{
+			// As above, but in reverse, so every pass places a single expression.
+			note:  "reversed",
+			sizes: []int{20, 50, 100},
+			mod: func(n int) string {
+				var sb strings.Builder
+				sb.WriteString("p if {\n")
+				for i := n - 1; i > 0; i-- {
+					fmt.Fprintf(&sb, "\tx%d = [x%d | true]\n", i, i-1)
+				}
+				sb.WriteString("\tx0 = input.v\n}")
+				return sb.String()
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		for _, n := range tc.sizes {
+			b.Run(fmt.Sprintf("%s/%d", tc.note, n), func(b *testing.B) {
+				base := MustParseModule("package bench\n\n" + tc.mod(n))
+
+				for b.Loop() {
+					// We only time the safety check. The stages before it
+					// rewrite the module in place, so every iteration needs its
+					// own copy.
+					b.StopTimer()
+					c := NewCompiler()
+					c.Modules = map[string]*Module{"mod.rego": base.Copy()}
+					compileStages(c, StageCheckSafetyRuleHeads)
+					if c.Failed() {
+						b.Fatal(c.Errors)
+					}
+					b.StartTimer()
+
+					c.checkSafetyRuleBodies()
+					if c.Failed() {
+						b.Fatal(c.Errors)
+					}
+				}
+			})
+		}
+	}
+}
+
 func BenchmarkRewriteDynamics(b *testing.B) {
 	// The choice of query to use is somewhat arbitrary. This query is
 	// representative of the ones that result from partial evaluation on IAM
