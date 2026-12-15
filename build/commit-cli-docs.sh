@@ -4,7 +4,7 @@ OPA_DIR=$(dirname "${BASH_SOURCE}")/..
 
 cd "${OPA_DIR}"
 
-git add docs/content/cli.md
+git add docs/src/data/cli.json
 
 if [[ -z "$(git diff --name-only --cached)" ]]; then
   echo "No CLI doc changes to commit"
