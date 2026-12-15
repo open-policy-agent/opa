@@ -590,7 +590,7 @@ func getFileStoragePath(path string) (storage.Path, error) {
 		fpath = strings.Trim(filepath.ToSlash(path), "/")
 	}
 
-	p, ok := storage.ParsePathEscaped("/" + fpath)
+	p, ok := storage.ParsePath("/" + fpath)
 	if !ok {
 		return nil, fmt.Errorf("storage path invalid: %v", path)
 	}
