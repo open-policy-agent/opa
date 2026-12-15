@@ -4958,7 +4958,6 @@ func TestOptimizedEveryWithBoundValue(t *testing.T) {
 		for _, target := range []string{"input.item", "data.item"} {
 			t.Run(fmt.Sprintf("O%d/%s", level, target), func(t *testing.T) {
 				files := map[string]string{"authz.rego": fmt.Sprintf(`package authz
-import rego.v1
 default allow := false
 is_safe if { %s != "bad" }
 allow if {
