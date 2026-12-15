@@ -2370,6 +2370,7 @@ func (c *Compiler) checkTypes() {
 		WithDependentsResolver(c.dependentRuleRefs).
 		WithDependenciesResolver(c.ruleDependencies).
 		WithReplacedRules(c.replacedRules).
+		WithFunctionRules(c.GetRulesExact).
 		WithAllowUndefinedFunctionCalls(c.allowUndefinedFuncCalls).
 		WithExternalFunctions(c.isExternalCall)
 	var as *AnnotationSet

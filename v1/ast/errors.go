@@ -80,15 +80,7 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
-	var prefix string
-
-	if e.Location != nil {
-		if len(e.Location.File) > 0 {
-			prefix += e.Location.File + ":" + strconv.Itoa(e.Location.Row)
-		} else {
-			prefix += strconv.Itoa(e.Location.Row) + ":" + strconv.Itoa(e.Location.Col)
-		}
-	}
+	prefix := errorPrefix(e.Location)
 
 	sb := strings.Builder{}
 	if len(prefix) > 0 {
@@ -108,6 +100,18 @@ func (e *Error) Error() string {
 	}
 
 	return sb.String()
+}
+
+// errorPrefix returns the location that errors are prefixed with.
+func errorPrefix(loc *Location) string {
+	switch {
+	case loc == nil:
+		return ""
+	case len(loc.File) > 0:
+		return loc.File + ":" + strconv.Itoa(loc.Row)
+	default:
+		return strconv.Itoa(loc.Row) + ":" + strconv.Itoa(loc.Col)
+	}
 }
 
 func (e *Error) Equal(other *Error) bool {
