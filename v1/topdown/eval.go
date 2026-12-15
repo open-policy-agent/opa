@@ -4855,7 +4855,8 @@ func (e evalEvery) eval(iter unifyIterator) error {
 	// domain or body: save the expression, PE its body.
 	domainUnknown := e.e.unknown(e.every.Domain, e.e.bindings)
 	if domainUnknown || e.e.unknownBody(e.every.Body, e.e.bindings) {
-		if !domainUnknown {
+		// The unrolled expressions would not carry the with modifiers of the every.
+		if !domainUnknown && len(e.expr.With) == 0 {
 			pairs, ok, err := e.knownDomain()
 			if err != nil {
 				return err

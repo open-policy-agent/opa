@@ -3224,6 +3224,13 @@ func partialEvalTestCases() []partialEvalTestCase {
 			wantQueries: []string{`1 > input; 2 > input; 3 > input`},
 		},
 		{
+			note:  "every: known domain, with modifier on the every",
+			query: "data.test.p",
+			modules: []string{`package test
+				p if { every x in [1, 2] { x in input } with input as [1, 2, 1, 0] }`},
+			wantQueries: []string{`every __local0__1, __local1__1 in [1, 2] { __local3__1 = input; internal.member_2(__local1__1, __local3__1) } with input as [1, 2, 1, 0]`},
+		},
+		{
 			note:  "every: unrolled, empty domain",
 			query: "data.test.p",
 			modules: []string{`package test
