@@ -4952,3 +4952,47 @@ func TestCompilerBuildCompiledRules(t *testing.T) {
 		})
 	}
 }
+
+func TestOptimizedEveryWithBoundValue(t *testing.T) {
+	for _, level := range []int{1, 2} {
+		for _, target := range []string{"input.item", "data.item"} {
+			t.Run(fmt.Sprintf("O%d/%s", level, target), func(t *testing.T) {
+				files := map[string]string{"authz.rego": fmt.Sprintf(`package authz
+import rego.v1
+default allow := false
+is_safe if { %s != "bad" }
+allow if {
+    every x in input.items {
+        is_safe with %s as x
+    }
+}`, target, target)}
+				test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+					compiler := New().WithFS(fsys).WithPaths(root).
+						WithOptimizationLevel(level).WithEntrypoints("authz/allow")
+					if err := compiler.Build(t.Context()); err != nil {
+						t.Fatal(err)
+					}
+					for _, tc := range []struct {
+						items []string
+						want  bool
+					}{
+						{[]string{"ok", "good"}, true},
+						{[]string{"ok", "bad"}, false},
+					} {
+						rs, err := rego.New(
+							rego.Query("data.authz.allow"),
+							rego.ParsedBundle("optimized", compiler.Bundle()),
+							rego.Input(map[string]any{"items": tc.items}),
+						).Eval(t.Context())
+						if err != nil {
+							t.Fatal(err)
+						}
+						if len(rs) != 1 || len(rs[0].Expressions) != 1 || rs[0].Expressions[0].Value != tc.want {
+							t.Fatalf("items %v: expected %v, got %v", tc.items, tc.want, rs)
+						}
+					}
+				})
+			})
+		}
+	}
+}
