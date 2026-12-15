@@ -998,7 +998,9 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 	// If valid is false then either the signature did not verify or some constrain
 	// was not met.
 	//
-	// Decoding errors etc are returned as errors.
+	// A token that cannot be decoded is not an error: like a token that
+	// fails verification, it produces [false, {}, {}]. Errors are reserved
+	// for malformed constraints and problems with the caller's key material.
 	a := operands[0].Value
 
 	b, err := builtins.ObjectOperand(operands[1].Value, 2)
@@ -1041,19 +1043,19 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 			// Cache entry was created by one of the other built-ins that doesn't decode header/payload
 
 			if token, err = decodeJWT(a); err != nil {
-				return err
+				return iter(unverified)
 			}
 
 			header = token.decodedHeader
 
 			p, err := getResult(builtinBase64UrlDecode, ast.StringTerm(token.payload))
 			if err != nil {
-				return fmt.Errorf("JWT payload had invalid encoding: %v", err)
+				return iter(unverified)
 			}
 
 			payload, err = extractJSONObject(string(p.Value.(ast.String)))
 			if err != nil {
-				return err
+				return iter(unverified)
 			}
 
 			putTokenInCache(bctx, a, k, header, payload, true)
@@ -1064,18 +1066,18 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 		for {
 			// RFC7519 7.2 #1-2 split into parts
 			if token, err = decodeJWT(a); err != nil {
-				return err
+				return iter(unverified)
 			}
 
 			// RFC7519 7.2 #3, #4, #6
 			if err := token.decodeHeader(); err != nil {
-				return err
+				return iter(unverified)
 			}
 
 			// RFC7159 7.2 #5 (and RFC7159 5.2 #5) validate header fields
 			header, err := parseTokenHeader(token)
 			if err != nil {
-				return err
+				return iter(unverified)
 			}
 
 			if !header.valid() {
@@ -1090,7 +1092,7 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 			// RFC7159 7.2 #7 verify the signature
 			signature, err := token.decodeSignature()
 			if err != nil {
-				return err
+				return iter(unverified)
 			}
 
 			if err := constraints.verify(header.kid, header.alg, token.header, token.payload, signature); err != nil {
@@ -1104,7 +1106,7 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 			// RFC7159 7.2 #9-10 decode the payload
 			p, err = getResult(builtinBase64UrlDecode, ast.StringTerm(token.payload))
 			if err != nil {
-				return fmt.Errorf("JWT payload had invalid encoding: %v", err)
+				return iter(unverified)
 			}
 
 			// RFC7159 7.2 #8 and 5.2 cty
@@ -1120,7 +1122,7 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 
 		payload, err = extractJSONObject(string(p.Value.(ast.String)))
 		if err != nil {
-			return err
+			return iter(unverified)
 		}
 
 		header = token.decodedHeader
