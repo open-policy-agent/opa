@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/topdown/cache"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/util/test"
 )
 
 func TestAstValueToJSONSchemaLoader(t *testing.T) {
@@ -633,4 +635,153 @@ func TestBuiltinJSONSchemaAllowNet(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestBuiltinJSONSchemaFileReferences(t *testing.T) {
+	t.Parallel()
+
+	// The referenced schema accepts a string. Loading it makes json.match_schema
+	// succeed for a string document and json.verify_schema succeed. A number
+	// then fails validation, which shows the file's schema was the one compiled.
+	root := test.TempDirOf(t, "schema.json", `{"type": "string"}`)
+	filename := filepath.Join(root, "schema.json")
+	fileSchema := ast.String(fmt.Sprintf(`{"$ref": %q}`, "file://"+filepath.ToSlash(filename)))
+	document := ast.String(`"ok"`)
+	number := ast.String(`1`)
+
+	cases := []struct {
+		note         string
+		capabilities *ast.Capabilities
+		allow        bool
+	}{
+		{
+			note: "nil capabilities",
+		},
+		{
+			note:         "capabilities omit allow_filesystem",
+			capabilities: &ast.Capabilities{},
+		},
+		{
+			note:         "allow_filesystem false",
+			capabilities: &ast.Capabilities{AllowFilesystem: false},
+		},
+		{
+			note:         "allow_filesystem true",
+			capabilities: &ast.Capabilities{AllowFilesystem: true},
+			allow:        true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("json.match_schema/"+tc.note, func(t *testing.T) {
+			var result *ast.Term
+			err := builtinJSONMatchSchema(
+				BuiltinContext{Capabilities: tc.capabilities},
+				[]*ast.Term{ast.NewTerm(document), ast.NewTerm(fileSchema)},
+				func(term *ast.Term) error {
+					result = term
+					return nil
+				},
+			)
+			if !tc.allow {
+				if err == nil {
+					t.Fatal("expected file reference to be denied, got no error")
+				}
+				if !strings.Contains(err.Error(), "file reference loading disabled") {
+					t.Fatalf("expected file reference loading to be disabled, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected file reference to be loaded, got %v", err)
+			}
+			if !schemaResultOK(t, result) {
+				t.Fatalf("expected document to match the file schema, got %v", result)
+			}
+
+			err = builtinJSONMatchSchema(
+				BuiltinContext{Capabilities: tc.capabilities},
+				[]*ast.Term{ast.NewTerm(number), ast.NewTerm(fileSchema)},
+				func(term *ast.Term) error {
+					result = term
+					return nil
+				},
+			)
+			if err != nil {
+				t.Fatalf("expected validation to run against the loaded schema, got %v", err)
+			}
+			if schemaResultOK(t, result) {
+				t.Fatal("expected a number to fail the string schema loaded from the file")
+			}
+		})
+
+		t.Run("json.verify_schema/"+tc.note, func(t *testing.T) {
+			var result ast.Value
+			err := builtinJSONSchemaVerify(
+				BuiltinContext{Capabilities: tc.capabilities},
+				[]*ast.Term{ast.NewTerm(fileSchema)},
+				func(term *ast.Term) error {
+					result = term.Value
+					return nil
+				},
+			)
+			if err != nil {
+				t.Fatalf("Unexpected error: %s", err)
+			}
+
+			arr, ok := result.(*ast.Array)
+			if !ok {
+				t.Fatalf("Unexpected result type, expected array, got %T", result)
+			}
+			valid := arr.Elem(0).Value.Compare(ast.Boolean(true)) == 0
+			if tc.allow {
+				if !valid {
+					t.Fatalf("expected schema verification to succeed, got %s", arr)
+				}
+				return
+			}
+			if valid {
+				t.Fatalf("expected schema verification to fail, got %s", arr)
+			}
+			if !strings.Contains(arr.Elem(1).String(), "file reference loading disabled") {
+				t.Fatalf("expected file reference loading to be disabled, got %s", arr)
+			}
+		})
+	}
+}
+
+func schemaResultOK(t *testing.T, result *ast.Term) bool {
+	t.Helper()
+	if result == nil {
+		t.Fatal("expected a result term")
+		return false
+	}
+	arr, ok := result.Value.(*ast.Array)
+	if !ok {
+		t.Fatalf("Unexpected result type, expected array, got %T", result.Value)
+	}
+	return arr.Elem(0).Value.Compare(ast.Boolean(true)) == 0
+}
+
+func TestJSONSchemaFileRefsFollowCompilerCapabilities(t *testing.T) {
+	t.Parallel()
+
+	root := test.TempDirOf(t, "schema.json", `{"type": "string"}`)
+	filename := filepath.Join(root, "schema.json")
+	schema := fmt.Sprintf(`{"$ref":%q}`, "file://"+filepath.ToSlash(filename))
+	matchRule := fmt.Sprintf(`p if { json.match_schema(%q, %q) }`, `"ok"`, schema)
+	// A false element makes the rule undefined, which is how a refused schema shows up.
+	verifyRule := fmt.Sprintf(`p if { json.verify_schema(%q)[0] }`, schema)
+	allowFile := func(q *Query) *Query {
+		c := q.compiler.Capabilities()
+		c.AllowFilesystem = true
+		return q.WithCompiler(q.compiler.WithCapabilities(c))
+	}
+
+	runTopDownTestCase(t, nil, "match_schema default capabilities deny file refs", []string{matchRule},
+		&Error{Code: BuiltinErr, Message: "file reference loading disabled"})
+	runTopDownTestCase(t, nil, "match_schema allow_filesystem permits file refs", []string{matchRule}, "true", allowFile)
+
+	runTopDownTestCase(t, nil, "verify_schema default capabilities deny file refs", []string{verifyRule}, "")
+	runTopDownTestCase(t, nil, "verify_schema allow_filesystem permits file refs", []string{verifyRule}, "true", allowFile)
 }

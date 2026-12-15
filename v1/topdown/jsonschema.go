@@ -62,12 +62,17 @@ func newResultTerm(valid bool, data *ast.Term) *ast.Term {
 // outbound requests from wherever OPA happens to be deployed. The query's
 // context comes along so that those fetches are abandoned when evaluation is
 // cancelled.
+//
+// file:// references are refused unless capabilities set AllowFilesystem.
+// A schema taken from input must not open a local path unless the operator
+// opted in. Nil capabilities deny them too: the zero value is the safe one.
 func newPatternValidatingSchemaLoader(bctx BuiltinContext) *gojsonschema.SchemaLoader {
 	sl := gojsonschema.NewSchemaLoader()
 	sl.ValidatePatterns = true
 	sl.Context = bctx.Context
 	if bctx.Capabilities != nil {
 		sl.AllowNet = bctx.Capabilities.AllowNet
+		sl.AllowFilesystem = bctx.Capabilities.AllowFilesystem
 	}
 	return sl
 }
@@ -94,9 +99,9 @@ func builtinJSONSchemaVerify(bctx BuiltinContext, operands []*ast.Term, iter fun
 // In case of internal error returns empty array.
 //
 // Cached schemas are keyed on the schema value alone. A compiled schema has
-// already resolved its remote references, so a cache shared between callers
-// with differing allow_net would leak across them. That needs a deliberately
-// shared cache, an assumption http.send makes as well.
+// already resolved its references, so a cache shared between callers with
+// differing allow_net or allow_filesystem would leak across them. That needs
+// a deliberately shared cache, an assumption http.send makes as well.
 func builtinJSONMatchSchema(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
 	var schema *gojsonschema.Schema
 

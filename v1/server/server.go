@@ -2236,6 +2236,9 @@ func (s *Server) v1PoliciesDelete(w http.ResponseWriter, r *http.Request) {
 	for _, set := range lazy {
 		c = c.WithLazyRuleSet(set)
 	}
+	if caps := s.manager.ParserOptions().Capabilities; caps != nil {
+		c = c.WithCapabilities(caps)
+	}
 
 	m.Timer(metrics.RegoModuleCompile).Start()
 
@@ -2429,6 +2432,9 @@ func (s *Server) v1PoliciesPut(w http.ResponseWriter, r *http.Request) {
 		WithEnablePrintStatements(s.manager.EnablePrintStatements())
 	for _, set := range lazy {
 		c = c.WithLazyRuleSet(set)
+	}
+	if caps := s.manager.ParserOptions().Capabilities; caps != nil {
+		c = c.WithCapabilities(caps)
 	}
 
 	m.Timer(metrics.RegoModuleCompile).Start()

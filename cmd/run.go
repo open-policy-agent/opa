@@ -60,11 +60,13 @@ type runCmdParams struct {
 	skipKnownSchemaCheck bool
 	excludeVerifyFiles   []string
 	cipherSuites         []string
+	capabilities         *capabilitiesFlag
 }
 
 func newRunParams() runCmdParams {
 	return runCmdParams{
 		rt:              runtime.NewParams(),
+		capabilities:    newCapabilitiesFlag(),
 		authentication:  util.NewEnumFlag("off", []string{"token", "tls", "off"}),
 		authorization:   util.NewEnumFlag("off", []string{"basic", "off"}),
 		minTLSVersion:   util.NewEnumFlag("1.2", []string{"1.0", "1.1", "1.2", "1.3"}),
@@ -158,6 +160,7 @@ func addRuntimeFlags(fs *pflag.FlagSet, p *runCmdParams) {
 	addConfigOverrideFiles(fs, &p.rt.ConfigOverrideFiles)
 	addBundleModeFlag(fs, &p.rt.BundleMode)
 	addReadAstValuesFromStoreFlag(fs, &p.rt.ReadAstValuesFromStore, false)
+	addCapabilitiesFlag(fs, p.capabilities)
 	addIgnoreFlag(fs, &p.ignore)
 
 	// bundle verification config
@@ -476,6 +479,9 @@ func initRuntime(ctx context.Context, params runCmdParams, args []string, addrSe
 	}
 
 	params.rt.SkipKnownSchemaCheck = params.skipKnownSchemaCheck
+	if params.capabilities != nil {
+		params.rt.Capabilities = params.capabilities.C
+	}
 
 	if len(params.cipherSuites) > 0 {
 		cipherSuites, err := verifyCipherSuites(params.cipherSuites)

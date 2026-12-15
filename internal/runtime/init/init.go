@@ -60,6 +60,9 @@ func InsertAndCompile(ctx context.Context, opts InsertAndCompileOptions) (*Inser
 		SetErrorLimit(opts.MaxErrors).
 		WithPathConflictsCheck(storage.NonEmpty(ctx, opts.Store, opts.Txn)).
 		WithEnablePrintStatements(opts.EnablePrintStatements)
+	if opts.ParserOptions.Capabilities != nil {
+		compiler = compiler.WithCapabilities(opts.ParserOptions.Capabilities)
+	}
 
 	// Apply external sources to the compiler before bundle activation.
 	// Bundle activation applies them again via compileModules, but we need them
