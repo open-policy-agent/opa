@@ -22,12 +22,12 @@ func initREPL(root *cobra.Command, brand string) {
 
 	replCommand := &cobra.Command{
 		Use:   "repl",
-		Short: `Start ` + brand + ` in interactive mode`,
+		Short: `Start ` + brand + ` in interactive mode (experimental)`,
 		Long: `Start an instance of ` + brand + ` as an interactive shell.
 
     $ ` + repl + `
 
-The 'repl' command starts the ` + brand + ` runtime as an interactive shell (a
+` + experimentalHelp(root.Name()+" run") + `The 'repl' command starts the ` + brand + ` runtime as an interactive shell (a
 read-eval-print loop) where users can define rules and evaluate expressions. It is
 the same as '` + root.Name() + ` run' without --server.
 

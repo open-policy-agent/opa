@@ -213,6 +213,13 @@ func addSkipVersionCheckFlags(fs *pflag.FlagSet, p *runCmdParams) {
 	}
 }
 
+func experimentalHelp(stableCmdLine string) string {
+	return `This command is experimental: its flags and defaults may change in a future
+release. '` + stableCmdLine + `' is the stable alternative.
+
+`
+}
+
 func loadingHelp(brand string) string {
 	return `The runtime can be initialized with one or more files that contain policies or
 data. If the '--bundle' option is specified the paths will be treated as policy

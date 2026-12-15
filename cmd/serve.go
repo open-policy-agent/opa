@@ -64,12 +64,12 @@ func initServe(root *cobra.Command, brand string) {
 
 	serveCommand := &cobra.Command{
 		Use:   "serve",
-		Short: `Start ` + brand + ` as a locked-down server`,
+		Short: `Start ` + brand + ` as a locked-down server (experimental)`,
 		Long: `Start an instance of ` + brand + ` as a server.
 
     $ ` + serve + `
 
-The 'serve' command starts the ` + brand + ` runtime as a server that exposes an HTTP
+` + experimentalHelp(root.Name()+" run --server") + `The 'serve' command starts the ` + brand + ` runtime as a server that exposes an HTTP
 API for policy decisions. Unlike '` + root.Name() + ` run --server', it turns off
 features with security implications unless they are enabled with a flag:
 
