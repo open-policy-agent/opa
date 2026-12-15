@@ -100,11 +100,12 @@ By default, OPA binds to `localhost`, which prevents the OPA server from being e
 
 In situations where OPA is not intended to be exposed to remote services, it is recommended to bind OPA to the localhost interface, which only allows connections from the same machine. If it is necessary to expose OPA to remote services, ensure to follow the security recommendations on this page, such as requiring authentication.
 
-## Locked-down Server
+## Locked-down Server (Experimental) {#locked-down-server}
 
 `opa serve` starts OPA as a server, like `opa run --server`, but turns off the
 features below unless they are enabled with a flag. Use it when the clients that
-can reach OPA should only ask it for policy decisions.
+can reach OPA should only ask it for policy decisions. The command is
+experimental, so its flags and defaults may change in a future release.
 
 | Feature                                                                                                  | When turned off                                 | Flag to enable              |
 | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | --------------------------- |
