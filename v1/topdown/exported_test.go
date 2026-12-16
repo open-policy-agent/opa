@@ -73,6 +73,27 @@ func TestRegoWithNDBCache(t *testing.T) {
 	}
 }
 
+// Rule indexing may change how fast a result comes, never what it is.
+func TestRegoWithoutIndexing(t *testing.T) {
+	t.Parallel()
+
+	off := query(func(q *Query) *Query { return q.WithIndexing(false) })
+	for _, tc := range cases.MustLoad("../test/cases/testdata/v0").Sorted().Cases {
+		t.Run("v0/"+tc.Note, func(t *testing.T) {
+			t.Parallel()
+
+			testRun(t, tc, regoVersion(ast.RegoV0), off)
+		})
+	}
+	for _, tc := range cases.MustLoad("../test/cases/testdata/v1").Sorted().Cases {
+		t.Run("v1/"+tc.Note, func(t *testing.T) {
+			t.Parallel()
+
+			testRun(t, tc, regoVersion(ast.RegoV1), off)
+		})
+	}
+}
+
 func TestRegoWithNotBody(t *testing.T) {
 	t.Parallel()
 
