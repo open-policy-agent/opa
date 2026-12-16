@@ -4134,6 +4134,60 @@ f(foo) if foo.baz`},
 			errs:   []string{callF, undefinedBaz},
 		},
 		{
+			note: "negated ref to missing field",
+			modules: []string{`package p
+				c := f({"bar": "x"})
+				d := f(null)
+
+				f(foo) := foo.baz
+				f(foo) := "none" if not foo.baz`},
+		},
+		{
+			note: "negated comparison that can't succeed",
+			modules: []string{`package p
+				c if f({"bar": 1})
+
+				f(foo) if not foo.bar == "x"`},
+		},
+		{
+			note: "negated block with missing field",
+			modules: []string{`package p
+				import future.keywords.not
+				c if f({"bar": "x"})
+
+				f(foo) if { not { foo.baz }; not { foo.bar; foo.qux } }`},
+		},
+		{
+			note: "negated ref to missing field beside failing expression",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if { not foo.qux; foo.baz }`},
+			errs: []string{callF, undefinedBaz},
+		},
+		{
+			note: "negated call with missing field",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if not g(foo.baz)
+				g(x) if x`},
+			errs: []string{callF, undefinedBaz},
+		},
+		{
+			note: "negated call that can't succeed",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if not g(foo)
+				g(foo) if foo.baz`},
+			errs: []string{
+				callF,
+				"\tmod0.rego:4: rego_type_error: data.p.g: invalid argument(s)",
+				"\t\tmod0.rego:5: rego_type_error: undefined ref: foo.baz",
+			},
+		},
+		{
 			note: "calls passing the same type",
 			modules: []string{`package p
 				c if f(input.foo)
@@ -4278,6 +4332,22 @@ f(foo) if foo.baz`},
 				f(foo) if { type_name(foo) == "object"; foo.baz }`},
 			schema: fooSchema,
 			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "null comparison rejecting argument",
+			modules: []string{`package p
+				c if not f(null)
+
+				f(x) if { x != null; x.bar == "a" }
+				f(x) if { null != x; x.bar == "a" }`},
+		},
+		{
+			note: "null comparison passed by argument",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if { foo != null; foo.baz }`},
+			errs: []string{callF, undefinedBaz},
 		},
 		{
 			note: "argument unused by function",
