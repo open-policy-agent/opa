@@ -12,6 +12,8 @@ import (
 	"testing"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/cover"
+	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/topdown"
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -856,6 +858,113 @@ func TestJSONReporter(t *testing.T) {
 
 			if !reflect.DeepEqual(actual, exp) {
 				t.Fatalf("Expected:\n\n%v\n\nGot:\n\n%v", exp, actual)
+			}
+		})
+	}
+}
+
+func TestJSONCoverageReporter(t *testing.T) {
+	module, err := ast.ParseModule("policy.rego", "package foo\n\np := 1\n\nq := 2\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	modules := map[string]*ast.Module{"policy.rego": module}
+
+	cov := cover.New()
+	if _, err := rego.New(rego.Query("data.foo.p"), rego.ParsedModule(module), rego.QueryTracer(cov)).Eval(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	bs, err := json.Marshal(cov.Report(modules))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expReport any
+	if err := json.Unmarshal(bs, &expReport); err != nil {
+		t.Fatal(err)
+	}
+
+	pass := &Result{Package: "data.foo", Name: "test_pass", Location: &ast.Location{File: "policy_test.rego", Row: 1}}
+	fail := &Result{Package: "data.foo", Name: "test_fail", Fail: true, Location: &ast.Location{File: "policy_test.rego", Row: 2}}
+	errored := &Result{Package: "data.foo", Name: "test_err", Error: errors.New("some err"), Location: &ast.Location{File: "policy_test.rego", Row: 3}}
+
+	tests := []struct {
+		note      string
+		results   []*Result
+		threshold float64
+		expReport bool
+		expErr    string
+	}{
+		{
+			note:      "pass",
+			results:   []*Result{pass},
+			expReport: true,
+		},
+		{
+			note:      "fail",
+			results:   []*Result{pass, fail},
+			expReport: true,
+			expErr: `policy_test.rego:2:
+data.foo.test_fail: FAIL (0s)
+--------------------------------------------------------------------------------
+PASS: 1/2
+FAIL: 1/2`,
+		},
+		{
+			note:      "error",
+			results:   []*Result{pass, errored},
+			expReport: true,
+			expErr: `policy_test.rego:3:
+data.foo.test_err: ERROR (0s)
+  some err
+--------------------------------------------------------------------------------
+PASS: 1/2
+ERROR: 1/2`,
+		},
+		{
+			note:      "fail below threshold",
+			results:   []*Result{fail},
+			threshold: 100,
+			expReport: true,
+			expErr: `policy_test.rego:2:
+data.foo.test_fail: FAIL (0s)
+--------------------------------------------------------------------------------
+FAIL: 1/1`,
+		},
+		{
+			note:      "pass below threshold",
+			results:   []*Result{pass},
+			threshold: 100,
+			expErr:    "Code coverage threshold not met: got 50.00 instead of 100.00",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			var buf bytes.Buffer
+			r := JSONCoverageReporter{Cover: cov, Modules: modules, Output: &buf, Threshold: tc.threshold}
+
+			err := r.Report(resultsChan(tc.results))
+			if tc.expErr == "" && err != nil {
+				t.Fatalf("expected no error, got: %v", err)
+			}
+			if tc.expErr != "" && (err == nil || err.Error() != tc.expErr) {
+				t.Fatalf("expected error:\n\n%s\n\ngot:\n\n%v", tc.expErr, err)
+			}
+
+			if !tc.expReport {
+				if buf.Len() > 0 {
+					t.Fatalf("expected no report, got:\n\n%s", buf.String())
+				}
+				return
+			}
+
+			var report any
+			if err := json.Unmarshal(buf.Bytes(), &report); err != nil {
+				t.Fatalf("expected a JSON report, got %q: %v", buf.String(), err)
+			}
+			if !reflect.DeepEqual(report, expReport) {
+				t.Fatalf("expected report:\n\n%v\n\ngot:\n\n%v", expReport, report)
 			}
 		})
 	}

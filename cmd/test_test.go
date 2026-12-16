@@ -2604,6 +2604,46 @@ Lines not covered:
 	}
 }
 
+func TestCoverageReportedWhenTestsFail(t *testing.T) {
+	files := map[string]string{
+		"test.rego": `package test
+
+allow if input.x == 1
+
+test_fail if allow with input as {"x": 2}
+
+test_pass if not allow with input as {"x": 3}`,
+	}
+
+	test.WithTempFS(files, func(root string) {
+		var stdout, stderr bytes.Buffer
+
+		testParams := newTestCommandParams()
+		testParams.coverage = true
+		testParams.count = 1
+		testParams.output = &stdout
+		testParams.errOutput = &stderr
+
+		if exitCode := opaTest([]string{root}, testParams); exitCode == 0 {
+			t.Fatal("expected a non-zero exit code")
+		}
+
+		var report cover.Report
+		if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+			t.Fatalf("expected a coverage report on stdout, got %q: %v", stdout.String(), err)
+		}
+		if len(report.Files) != 1 || report.CoveredLines == 0 {
+			t.Fatalf("expected coverage for test.rego, got:\n\n%s", stdout.String())
+		}
+
+		for _, exp := range []string{"data.test.test_fail: FAIL", "PASS: 1/2", "FAIL: 1/2"} {
+			if !strings.Contains(stderr.String(), exp) {
+				t.Fatalf("expected stderr to contain %q, got:\n\n%s", exp, stderr.String())
+			}
+		}
+	})
+}
+
 func TestCoverageThresholdWithBundles(t *testing.T) {
 	modules := map[string]string{
 		"authz/policy.rego": `package authz

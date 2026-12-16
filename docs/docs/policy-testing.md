@@ -725,6 +725,10 @@ opa test --coverage --format=json example.rego example_test.rego
 }
 ```
 
+If any tests fail, the coverage report is still written to stdout, and the
+test results are reported on stderr in the same format as `opa test` without
+`--coverage`.
+
 ## Ecosystem Projects
 
 <EcosystemEmbed feature="policy-testing">
