@@ -433,6 +433,14 @@ func TestBaseDocEqIndexing(t *testing.T) {
 
 	element_lookup_literal contains 1 if { c = {"g1", "g2"}; g = c[k]; s = input.subjects[i]; data.groups[g].members[s] }
 	element_lookup_literal contains 2 if { c = {"g3"}; g = c[k]; s = input.subjects[i]; data.groups[g].members[s] }
+
+	element_in contains 1 if { s = input.subjects[i]; s in {"admin", "ops"} }
+	element_in contains 2 if { s = input.subjects[i]; s in ["root"] }
+
+	element_in_non_scalar contains 1 if { s = input.subjects[i]; s in {"admin", ["ops"]} }
+	element_in_non_scalar contains 2 if { s = input.subjects[i]; s in ["root"] }
+
+	element_in_same_key contains 1 if { s = input.subjects[i]; s in {"admin"}; t = input.requests[i]; t in {"docs"} }
 	`, opts)
 	lookupKeyMod := MustParseModuleWithOpts(`package test
 
@@ -2089,6 +2097,63 @@ func TestBaseDocEqIndexing(t *testing.T) {
 			input:      `{"subjects": ["dave", "bob"]}`,
 			data:       elementData,
 			expectedRS: RuleSet{elementMod.Rules[16]},
+		},
+		{
+			note:       "element: in a literal",
+			module:     elementMod,
+			ruleset:    "element_in",
+			input:      `{"subjects": ["bob", "ops"]}`,
+			data:       elementData,
+			expectedRS: RuleSet{elementMod.Rules[18]},
+		},
+		{
+			note:       "element: in a literal, none in it",
+			module:     elementMod,
+			ruleset:    "element_in",
+			input:      `{"subjects": ["bob"]}`,
+			data:       elementData,
+			expectedRS: RuleSet{},
+		},
+		{
+			note:       "element: in a literal, of an object's values",
+			module:     elementMod,
+			ruleset:    "element_in",
+			input:      `{"subjects": {"a": "root"}}`,
+			data:       elementData,
+			expectedRS: RuleSet{elementMod.Rules[19]},
+		},
+		{
+			note:       "element: in a literal holding a non-scalar",
+			module:     elementMod,
+			ruleset:    "element_in_non_scalar",
+			input:      `{"subjects": [["ops"]]}`,
+			data:       elementData,
+			expectedRS: RuleSet{elementMod.Rules[20]},
+		},
+		{
+			note:       "element: in literals, at one key of two collections",
+			module:     elementMod,
+			ruleset:    "element_in_same_key",
+			input:      `{"subjects": ["admin"], "requests": ["docs"]}`,
+			data:       elementData,
+			expectedRS: RuleSet{elementMod.Rules[22]},
+		},
+		{
+			// The index does not relate the keys: evaluation rejects this one.
+			note:       "element: in literals, at different keys of two collections",
+			module:     elementMod,
+			ruleset:    "element_in_same_key",
+			input:      `{"subjects": ["admin", "x"], "requests": ["x", "docs"]}`,
+			data:       elementData,
+			expectedRS: RuleSet{elementMod.Rules[22]},
+		},
+		{
+			note:       "element: in literals, one collection without its value",
+			module:     elementMod,
+			ruleset:    "element_in_same_key",
+			input:      `{"subjects": ["admin"], "requests": ["x"]}`,
+			data:       elementData,
+			expectedRS: RuleSet{},
 		},
 	}
 
