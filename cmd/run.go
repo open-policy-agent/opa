@@ -162,7 +162,7 @@ func addRuntimeFlags(fs *pflag.FlagSet, p *runCmdParams) {
 	// bundle verification config
 	addVerificationKeyFlag(fs, &p.pubKey)
 	addVerificationKeyIDFlag(fs, &p.pubKeyID, defaultPublicKeyID)
-	addSigningAlgFlag(fs, &p.algorithm, defaultTokenSigningAlg)
+	addSigningAlgFlag(fs, &p.algorithm)
 	addBundleVerificationScopeFlag(fs, &p.scope)
 	addBundleVerificationSkipFlag(fs, &p.skipBundleVerify, false)
 	addBundleVerificationExcludeFilesFlag(fs, &p.excludeVerifyFiles)
