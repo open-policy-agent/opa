@@ -3,7 +3,9 @@
 All notable changes to this project will be documented in this file. This
 project adheres to [Semantic Versioning](http://semver.org/).
 
-## Unreleased
+## 1.23.3
+
+This is a patch release fixing a number of security vulnerabilities in OPA.
 
 ### Security Fix: A backslash in a value could make the rule index skip a `glob.match` rule ([GHSA-5g9p-48c5-fv9h](https://github.com/open-policy-agent/opa/security/advisories/GHSA-5g9p-48c5-fv9h))
 
@@ -188,6 +190,14 @@ policy from an affected release gives `true`, and from a fixed release again giv
 For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-9fg8-2894-vcxm).
 
 Authored by @johanfylling, reported by @alech, @wnoelll, and @Commando-X
+
+### Miscellaneous
+
+- Dependency updates; notably:
+  - deps: Bump golang.org/x/net to v0.64.0 ([`e55cd12`](https://github.com/open-policy-agent/opa/commit/e55cd124694dcd9eca3dfc0ad7d9d4b5b7bbedaa))
+- ast: Keep colliding keys when replacing a value in an object ([#9742](https://github.com/open-policy-agent/opa/pull/9742)) authored by @sspaink
+- topdown: Copy the values copy propagation substitutes for vars ([#9730](https://github.com/open-policy-agent/opa/pull/9730))
+- topdown: Keep the with modifiers of an every over a known domain in PE ([#9784](https://github.com/open-policy-agent/opa/pull/9784)) authored by @srenatus
 
 ## 1.23.2
 
