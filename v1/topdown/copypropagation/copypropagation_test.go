@@ -225,6 +225,98 @@ func TestApplyOuterVarInNestedNotBody(t *testing.T) {
 	}
 }
 
+// A binding whose value overlaps a `with` target must not be plugged into the
+// expression governed by that `with`, as doing so evaluates the ref under the
+// overridden value instead of the outer scope.
+func TestApplyWithTargetScope(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		note  string
+		query string
+		want  string
+	}{
+		{
+			note:  "ref under broader with target is not plugged",
+			query: `role = input.role; data.example.f(role) with input as {"foo": "bar"}`,
+			want:  `data.example.f(role) with input as {"foo": "bar"}; role = input.role`,
+		},
+		{
+			note:  "ref matching exact with target is not plugged",
+			query: `role = input.role; role = "g" with input.role as "x"`,
+			want:  `role = "g" with input.role as "x"; role = input.role`,
+		},
+		{
+			note:  "ref under narrower with target is not plugged",
+			query: `obj = input.a; data.example.f(obj) with input.a.b as 1`,
+			want:  `data.example.f(obj) with input.a.b as 1; obj = input.a`,
+		},
+		{
+			note:  "ref head concatenation overlapping with target is not plugged",
+			query: `obj = input.a; data.example.f(obj.b) with input.a.b as 1`,
+			want:  `data.example.f(obj.b) with input.a.b as 1; obj = input.a`,
+		},
+		{
+			note:  "ref disjoint from with target is still plugged",
+			query: `role = input.role; data.example.f(role) with input.k as 1`,
+			want:  `data.example.f(input.role) with input.k as 1`,
+		},
+		{
+			note:  "ref plugged into with value remains in outer scope",
+			query: `role = input.role; data.example.f() with input as {"foo": role}`,
+			want:  `data.example.f() with input as {"foo": input.role}`,
+		},
+		{
+			note:  "call containing affected ref is not plugged",
+			query: `role = input.role; z = lower(role); data.example.f(z) with input as {"foo": "bar"}`,
+			want:  `data.example.f(z) with input as {"foo": "bar"}; z = lower(input.role)`,
+		},
+		{
+			note:  "call to mocked builtin is not plugged",
+			query: `z = lower("ABC"); data.example.f(z) with lower as data.mock.lower`,
+			want:  `data.example.f(z) with lower as data.mock.lower; z = lower("ABC")`,
+		},
+		{
+			note:  "bare input alias is not plugged into with target",
+			query: `orig = input; data.example.f(orig) with input as {"foo": "bar"}`,
+			want:  `data.example.f(orig) with input as {"foo": "bar"}; orig = input`,
+		},
+		{
+			note:  "nested with inside not body blocks plugging of outer ref",
+			query: `role = input.role; not { data.example.f(role) with input as {"foo": "bar"} }`,
+			want:  `not { data.example.f(role) with input as {"foo": "bar"} }; role = input.role`,
+		},
+		{
+			note:  "with on not body blocks plugging of outer ref",
+			query: `role = input.role; not { data.example.f(role) } with input as {"foo": "bar"}`,
+			want:  `not { data.example.f(role) } with input as {"foo": "bar"}; role = input.role`,
+		},
+		{
+			note:  "dynamic ref overlapping with target is not plugged",
+			query: `x = input[k]; data.example.f(x) with input.role as "x"`,
+			want:  `data.example.f(x) with input.role as "x"; x = input[k]`,
+		},
+		{
+			note:  "constant binding is still plugged under with",
+			query: `g = "guest"; data.example.f(g) with input as {"foo": "bar"}`,
+			want:  `data.example.f("guest") with input as {"foo": "bar"}`,
+		},
+	}
+
+	popts := ast.ParserOptions{FutureKeywords: []string{"not"}}
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			t.Parallel()
+
+			got := apply(t, tc.query, nil, popts)
+			want := ast.MustParseBodyWithOpts(tc.want, popts)
+			if got.String() != want.String() {
+				t.Errorf("expected:\n%v\ngot:\n%v", want, got)
+			}
+		})
+	}
+}
+
 func apply(t *testing.T, query string, livevars []string, popts ast.ParserOptions) ast.Body {
 	t.Helper()
 
