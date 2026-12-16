@@ -5,6 +5,190 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Security Fix: A backslash in a value could make the rule index skip a `glob.match` rule ([GHSA-5g9p-48c5-fv9h](https://github.com/open-policy-agent/opa/security/advisories/GHSA-5g9p-48c5-fv9h))
+
+The rule index split values passed to `glob.match` as if a backslash escaped the next character, but `glob.match`
+treats it as an ordinary character. A backslash before a delimiter made the index skip a rule that `glob.match`
+matches: `deny if glob.match("*.exe", [], input.filename)` was not evaluated for `"setup\\.exe"`, so a deny rule
+could be bypassed.
+
+Affected are rules calling `glob.match` with a constant pattern on a value from `input`, in released versions
+`>= 0.13.0` through `1.23.2`. Wasm and evaluation with `--disable-indexing` are not affected. Until you upgrade,
+reject backslashes in the matched value.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-5g9p-48c5-fv9h).
+
+Reported by @alech, authored by @srenatus.
+
+### Security Fix: `json.is_valid` could corrupt the memory of Wasm modules ([GHSA-7f3v-xhx9-r8wj](https://github.com/open-policy-agent/opa/security/advisories/GHSA-7f3v-xhx9-r8wj))
+
+In policies compiled to Wasm, `json.is_valid` on a string that parses to a JSON boolean, such as `"true"`, freed
+the interned boolean value. That corrupts the module's memory, and hosts that keep a module's memory between
+evaluations, like `opa run` with a Wasm bundle or the Node.js and Java SDKs, then return wrong or undefined
+results for later, unrelated requests. The host's own memory is not affected.
+
+The fix is in the Wasm compiler: Wasm modules compiled by OPA `>= 0.37.0` through `1.23.2` from policies that
+call `json.is_valid` on user-controlled input are affected, whichever host runs them, and must be recompiled.
+Rego evaluation and IR-based evaluators are not affected.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-7f3v-xhx9-r8wj).
+
+Reported by [Orb Security](https://orb.security), authored by @srenatus.
+
+### Security Fix: An object comprehension could lose keys that share a hash ([GHSA-3vxw-p2w9-mgrj](https://github.com/open-policy-agent/opa/security/advisories/GHSA-3vxw-p2w9-mgrj))
+
+When an object comprehension produced a key a second time, overwriting the entry dropped other keys in the same
+hash bucket. They still printed and counted, but looking them up found nothing. Arrays, sets and objects hash as
+the sum of their elements' hashes, so `["db", "delete"]` and `["delete", "db"]` collide, and with input like
+`[decoy, key, decoy]` a lookup such as `deny if requested[["db", "delete"]]` could fail open.
+
+Affected are object comprehensions over user-controlled input with array, set or object keys, followed by a key
+lookup, in released versions `>= 1.8.0` through `1.23.2`. String keys, sets, and partial object and set rules are
+not affected.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-3vxw-p2w9-mgrj).
+
+Authored by @srenatus.
+
+### Security Fix: `object.subset` could accept an array that repeats elements instead of containing all of them ([GHSA-j899-53v3-qr3r](https://github.com/open-policy-agent/opa/security/advisories/GHSA-j899-53v3-qr3r))
+
+With an array as `super` and a set as `sub`, `object.subset` counted every array element that is in the set,
+repeats included, so a repeated element stood in for one that is missing:
+`object.subset(["security", "security"], {"security", "legal"})` was `true`. A policy checking a caller-supplied
+array against a required set, like `allow if object.subset(input.approvals, {"security", "legal"})`, could be
+bypassed by repeating an element.
+
+Affected are `object.subset` calls with an array and a set, in released versions `>= 0.43.0` through `1.23.2`.
+Two objects, two sets or two arrays are not affected. Until you upgrade, convert the array to a set first:
+`object.subset({x | some x in input.approvals}, {"security", "legal"})`. With the fix, `object.subset([], set())`
+returns `true`, as it already did for any non-empty array.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-j899-53v3-qr3r).
+
+Reported by @alech, authored by @sspaink.
+
+### Security Fix: Optimized bundles with several entrypoints could evaluate the wrong negation ([GHSA-23v7-jj5x-3vqm](https://github.com/open-policy-agent/opa/security/advisories/GHSA-23v7-jj5x-3vqm))
+
+When `opa build -O` optimized a policy for more than one entrypoint, a negation in one entrypoint could be
+replaced by a negation from another, so the optimized bundle gave a different decision than the unoptimized
+policy. That decision could be an `allow` the policy denies.
+
+Partial evaluation turns some negated expressions into support rules, such as `data.partial.__not1_0_2__`, named
+after internal counters. The optimizer runs one partial evaluation per entrypoint, and the counters start over in
+each, so two entrypoints could produce support rules of the same name. When merging the results, the later rule
+replaced the earlier one. For example:
+
+```rego
+package authz
+
+allow if not deny
+
+deny if input.user.disabled
+deny if {
+	some role in input.user.roles
+	role == "banned"
+}
+
+audit_ok if not suspicious
+
+suspicious if input.request.method == "DELETE"
+suspicious if {
+	some segment in input.request.path
+	segment == "admin"
+}
+```
+
+Built with `opa build -O=1 -e authz/allow -e authz/audit_ok` (or `-O=2`, `-O=3`), `allow` checked `not suspicious`
+instead of `not deny`, and allowed a disabled user's `GET` request.
+
+Support rules for negations now get names that no earlier entrypoint has used.
+
+**Affected:**
+
+- Bundles built with `opa build -O`, at any level, with two or more entrypoints (`-e` or `entrypoint: true`
+  annotations), where more than one entrypoint has a negation that partial evaluation turns into a support rule.
+  At `-O=1` that is typically a negation of a rule with several bodies; at `-O=2` and higher, one that can't be
+  inlined, for example because the negated rule iterates. This covers every form of `not`, including
+  `not { ... }` under `import future.keywords.not` or `import rego.v2`.
+- `opa eval -O`, and the `compile` package with `WithOptimizationLevel`, with several entrypoints.
+- Wasm and plan (IR) bundles built that way: their plans are compiled from the optimized policy.
+
+**Not affected:**
+
+- Bundles built without `-O` (the default), or with a single entrypoint.
+- Partial evaluation through the Compile API, `opa eval -p`, or `rego.Partial`.
+
+**Workaround:** on affected versions, build without `-O`, or build one optimized bundle per entrypoint. Rebuild
+bundles that were built with `-O` and several entrypoints after upgrading.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-23v7-jj5x-3vqm).
+
+Reported by @sspaink, authored by @srenatus.
+
+### Security: the Policy API rejects the `system` packages by default ([GHSA-vr2q-gvqr-8546](https://github.com/open-policy-agent/opa/security/advisories/GHSA-vr2q-gvqr-8546))
+
+`PUT`, `DELETE` and `GET` on `/v1/policies/<id>` now return HTTP 400 for modules in package `system` or below, and
+`GET /v1/policies` omits them. Before, a client allowed to `PUT /v1/policies/<id>` could define `system.authz` and take
+over authorization, or change `system.log` decision log masking.
+
+Deployments that manage `system.*` modules through the Policy API, and Go programs using `server.New()`, now get
+HTTP 400. Configure `server.apis.policy.protected_packages` and `server.apis.policy.allowed_packages` to change this;
+`protected_packages` replaces the default, and `[]` restores the old behavior. The options are read at startup. See
+[Policy API protected packages](https://www.openpolicyagent.org/docs/configuration#policy-api-protected-packages).
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-vr2q-gvqr-8546).
+
+Authored by @johanfylling, reported by @korosuke587.
+
+### Security Fix: Partial evaluation and optimized builds drop authored defined-checks of variables when only used in negation ([GHSA-9fg8-2894-vcxm](https://github.com/open-policy-agent/opa/security/advisories/GHSA-9fg8-2894-vcxm))
+
+Optimized and partially evaluated policies could allow queries that the original policy rejected: when a variable is 
+bound to a value that may be missing and is then only used in a negated expression (`not`), the optimized policy no 
+longer requires the value to be defined.
+
+The affected shape is a variable bound to an unknown value (for `opa build -O 2`, a value from `input` or from `data` 
+outside the bundle roots) with `:=` or `=`, which is then used only inside `not`. This includes a function whose body 
+negates its argument, as successful function invocation is effectively a presence check on all arguments. When the value 
+is missing, the semantics of the authored and the optimized policy diverge: the authored policy requires the value to be 
+defined, the optimized policy does not. Evaluating the policy without optimization is not affected, and OPA itself is not 
+compromised: the wrong decision is returned to the application relying on it (the CVSS v4 subsequent system).
+
+For example, given this policy:
+
+```rego
+package policy
+
+allow if {
+	role := input.user.role   # requires input.user.role to be defined
+	not role == "banned"
+}
+```
+
+`allow` is undefined when `input.user.role` is missing. Optimized with `opa build -O 2` by an affected release:
+
+```rego
+allow if {
+	not input.user.role = "banned"   # succeeds when input.user.role is missing
+}
+```
+
+The fixed optimization:
+
+```rego
+allow if {
+	not input.user.role = "banned"
+	_ = input.user.role              # requires input.user.role to be defined, as the binding did
+}
+```
+
+The binding `role := input.user.role` was removed and `input.user.role` plugged into the negation, which has no 
+requirement of its own for the value to exist. With input `{}`, the authored policy gives `undefined`, the optimized 
+policy from an affected release gives `true`, and from a fixed release again gives `undefined`.
+
+For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-9fg8-2894-vcxm).
+
+Authored by @johanfylling, reported by @alech, @wnoelll, and @Commando-X
+
 ### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
 
 `caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,

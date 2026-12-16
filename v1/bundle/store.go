@@ -778,7 +778,7 @@ func eraseBundles(ctx context.Context, store storage.Store, txn storage.Transact
 
 func eraseData(ctx context.Context, store storage.Store, txn storage.Transaction, roots map[string]struct{}) error {
 	for root := range roots {
-		path, ok := storage.ParsePathEscaped("/" + root)
+		path, ok := storage.ParsePath("/" + root)
 		if !ok {
 			return fmt.Errorf("manifest root path invalid: %v", root)
 		}
@@ -1062,7 +1062,7 @@ func writeDataAndModules(ctx context.Context, store storage.Store, txn storage.T
 
 func writeData(ctx context.Context, store storage.Store, txn storage.Transaction, roots []string, data map[string]any) error {
 	for _, root := range roots {
-		path, ok := storage.ParsePathEscaped("/" + root)
+		path, ok := storage.ParsePath("/" + root)
 		if !ok {
 			return fmt.Errorf("manifest root path invalid: %v", root)
 		}

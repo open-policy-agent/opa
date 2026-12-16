@@ -100,6 +100,42 @@ By default, OPA binds to `localhost`, which prevents the OPA server from being e
 
 In situations where OPA is not intended to be exposed to remote services, it is recommended to bind OPA to the localhost interface, which only allows connections from the same machine. If it is necessary to expose OPA to remote services, ensure to follow the security recommendations on this page, such as requiring authentication.
 
+## Locked-down Server (Experimental) {#locked-down-server}
+
+`opa serve` starts OPA as a server, like `opa run --server`, but turns off the
+features below unless they are enabled with a flag. Use it when the clients that
+can reach OPA should only ask it for policy decisions. The command is
+experimental, so its flags and defaults may change in a future release.
+
+| Feature                                                                                                  | When turned off                                 | Flag to enable              |
+| -------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | --------------------------- |
+| [Policy API](./rest-api#policy-api)                                                                      | `403` on `/v1/policies`                         | `--enable-policy-api`       |
+| Writes through the [Data API](./rest-api#data-api)                                                       | `403` on `PUT`, `PATCH` and `DELETE` `/v1/data` | `--enable-data-write-api`   |
+| Ad-hoc queries through the [Query API](./rest-api#query-api)                                             | `403` on `/v1/query`                            | `--enable-query-api`        |
+| Partial evaluation of ad-hoc queries through [`POST /v1/compile`](./rest-api#partially-evaluate-a-query) | `403`                                           | `--enable-partial-eval-api` |
+| [Config API](./rest-api#config-api)                                                                      | `403` on `/v1/config`                           | `--enable-config-api`       |
+| [Status API](./rest-api#status-api)                                                                      | `403` on `/v1/status`                           | `--enable-status-api`       |
+| The `explain`, `instrument`, `metrics` and `provenance` query parameters                                 | `400`                                           | `--enable-debug-params`     |
+| [Version check](./privacy) against GitHub releases                                                       | not sent                                        | `--enable-version-check`    |
+
+The `/metrics` endpoint is only served on the
+[diagnostic listener](#secure-health-and-monitoring) (`--diagnostic-addr`),
+`GET /` responds with a `403` instead of OPA's version and build information,
+and `--v0-compatible` does not change the default listening address from
+`localhost:8181`.
+
+These features can only be turned on with command-line flags or the matching
+`OPA_SERVE_*` environment variables, so a configuration file or a
+[discovery](./management-discovery) bundle cannot enable them.
+
+`POST /v1/compile` can evaluate the same queries as the Query API, including
+calls to `opa.runtime`, which returns OPA's environment variables, when the
+request sets the `nondeterministicBuiltins` option.
+
+Turning them off does not replace authentication and authorization: anyone who
+can reach OPA can still ask for any policy decision and read any document
+through `GET /v1/data`.
+
 ## Authentication and Authorization
 
 This section shows how to configure OPA to authenticate and authorize client
@@ -646,6 +682,32 @@ curl: (56) LibreSSL SSL_read: error:1404C412:SSL routines:ST_OK:sslv3 alert bad 
 
 As you can see, TLS-based authentication disallows these request before even invoking the `system.authz` policy.
 
+### Policy API access
+
+A client that may write policies through the [Policy API](./rest-api#policy-api)
+can define rules in any package that is not owned by a bundle. Granting
+`PUT /v1/policies/<id>` is therefore effectively an admin grant, whatever the
+policy id: the id is unrelated to the package, and the policy decides nothing
+about what the module defines.
+
+To limit this:
+
+- The Policy API rejects the `system` packages by default (`system.authz`,
+  `system.log`, `system.main`, ...), so a policy writer cannot replace the
+  authorization policy or decision log masking. See
+  [`server.apis.policy`](./configuration#policy-api-protected-packages).
+- Packages the authorization policy imports or queries (for example
+  `data.roles.admins`) are **not** covered by the default. Add them to
+  `protected_packages`, or cover them with
+  [bundle roots](./management-bundles): the Policy API rejects writes to paths
+  owned by a bundle.
+- Do not disable protection (`protected_packages: []`) or leave `system` out of
+  it unless every client able to write policies is trusted with authorization
+  itself.
+- Don't store secrets in policy source or rule values. The default hides
+  policy source of `system` from the Policy API, but evaluated `data.system.*`
+  values stay readable through the Data, Query and Compile APIs.
+
 ## Secure Health and Monitoring
 
 Often OPA is deployed locally to the host where the client resides (side-car or
@@ -668,7 +730,8 @@ The configuration above would expose only `/health` and `/metrics` API's on port
 `8282` while keeping the normal REST API bound to `localhost:8181`.
 
 > When the diagnostic listener is enabled, the `/metrics` and `/health` APIs will
-> still be exposed on the normal listener.
+> still be exposed on the normal listener. With `opa serve`, `/metrics` is only
+> exposed on the diagnostic listener.
 
 ## Hardened Configuration Example
 
@@ -697,15 +760,16 @@ allow if {
 }
 ```
 
-The example below shows flags that tell OPA to:
+The example below uses [`opa serve`](#locked-down-server), so the APIs for
+managing policies and data and for ad-hoc queries are off, and shows flags that
+tell OPA to:
 
 - Authorize all API requests (`--authorization=basic`)
 - Listen on localhost for HTTPS (not HTTP!) connections (`--addr`, `--tls-cert-file`, `--tls-private-key-file`)
 - Download bundles from a remote HTTPS endpoint (`--set` flags and `--set-file` flag)
 
 ```bash
-opa run \
-    --server \
+opa serve \
     --authorization=basic \
     --addr=https://localhost:8181 \
     --tls-cert-file=/var/tmp/server.crt \

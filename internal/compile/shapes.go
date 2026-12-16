@@ -65,7 +65,9 @@ func fieldShapes(doc ast.Ref, schema any, queries []ast.Body) (map[string]shape,
 						note(field, array, e)
 						continue
 					}
-					switch {
+					switch _, binding := ops[len(ops)-1-i].Value.(ast.Var); {
+					case op == ast.Equality.Name && len(ops) == 2 && binding:
+						// `v = input.d.f` tells nothing of the shape
 					case (op == ast.AnyPrefixMatch.Name || op == ast.AnySuffixMatch.Name) && i == 0:
 						// takes a string, or an array of them, alike
 					case op == ast.Member.Name && i == 1, op == ast.Count.Name && i == 0,

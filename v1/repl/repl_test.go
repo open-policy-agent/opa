@@ -3336,6 +3336,53 @@ func TestEvalRuleCompileError(t *testing.T) {
 	}
 }
 
+func TestEvalRuleRedefineCompileError(t *testing.T) {
+	for _, tc := range []struct {
+		note  string
+		input string
+	}{
+		{note: "assignment", input: "x := y"},
+		{note: "rule", input: "x := y if true"},
+		{note: "assignment followed by query", input: "x := y\nx"},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			ctx := t.Context()
+			var buffer bytes.Buffer
+			repl := newRepl(newTestStore(), &buffer)
+
+			if err := repl.OneShot(ctx, "x := 1"); err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+
+			err := repl.oneShot(ctx, tc.input, true)
+			if err == nil || !strings.Contains(err.Error(), "var y is unsafe") {
+				t.Fatalf("Expected unsafe var error but got: %v", err)
+			}
+
+			buffer.Reset()
+			if err := repl.OneShot(ctx, "x"); err != nil {
+				t.Fatalf("Expected x to survive the failed re-definition but got: %v", err)
+			}
+			assertREPLText(t, buffer, "1\n")
+		})
+	}
+}
+
+func TestEvalRuleCompileErrorNoModule(t *testing.T) {
+	ctx := t.Context()
+	var buffer bytes.Buffer
+	repl := newRepl(newTestStore(), &buffer)
+
+	if err := repl.OneShot(ctx, "x := y"); err == nil {
+		t.Fatal("Expected unsafe var error")
+	}
+
+	if err := repl.OneShot(ctx, "show"); err != nil {
+		t.Fatalf("Unexpected error: %v", err)
+	}
+	assertREPLText(t, buffer, "no rules defined\n")
+}
+
 func TestEvalBodyCompileError(t *testing.T) {
 	ctx := t.Context()
 	store := newTestStore()

@@ -5,6 +5,7 @@
 package cmd
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/spf13/pflag"
@@ -38,6 +39,29 @@ func TestREPLFlagsMatchRun(t *testing.T) {
 	})
 	if repl.Lookup("server") != nil {
 		t.Error("repl should not have --server")
+	}
+}
+
+func TestExperimentalCommands(t *testing.T) {
+	stable := map[string]string{
+		"repl":  "opa run",
+		"serve": "opa run --server",
+	}
+	for _, c := range Command(nil, "OPA").Commands() {
+		cmdLine, ok := stable[c.Name()]
+		if !ok {
+			continue
+		}
+		delete(stable, c.Name())
+		if !strings.HasSuffix(c.Short, " (experimental)") {
+			t.Errorf("%s: short help %q is not marked experimental", c.Name(), c.Short)
+		}
+		if !strings.Contains(c.Long, experimentalHelp(cmdLine)) {
+			t.Errorf("%s: long help does not mark it experimental with '%s' as the stable alternative", c.Name(), cmdLine)
+		}
+	}
+	for name := range stable {
+		t.Errorf("no %q command", name)
 	}
 }
 

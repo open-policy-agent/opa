@@ -58,6 +58,13 @@ unsure of a value to use, you can use the name of the file containing the
 policy, e.g. `authz.rego`. Note that `opa run -s file.rego` will have
 `file.rego` as the ID in the Policy API.
 
+Modules in the `system` package namespace are protected by default: the
+endpoints below reject them with HTTP 400 and `GET /v1/policies` omits them. For
+requests on an existing `<id>` this is decided by the package of the stored
+module, and for `PUT` also by the package of the request body. See
+[Policy API protected packages](./configuration#policy-api-protected-packages) to
+change this.
+
 ### List Policies
 
 ```http
@@ -2235,6 +2242,22 @@ optional:
 OPA will respond with a 405 Error (Method Not Allowed) if the method used to
 access the URL is not supported. For example, if a client uses the _HEAD_ method
 to access any path within `/v1/data/{path:.*}`, a 405 will be returned.
+
+### Disabled APIs
+
+When OPA is started with [`opa serve`](./security#locked-down-server), the
+Policy API, writes through the Data API, the Query API, `POST /v1/compile`, the
+Config API and the Status API respond with a 403 Error (Forbidden) unless they
+are enabled with a flag, and requests that set the `explain`, `instrument`,
+`metrics` or `provenance` query parameters respond with a 400 Error (Bad
+Request). `GET /` always responds with a 403 Error.
+
+```json
+{
+  "code": "invalid_operation",
+  "message": "Policy API is disabled"
+}
+```
 
 ## Explanations
 

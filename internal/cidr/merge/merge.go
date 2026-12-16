@@ -154,22 +154,11 @@ func createSpanningCIDR(firstIP, lastIP *net.IP) net.IPNet {
 	lowest := *firstIP
 	highest := *lastIP
 
-	var isIPv4 bool
-	var spanningMaskSize, bitLen, byteLen int
+	bitLen := ipv6BitLen
 	if lowest.To4() != nil {
-		isIPv4 = true
 		bitLen = ipv4BitLen
-		byteLen = net.IPv4len
-	} else {
-		bitLen = ipv6BitLen
-		byteLen = net.IPv6len
 	}
-
-	if isIPv4 {
-		spanningMaskSize = ipv4BitLen
-	} else {
-		spanningMaskSize = ipv6BitLen
-	}
+	spanningMaskSize := bitLen
 
 	// Convert to big Int so we can easily do bitshifting on the IP addresses,
 	// since golang only provides up to 64-bit unsigned integers.
@@ -189,17 +178,8 @@ func createSpanningCIDR(firstIP, lastIP *net.IP) net.IPNet {
 		highestBig = highestBig.And(highestBig, mask)
 	}
 
-	// If ipv4, need to append 0s because math.Big gets rid of preceding zeroes.
-	if isIPv4 {
-		highest = append(ipv4LeadingZeroes, highestBig.Bytes()...)
-	} else {
-		highest = highestBig.Bytes()
-	}
-
-	// Int does not store leading zeroes.
-	if len(highest) == 0 {
-		highest = make([]byte, byteLen)
-	}
+	// big.Int drops leading zero bytes, so pad back to the length of the input address.
+	highest = highestBig.FillBytes(make(net.IP, len(highest)))
 
 	newNet := net.IPNet{IP: highest, Mask: net.CIDRMask(spanningMaskSize, bitLen)}
 	return newNet
