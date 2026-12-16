@@ -464,6 +464,11 @@ func squashTrailingNewlines(bs []byte) []byte {
 }
 
 func defaultLocation(x ast.Node) *ast.Location {
+	if t, ok := x.(*ast.Term); ok {
+		if s, ok := t.Value.(ast.String); ok {
+			return ast.NewLocation([]byte(formatRegoString(string(s))), defaultLocationFile, 1, 1)
+		}
+	}
 	return ast.NewLocation([]byte(x.String()), defaultLocationFile, 1, 1)
 }
 
@@ -994,7 +999,11 @@ func (w *writer) writeHead(head *ast.Head, isDefault bool, isExpandedConst bool,
 
 		w.write(ref[0].String())
 		w.write("[")
-		w.write(ref[1].String())
+		if s, ok := ref[1].Value.(ast.String); ok {
+			w.write(formatRegoString(string(s)))
+		} else {
+			w.write(ref[1].String())
+		}
 		w.write("]")
 	}
 
@@ -1926,7 +1935,9 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 			return nil, err
 		}
 	case ast.String:
-		if term.Location.Text[0] == '`' {
+		if term.Location == nil || len(term.Location.Text) == 0 {
+			w.write(formatRegoString(string(x)))
+		} else if term.Location.Text[0] == '`' {
 			// To preserve raw strings, we need to output the original text,
 			w.writeBytes(term.Location.Text)
 		} else {
@@ -1946,7 +1957,7 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 			if !found {
 				// If no quoted string was found, that means it is a key being formatted to a string
 				// e.g. partial_set.y to partial_set["y"]
-				w.write(x.String())
+				w.write(formatRegoString(string(x)))
 			} else {
 				w.writeBytes(quote)
 				w.writeBytes(after)
@@ -2078,7 +2089,7 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 					w.write(multiLineTemplateText(text, beforeExpr))
 					text = ""
 				} else {
-					str := ast.EscapeTemplateStringStringPart(s.String())
+					str := ast.EscapeTemplateStringStringPart(formatRegoString(string(s)))
 					w.write(str[1 : len(str)-1])
 				}
 			} else {
@@ -2146,10 +2157,46 @@ func (w *writer) writeBracketed(str string) {
 func (w *writer) writeRefStringPath(s ast.String, l *ast.Location) {
 	str := string(s)
 	if w.shouldBracketRefTerm(str, l) {
-		w.writeBracketed(s.String())
+		w.writeBracketed(formatRegoString(str))
 	} else {
 		w.write("." + str)
 	}
+}
+
+// formatRegoString formats s as a double-quoted Rego string literal using only
+// escape sequences accepted by the Rego parser (RFC 8259 JSON escapes). Unlike
+// strconv.Quote, control characters such as \a, \v, and \x02 are emitted as
+// \uXXXX escapes rather than Go-specific escapes.
+func formatRegoString(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 2)
+	b.WriteByte('"')
+	for _, r := range s {
+		switch r {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\b':
+			b.WriteString(`\b`)
+		case '\f':
+			b.WriteString(`\f`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if r < 0x20 {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func (w *writer) shouldBracketRefTerm(s string, l *ast.Location) bool {
