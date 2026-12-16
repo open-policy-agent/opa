@@ -25,21 +25,22 @@ func TestActivateKeepsDataOfOtherRoots(t *testing.T) {
 		note, owner, other, file, content, otherPath string
 		wantOtherMissing                             bool
 		lazyOnly                                     bool
+		wantErr                                      bool
 	}{
-		{"control", "b", "mine", "/mine/data.json", `{"allow": true}`, "/mine/allow", false, false},
-		{"standard data path", "owner", "b", "/b/data.json", `{"allow": true}`, "/b/allow", false, false},
-		{"root with no data", "owner", "b", "", "", "/b/allow", true, false},
-		{"empty object under root", "owner", "mine", "/mine/data.json", `{}`, "/mine/allow", true, false},
-		{"delta under root", "owner", "b", "/patch.json", `{"data": [{"op": "upsert", "path": "/b/allow", "value": true}]}`, "/b/allow", false, false},
-		{"encoded root data", "b", "%62", "/%62/data.json", `{"allow": true}`, "/%62/allow", false, false},
-		{"encoded root with no data", "b", "%62", "", "", "/%62/allow", true, false},
-		{"encoded root delta", "b", "%62", "/patch.json", `{"data": [{"op": "upsert", "path": "/%2562/allow", "value": true}]}`, "/%62/allow", false, false},
-		{"file above sibling root", "a/c", "a/b", "/a/data.json", `{"b": {"allow": true}}`, "/a/b/allow", false, false},
-		{"string prefix of a root", "a/foo", "a/foobar", "/a/data.json", `{"foobar": {"allow": true}}`, "/a/foobar/allow", false, false},
-		{"non-object above root", "foo/bar", "foo/foo", "/foo/data.json", `"x"`, "/foo/foo/allow", true, true},
-		{"array above root", "foo/bar", "foo/foo", "/foo/data.json", `[]`, "/foo/foo/allow", true, true},
-		{"null above root", "foo/bar", "foo/foo", "/foo/data.json", `null`, "/foo/foo/allow", true, true},
-		{"nested object above root", "foo/bar", "foo/foo", "/foo/data.json", `{"foo": {"allow": true}}`, "/foo/foo/allow", false, true},
+		{"control", "b", "mine", "/mine/data.json", `{"allow": true}`, "/mine/allow", false, false, false},
+		{"standard data path", "owner", "b", "/b/data.json", `{"allow": true}`, "/b/allow", false, false, false},
+		{"root with no data", "owner", "b", "", "", "/b/allow", true, false, false},
+		{"empty object under root", "owner", "mine", "/mine/data.json", `{}`, "/mine/allow", true, false, false},
+		{"delta under root", "owner", "b", "/patch.json", `{"data": [{"op": "upsert", "path": "/b/allow", "value": true}]}`, "/b/allow", false, false, false},
+		{"encoded root data", "b", "%62", "/%62/data.json", `{"allow": true}`, "/%62/allow", false, false, false},
+		{"encoded root with no data", "b", "%62", "", "", "/%62/allow", true, false, false},
+		{"encoded root delta", "b", "%62", "/patch.json", `{"data": [{"op": "upsert", "path": "/%2562/allow", "value": true}]}`, "/%62/allow", false, false, false},
+		{"file above sibling root", "a/c", "a/b", "/a/data.json", `{"b": {"allow": true}}`, "/a/b/allow", false, false, false},
+		{"string prefix of a root", "a/foo", "a/foobar", "/a/data.json", `{"foobar": {"allow": true}}`, "/a/foobar/allow", false, false, false},
+		{"non-object above root", "foo/bar", "foo/foo", "/foo/data.json", `"x"`, "/foo/foo/allow", true, false, true},
+		{"array above root", "foo/bar", "foo/foo", "/foo/data.json", `[]`, "/foo/foo/allow", true, false, true},
+		{"null above root", "foo/bar", "foo/foo", "/foo/data.json", `null`, "/foo/foo/allow", true, true, false},
+		{"nested object above root", "foo/bar", "foo/foo", "/foo/data.json", `{"foo": {"allow": true}}`, "/foo/foo/allow", false, true, false},
 	}
 
 	for _, lazy := range []bool{false, true} {
@@ -82,7 +83,12 @@ func TestActivateKeepsDataOfOtherRoots(t *testing.T) {
 						t.Fatalf("owner data before second activation = (%v, %v), want (true, nil)", value, err)
 					}
 
-					if err := activate("other", tc.other, tc.file, tc.content); err != nil {
+					err := activate("other", tc.other, tc.file, tc.content)
+					if tc.wantErr {
+						if err == nil || !strings.Contains(err.Error(), "do not permit data at path") {
+							t.Fatalf("activate second bundle: got error %v, want root validation error", err)
+						}
+					} else if err != nil {
 						t.Fatalf("activate second bundle: %v", err)
 					}
 
@@ -137,8 +143,8 @@ func TestActivateDiskAndInmemAgreeOnOwnerPreservation(t *testing.T) {
 			}
 			activationErr := activate("other", "foo/foo", "/foo/data.json", `"x"`)
 			t.Logf("second activation error: %v", activationErr)
-			if activationErr != nil {
-				t.Errorf("activate second bundle: %v", activationErr)
+			if activationErr == nil || !strings.Contains(activationErr.Error(), "do not permit data at path") {
+				t.Errorf("activate second bundle: got error %v, want root validation error", activationErr)
 			}
 			value, readErr := storage.ReadOne(ctx, store, storage.MustParsePath("/foo/bar/allow"))
 			t.Logf("owner value after second activation = (%v, %v)", value, readErr)
