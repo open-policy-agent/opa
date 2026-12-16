@@ -555,7 +555,7 @@ func activateBundles(opts *ActivateOpts) error {
 						}
 						dir[p[0]] = value
 
-						err = doDFS(dir, filepath.Dir(strings.Trim(path, "/")), *b.Manifest.Roots)
+						err = doDFS(dir, "", *b.Manifest.Roots)
 						if err != nil {
 							return err
 						}

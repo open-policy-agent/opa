@@ -2391,6 +2391,86 @@ func TestBundleLazyModeActivateValidatesYAMLDataRoots(t *testing.T) {
 	}
 }
 
+// TestBundleLazyModeActivateRejectsScalarAndArrayAboveRoots ensures non-object
+// data files (scalars and arrays) above manifest roots are rejected in lazy
+// loading mode with the same path validation as non-lazy mode (issue #9684).
+func TestBundleLazyModeActivateRejectsScalarAndArrayAboveRoots(t *testing.T) {
+	tests := map[string]struct {
+		roots   string
+		file    [2]string
+		wantErr string
+	}{
+		"scalar above nested root with matching prefix": {
+			roots:   `["foo/foo"]`,
+			file:    [2]string{"/foo/data.json", `"x"`},
+			wantErr: "manifest roots [foo/foo] do not permit data at path '/foo' (hint: check bundle directory structure)",
+		},
+		"scalar above nested root reports accurate path": {
+			roots:   `["foo/bar"]`,
+			file:    [2]string{"/foo/data.json", `"x"`},
+			wantErr: "manifest roots [foo/bar] do not permit data at path '/foo' (hint: check bundle directory structure)",
+		},
+		"array above nested root with matching prefix": {
+			roots:   `["foo/foo"]`,
+			file:    [2]string{"/foo/data.json", `[1, 2]`},
+			wantErr: "manifest roots [foo/foo] do not permit data at path '/foo' (hint: check bundle directory structure)",
+		},
+		"scalar within root is permitted": {
+			roots:   `["foo"]`,
+			file:    [2]string{"/foo/data.json", `"x"`},
+			wantErr: "",
+		},
+		"array within root is permitted": {
+			roots:   `["foo"]`,
+			file:    [2]string{"/foo/data.json", `[1, 2]`},
+			wantErr: "",
+		},
+	}
+
+	for name, tc := range tests {
+		for _, lazy := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/lazy=%v", name, lazy), func(t *testing.T) {
+				files := [][2]string{
+					{"/.manifest", fmt.Sprintf(`{"roots": %s}`, tc.roots)},
+					tc.file,
+				}
+
+				bundle, err := NewCustomReader(NewTarballLoaderWithBaseURL(archive.MustWriteTarGz(files), "")).
+					WithBundleEtag("bar").
+					WithLazyLoadingMode(lazy).
+					Read()
+
+				if err == nil {
+					mockStore := mock.New()
+					txn := storage.NewTransactionOrDie(t.Context(), mockStore, storage.WriteParams)
+
+					err = Activate(&ActivateOpts{
+						Ctx:      t.Context(),
+						Store:    mockStore,
+						Txn:      txn,
+						Compiler: ast.NewCompiler(),
+						Metrics:  metrics.NoOp(),
+						Bundles:  map[string]*Bundle{"bundle1": &bundle},
+					})
+				}
+
+				if tc.wantErr == "" {
+					if err != nil {
+						t.Fatalf("unexpected error: %v", err)
+					}
+					return
+				}
+				if err == nil {
+					t.Fatal("expected error but got none")
+				}
+				if err.Error() != tc.wantErr {
+					t.Fatalf("expected error %q but got %q", tc.wantErr, err.Error())
+				}
+			})
+		}
+	}
+}
+
 func TestBundleLazyModeLifecycle(t *testing.T) {
 	mockStore := mock.New()
 	compiler := ast.NewCompiler()
