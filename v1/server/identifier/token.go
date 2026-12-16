@@ -17,7 +17,7 @@ func NewTokenBased(inner http.Handler) *TokenBased {
 	}
 }
 
-var bearerTokenRegexp = regexp.MustCompile(`(?i)^Bearer\s+(\S+)$`)
+var bearerTokenRegexp = regexp.MustCompile(`(?i)^bearer\s+(\S+)$`) // case-insensitive match
 
 func (h *TokenBased) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
