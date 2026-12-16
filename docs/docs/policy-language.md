@@ -3317,7 +3317,7 @@ Only checks written directly in the body of a definition are recognized, so thes
 
 To avoid errors for those, write a definition for each type, or use `else`, with a check like `is_object(kind)` directly in its body.
 
-A negated expression that can't succeed for the types of the arguments is true, so it isn't an error.
+A negated expression is always true if what it negates can't succeed for the types of the arguments, so it isn't an error.
 This is how a definition handles a missing field, like `not kind.version` when `kind` has no `version`:
 
 ```rego

@@ -257,12 +257,11 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 			closureErrs := tc.checkClosures(exprEnv, expr)
 			errors = append(errors, closureErrs...)
 
-			// In a function body checked against the argument types of a call,
-			// a negated expression that can't succeed for those types is true,
-			// like not x.field when the argument has no field, which is how
-			// optional fields are checked. Negated calls to functions are still
-			// checked, as one that can't succeed for its arguments is likely a
-			// mistake that makes the negation true by accident.
+			// In a function body checked against the argument types of a call, a
+			// negated expression is true if what it negates can't succeed, like
+			// not x.field when the argument has no field. Negated calls to
+			// functions are still checked, as one that can't succeed is likely a
+			// mistake.
 			negationHolds := tc.callArgs && expr.IsNegated() && !callsFunction(expr)
 
 			// reset errors from previous iteration
@@ -789,15 +788,11 @@ func (tc *typeChecker) checkCallBody(rule *Rule, args []types.Type) (Errors, boo
 	return errs, applies
 }
 
-// callsFunction reports whether expr, or an expression it contains, calls a
-// function defined in policy.
+// callsFunction reports whether expr is a call to a function defined in policy.
+// A call in a not block, as with future.keywords.not, doesn't count, as a field
+// missing from its arguments makes the block true at runtime.
 func callsFunction(expr *Expr) bool {
-	var found bool
-	WalkExprs(expr, func(e *Expr) bool {
-		found = found || e.IsCall() && e.Operator().HasPrefix(DefaultRootRef)
-		return found
-	})
-	return found
+	return expr.IsCall() && expr.Operator().HasPrefix(DefaultRootRef)
 }
 
 // typeGuards maps the built-in functions that check the type of a value to the

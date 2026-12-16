@@ -4175,6 +4175,15 @@ f(foo) if foo.baz`},
 			errs: []string{callF, undefinedBaz},
 		},
 		{
+			note: "negated call with missing field in not block",
+			modules: []string{`package p
+				import future.keywords.not
+				c if f({"bar": "x"})
+
+				f(foo) if not g(foo.baz)
+				g(x) if x`},
+		},
+		{
 			note: "negated call that can't succeed",
 			modules: []string{`package p
 				c if f({"bar": "x"})
