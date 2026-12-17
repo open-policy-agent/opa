@@ -146,6 +146,8 @@ type Compiler struct {
 	localvargen                *localVarGenerator
 	moduleLoader               ModuleLoader
 	externalSources            *util.HasherMap[Ref, ExternalRuleSource]
+	lazySets                   []*LazyRuleSet         // see WithLazyRuleSet
+	lazyRules                  map[*Rule]*LazyRuleSet // lazy rule sets by their placeholders in RuleTree
 	stages                     []stage
 	maxErrs                    int
 	errCount                   uint32
@@ -176,6 +178,8 @@ type Compiler struct {
 	compileInPlace             bool                          // whether Compile may mutate the modules it is given, instead of copying them
 	useTypeCheckAnnotations    bool                          // whether to provide annotated information (schemas) to the type checker
 	allowUndefinedFuncCalls    bool                          // don't error on calls to unknown functions.
+	externalFuncs              func(Ref) bool                // refs of functions defined outside the modules compiled, see WithExternalFunctionCalls
+	externalArity              map[string]int                // arity of the external functions called, from the calls
 	evalMode                   CompilerEvalMode              //
 	rewriteTestRulesForTracing bool                          // rewrite test rules to capture dynamic values for tracing.
 	defaultRegoVersion         RegoVersion
@@ -364,10 +368,7 @@ func (qc *QueryContext) Copy() *QueryContext {
 	if cpy.Package != nil {
 		cpy.Package = qc.Package.Copy()
 	}
-	cpy.Imports = make([]*Import, len(qc.Imports))
-	for i := range qc.Imports {
-		cpy.Imports[i] = qc.Imports[i].Copy()
-	}
+	cpy.Imports = util.Map(qc.Imports, (*Import).Copy)
 	return &cpy
 }
 
@@ -662,6 +663,24 @@ func (c *Compiler) WithAllowUndefinedFunctionCalls(allow bool) *Compiler {
 	return c
 }
 
+// WithExternalFunctionCalls lets rules call functions defined outside the
+// modules compiled, like another bundle's, which OPA compiles along with them
+// when it activates both. A call to a ground data reference for which external
+// returns true, and that no module compiled defines, compiles with
+// the function's arity taken from the calls: exactly from one whose result is
+// bound to a variable, and as the number of its operands from one written as a
+// statement. Safety is checked as usual; other undefined functions are errors.
+// Experimental.
+func (c *Compiler) WithExternalFunctionCalls(external func(Ref) bool) *Compiler {
+	c.externalFuncs = external
+	return c
+}
+
+func (c *Compiler) isExternalCall(ref Ref) bool {
+	return c.externalFuncs != nil && ref.IsGround() && ref.HasPrefix(DefaultRootRef) &&
+		c.builtins[ref.String()] == nil && len(c.GetRulesExact(ref)) == 0 && c.externalFuncs(ref)
+}
+
 // WithEvalMode allows setting the CompilerEvalMode of the compiler
 func (c *Compiler) WithEvalMode(e CompilerEvalMode) *Compiler {
 	c.evalMode = e
@@ -765,6 +784,9 @@ func (c *Compiler) GetArity(ref Ref) int {
 	}
 	rules := c.GetRulesExact(ref)
 	if len(rules) == 0 {
+		if arity, ok := c.externalArity[ref.String()]; ok {
+			return arity
+		}
 		return -1
 	}
 	return len(rules[0].Head.Args)
@@ -1196,6 +1218,10 @@ func (c *Compiler) buildRuleIndices() {
 			return true
 		}
 		rules := node.Values // must be len > 0 here
+		if index, ok := c.lazyIndex(rules); ok {
+			node.Index = index
+			return false
+		}
 		hasNonGroundRef := false
 		for _, r := range rules {
 			hasNonGroundRef = !r.Head.Ref().IsGround()
@@ -1887,9 +1913,54 @@ func (c *Compiler) checkRuleConflicts() {
 }
 
 func (c *Compiler) checkUndefinedFuncs() {
+	c.inferExternalArities()
 	for _, name := range c.sorted {
 		c.err(checkUndefinedFuncs(c.TypeEnv, c.Modules[name], c.GetArity, c.RewrittenVars)...)
 	}
+	// Lazy rule sets were compiled without the functions they call outside their modules.
+	for _, set := range c.lazySets {
+		for _, ext := range set.Summary.External {
+			if arity := c.GetArity(ext.Ref); arity != ext.Arity {
+				c.err(externalArityError(set.Summary.Path, ext, arity))
+			}
+		}
+	}
+}
+
+// inferExternalArities sets the arity of each external function called from its
+// calls: exactly from one that the compiler gave an output var, else the fewest
+// operands any call has, all taken as passed in. checkUndefinedFuncs then
+// reports calls that don't fit it.
+func (c *Compiler) inferExternalArities() {
+	if c.externalFuncs == nil {
+		return
+	}
+	exact, stated := map[string]int{}, map[string]int{}
+	for _, name := range c.sorted {
+		WalkExprs(c.Modules[name], func(expr *Expr) bool {
+			if !expr.IsCall() || !c.isExternalCall(expr.Operator()) {
+				return false
+			}
+			key, n := expr.Operator().String(), len(expr.Operands())
+			if expr.Generated {
+				if _, ok := exact[key]; !ok {
+					exact[key] = n - 1
+				}
+			} else if prev, ok := stated[key]; !ok || n < prev {
+				stated[key] = n
+			}
+			return false
+		})
+	}
+	c.externalArity = stated
+	maps.Copy(c.externalArity, exact)
+}
+
+func externalArityError(set Ref, ext ExternalFunction, arity int) *Error {
+	if arity < 0 {
+		return NewError(CompileErr, nil, "compiled rules of %v call %v, which is undefined", set, ext.Ref)
+	}
+	return NewError(CompileErr, nil, "compiled rules of %v call %v with arity %d, which has arity %d", set, ext.Ref, ext.Arity, arity)
 }
 
 func checkUndefinedFuncs(env *TypeEnv, x any, arity func(Ref) int, rwVars map[Var]Var) (errs Errors) {
@@ -2285,6 +2356,7 @@ func (c *Compiler) setAnnotationSet() {
 func (c *Compiler) checkTypes() {
 	// Recursion is caught in earlier step, so this cannot fail.
 	sorted, _ := c.Graph.Sort()
+	env, sorted := c.seedLazyTypes(sorted)
 	checker := newTypeChecker().
 		WithAllowNet(c.capabilities.AllowNet).
 		WithSchemaSet(c.schemaSet).
@@ -2296,15 +2368,18 @@ func (c *Compiler) checkTypes() {
 		WithDependentsResolver(c.dependentRuleRefs).
 		WithDependenciesResolver(c.ruleDependencies).
 		WithReplacedRules(c.replacedRules).
-		WithAllowUndefinedFunctionCalls(c.allowUndefinedFuncCalls)
+		WithFunctionRules(c.GetRulesExact).
+		WithAllowUndefinedFunctionCalls(c.allowUndefinedFuncCalls).
+		WithExternalFunctions(c.isExternalCall)
 	var as *AnnotationSet
 	if c.useTypeCheckAnnotations {
 		as = c.annotationSet
 	}
-	env, errs := checker.CheckTypes(c.TypeEnv, sorted, as)
+	env, errs := checker.CheckTypes(env, sorted, as)
 	c.localvargen.dedupedRefs = nil
 	c.errRecoverable(errs...)
 	c.TypeEnv = env
+	c.checkLazyBuiltins()
 }
 
 // replacedRules returns the rules that the with modifier of any module could replace.
@@ -2630,6 +2705,13 @@ func (c *Compiler) getExports() *util.HasherMap[Ref, []Ref] {
 			refs = append(refs, rule.Head.Ref().GroundPrefix())
 		}
 		rules.Put(mod.Package.Path, refs)
+	}
+
+	// Rules of a package refer to its lazy rule sets by name too.
+	for _, set := range c.lazySets {
+		pkg := set.Summary.pkg()
+		refs, _ := rules.Get(pkg)
+		rules.Put(pkg, append(refs, set.Summary.Head.Ref().GroundPrefix()))
 	}
 
 	return rules
@@ -4256,6 +4338,7 @@ func (c *Compiler) setRuleTree() {
 		}
 		return false
 	})
+	c.addLazySets()
 }
 
 // defaultBuiltins is the built-in function state Compiler.init sets up for a
@@ -4284,6 +4367,7 @@ func (c *Compiler) setGraph() {
 		return c.GetRulesDynamicWithOpts(r, RulesOptions{IncludeHiddenModules: true})
 	}
 	c.Graph = NewGraph(c.Modules, list)
+	c.addLazyDependencies()
 }
 
 type queryCompiler struct {
@@ -6243,12 +6327,32 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 
 	reordered := make(Body, 0, len(body))
 	output := NewVarSet()
+
+	// Closures only make an expression unsafe through body vars that are not
+	// globals. We collect those once per expression, as they don't change while
+	// we reorder. When there are none, we skip walking the closures entirely.
 	unsVis := varVisitorPool.Get()
+	var closed []VarSet
+	if local := bodyVars.Diff(globals); len(local) > 0 {
+		closed = make([]VarSet, len(body))
+		for i, e := range body {
+			unsafeVarsInClosures(e, unsVis)
+			if vs := unsVis.Vars(); len(vs) > 0 {
+				closed[i] = vs.Intersect(local)
+			}
+			unsVis.Clear()
+		}
+	}
+
+	// ob holds the outputs of the reordered body that are not safe yet. It
+	// only changes when we append to the reordered body, so we compute it on
+	// first use and reuse it until then.
+	var ob VarSet
 
 	for {
 		n := len(reordered)
 
-		for _, e := range body {
+		for i, e := range body {
 			if reordered.Contains(e) {
 				continue
 			}
@@ -6257,17 +6361,25 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 
 			// check closures: is this expression closing over variables that
 			// haven't been made safe by what's already included in `reordered`?
-			unsafeVarsInClosures(e, unsVis)
-			cv := unsVis.Vars().Intersect(bodyVars).Diff(globals)
-			unsVis.Clear()
+			var cv VarSet
+			if closed != nil {
+				cv = closed[i]
+			}
 
-			// ob is the expensive part of this loop, and an empty cv makes the
-			// comparisons below hold whatever it is.
 			if len(cv) > 0 {
-				ob := outputVarsForBody(reordered, arity, safe, vis)
+				// ob holds no safe vars, so it can only remove the vars of cv
+				// that are not safe yet. When there are none, we skip it.
+				var uv VarSet
+				if cv.DiffCount(safe) > 0 {
+					if ob == nil {
+						ob = outputVarsForBody(reordered, arity, safe, vis)
+					}
+					uv = cv.Diff(ob)
+				} else {
+					uv = cv.Copy()
+				}
 
-				if cv.DiffCount(ob) > 0 {
-					uv := cv.Diff(ob)
+				if len(uv) > 0 {
 					if uv.Equal(ovs) { // special case "closure-self"
 						continue
 					}
@@ -6286,6 +6398,7 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 				delete(unsafe, e)
 				reordered.Append(e)
 				safe.Update(ovs) // this expression's outputs are safe
+				ob = nil
 			}
 		}
 

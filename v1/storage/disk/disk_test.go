@@ -37,6 +37,239 @@ type testRead struct {
 	exp  string
 }
 
+func TestUnderBasePaths(t *testing.T) {
+	cases := []struct {
+		name  string
+		path  storage.Path
+		roots []string
+		want  bool
+	}{
+		{"path under root", storage.Path{"a", "b", "c"}, []string{"a/b"}, true},
+		{"root is not a string prefix", storage.Path{"a", "foobar"}, []string{"a/foo"}, false},
+		{"root segment boundary", storage.Path{"a", "bc"}, []string{"a/b"}, false},
+		{"path above root", storage.Path{"a"}, []string{"a/b"}, false},
+		{"path equal to root", storage.Path{"a", "b"}, []string{"a/b"}, true},
+		{"multiple roots", storage.Path{"x", "y"}, []string{"a/b", "x"}, true},
+		{"literal percent segment", storage.Path{"%62", "child"}, []string{"%62"}, true},
+		{"empty root", storage.Path{"anything"}, []string{""}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := underBasePaths(tc.path, tc.roots); got != tc.want {
+				t.Fatalf("underBasePaths(%v, %v) = %v, want %v", tc.path, tc.roots, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestTruncateUsesLiteralBasePathSegments(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.ToSlash(filepath.Join(t.TempDir(), "db"))
+	s, err := New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close(ctx) }()
+
+	if err := storage.Txn(ctx, s, storage.WriteParams, func(txn storage.Transaction) error {
+		if err := s.Write(ctx, txn, storage.AddOp, storage.Path{"b", "keep"}, false); err != nil {
+			return err
+		}
+		return s.Write(ctx, txn, storage.AddOp, storage.Path{"%62", "keep"}, false)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	params := storage.TransactionParams{Write: true, BasePaths: []string{"%62"}, Context: storage.NewContext()}
+	txn := storage.NewTransactionOrDie(ctx, s, params)
+	iterator := bundle.NewIterator([]bundle.Raw{{Path: "%62/data.json", Value: []byte(`{"allow": true}`)}})
+	if err := s.Truncate(ctx, txn, params, iterator); err != nil {
+		t.Fatalf("Truncate(): %v", err)
+	}
+	if err := s.Commit(ctx, txn); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(ctx); err != nil {
+		t.Fatalf("close store before reopen: %v", err)
+	}
+	s, err = New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: dir})
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+
+	txn = storage.NewTransactionOrDie(ctx, s)
+	defer s.Abort(ctx, txn)
+	for path, want := range map[string]any{"/%62/allow": true, "/b/keep": false} {
+		got, err := s.Read(ctx, txn, storage.MustParsePath(path))
+		if err != nil || got != want {
+			t.Fatalf("read %s = (%v, %v), want (%v, nil)", path, got, err, want)
+		}
+	}
+}
+
+func TestTruncateRootFileUsesLiteralBasePathSegments(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.ToSlash(filepath.Join(t.TempDir(), "db"))
+	s, err := New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(ctx)
+
+	if err := storage.Txn(ctx, s, storage.WriteParams, func(txn storage.Transaction) error {
+		return s.Write(ctx, txn, storage.AddOp, storage.RootPath, map[string]any{
+			"b":   map[string]any{"owner": true},
+			"%62": map[string]any{"old": true},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	params := storage.TransactionParams{Write: true, BasePaths: []string{"%62"}, Context: storage.NewContext()}
+	txn := storage.NewTransactionOrDie(ctx, s, params)
+	iterator := bundle.NewIterator([]bundle.Raw{{Path: "", Value: []byte(`{"%62":{"allow":true}}`)}})
+	if err := s.Truncate(ctx, txn, params, iterator); err != nil {
+		t.Fatalf("Truncate(): %v", err)
+	}
+	if err := s.Commit(ctx, txn); err != nil {
+		t.Fatal(err)
+	}
+
+	txn = storage.NewTransactionOrDie(ctx, s)
+	defer s.Abort(ctx, txn)
+	for path, want := range map[string]any{"/%62/allow": true, "/b/owner": true} {
+		got, err := s.Read(ctx, txn, storage.MustParsePath(path))
+		if err != nil || got != want {
+			t.Fatalf("read %s = (%v, %v), want (%v, nil)", path, got, err, want)
+		}
+	}
+	if _, err := s.Read(ctx, txn, storage.MustParsePath("/%62/old")); !storage.IsNotFound(err) {
+		t.Fatalf("old literal-root value returned error %v, want not found", err)
+	}
+}
+
+func TestTruncateIgnoresUpdateOutsideBasePath(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.ToSlash(filepath.Join(t.TempDir(), "db"))
+	s, err := New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(ctx)
+
+	if err := storage.Txn(ctx, s, storage.WriteParams, func(txn storage.Transaction) error {
+		return s.Write(ctx, txn, storage.AddOp, storage.RootPath, map[string]any{
+			"a": map[string]any{
+				"b": map[string]any{"keep": false},
+				"c": map[string]any{"keep": false},
+			},
+		})
+	}); err != nil {
+		t.Fatalf("seed existing roots: %v", err)
+	}
+
+	params := storage.TransactionParams{Write: true, BasePaths: []string{"a/b"}, Context: storage.NewContext()}
+	txn := storage.NewTransactionOrDie(ctx, s, params)
+	iterator := bundle.NewIterator([]bundle.Raw{{Path: "a/c/data.json", Value: []byte(`{"allow":true}`)}})
+	if err := s.Truncate(ctx, txn, params, iterator); err != nil {
+		t.Fatalf("Truncate(): %v", err)
+	}
+	if err := s.Commit(ctx, txn); err != nil {
+		t.Fatal(err)
+	}
+
+	txn = storage.NewTransactionOrDie(ctx, s)
+	defer s.Abort(ctx, txn)
+	for _, path := range []string{"/a/b/keep", "/a/c/keep"} {
+		got, err := s.Read(ctx, txn, storage.MustParsePath(path))
+		if err != nil || got != false {
+			t.Fatalf("read %s = (%v, %v), want (false, nil)", path, got, err)
+		}
+	}
+	for _, path := range []string{"/a/b/allow", "/a/c/allow"} {
+		if _, err := s.Read(ctx, txn, storage.MustParsePath(path)); !storage.IsNotFound(err) {
+			t.Fatalf("read %s returned error %v, want not found", path, err)
+		}
+	}
+}
+
+func TestTruncatePreservesDataWhenUpdateIsDeeperThanBasePath(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.ToSlash(filepath.Join(t.TempDir(), "db"))
+	s, err := New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(ctx)
+
+	if err := storage.Txn(ctx, s, storage.WriteParams, func(txn storage.Transaction) error {
+		return s.Write(ctx, txn, storage.AddOp, storage.RootPath, map[string]any{
+			"a": map[string]any{
+				"b": map[string]any{"x": map[string]any{"old": true}},
+				"c": map[string]any{"keep": false},
+			},
+		})
+	}); err != nil {
+		t.Fatalf("seed existing roots: %v", err)
+	}
+
+	params := storage.TransactionParams{Write: true, BasePaths: []string{"a/b"}, Context: storage.NewContext()}
+	txn := storage.NewTransactionOrDie(ctx, s, params)
+	iterator := bundle.NewIterator([]bundle.Raw{{Path: "a/b/x/data.json", Value: []byte(`{"allow":true}`)}})
+	if err := s.Truncate(ctx, txn, params, iterator); err != nil {
+		t.Fatalf("Truncate(): %v", err)
+	}
+	if err := s.Commit(ctx, txn); err != nil {
+		t.Fatal(err)
+	}
+
+	txn = storage.NewTransactionOrDie(ctx, s)
+	defer s.Abort(ctx, txn)
+	for path, want := range map[string]any{"/a/b/x/allow": true, "/a/c/keep": false} {
+		got, err := s.Read(ctx, txn, storage.MustParsePath(path))
+		if err != nil || got != want {
+			t.Fatalf("read %s = (%v, %v), want (%v, nil)", path, got, err, want)
+		}
+	}
+}
+
+func TestTruncatePreservesSiblingRootWhenUpdateIsAboveBasePath(t *testing.T) {
+	ctx := t.Context()
+	dir := filepath.ToSlash(filepath.Join(t.TempDir(), "db"))
+	s, err := New(ctx, logging.NewNoOpLogger(), nil, Options{Dir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close(ctx)
+
+	if err := storage.Txn(ctx, s, storage.WriteParams, func(txn storage.Transaction) error {
+		return s.Write(ctx, txn, storage.AddOp, storage.RootPath, map[string]any{
+			"a": map[string]any{"c": map[string]any{"keep": false}},
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	params := storage.TransactionParams{Write: true, BasePaths: []string{"a/b"}, Context: storage.NewContext()}
+	txn := storage.NewTransactionOrDie(ctx, s, params)
+	iterator := bundle.NewIterator([]bundle.Raw{{Path: "a/data.json", Value: []byte(`{"b": {"allow": true}}`)}})
+	if err := s.Truncate(ctx, txn, params, iterator); err != nil {
+		t.Fatalf("Truncate(): %v", err)
+	}
+	if err := s.Commit(ctx, txn); err != nil {
+		t.Fatal(err)
+	}
+
+	txn = storage.NewTransactionOrDie(ctx, s)
+	defer s.Abort(ctx, txn)
+	for path, want := range map[string]any{"/a/b/allow": true, "/a/c/keep": false} {
+		got, err := s.Read(ctx, txn, storage.MustParsePath(path))
+		if err != nil || got != want {
+			t.Fatalf("read %s = (%v, %v), want (%v, nil)", path, got, err, want)
+		}
+	}
+}
+
 type testWrite struct {
 	op    storage.PatchOp
 	path  string

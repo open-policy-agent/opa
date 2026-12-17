@@ -1,0 +1,50 @@
+---
+cases:
+  - note: objectget/key sharing a hash with a re-inserted key
+    query: data.test.q = x
+    modules:
+      - |
+        package test
+
+        m := {k: true | some k in input}
+
+        n := count(m)
+
+        q := {p, n}
+
+        p := object.get(m, 1.5, "missing")
+    input_term: "[1, 1.5, 1]"
+    want_result:
+      - x: [true, 2]
+  - note: objectget/key sharing a hash with a re-inserted key, ref lookup
+    query: data.test.q = x
+    modules:
+      - |
+        package test
+
+        m := {k: true | some k in input}
+
+        n := count(m)
+
+        q := {p, n}
+
+        p if m[1.5]
+    input_term: "[1, 1.5, 1]"
+    want_result:
+      - x: [true, 2]
+  - note: objectget/array key sharing a hash with a re-inserted permutation
+    query: data.test.q = x
+    modules:
+      - |
+        package test
+
+        m := {k: true | some k in input}
+
+        n := count(m)
+
+        q := {p, n}
+
+        p if m[["admin", "alice"]]
+    input_term: '[["alice", "admin"], ["admin", "alice"], ["alice", "admin"]]'
+    want_result:
+      - x: [true, 2]

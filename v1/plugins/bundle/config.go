@@ -152,6 +152,23 @@ type Source struct {
 	Signing        *bundle.VerificationConfig `json:"signing"`
 	Persist        bool                       `json:"persist"`
 	SizeLimitBytes int64                      `json:"size_limit_bytes"`
+
+	// CompiledRules makes the plugin use the compiled rule sets of the
+	// source's bundles; DefaultCompiledRules if unset. Experimental.
+	CompiledRules *bool `json:"compiled_rules,omitempty"`
+}
+
+// DefaultCompiledRules is whether the plugin uses the compiled rule sets of
+// bundles whose source doesn't set compiled_rules. Experimental.
+var DefaultCompiledRules = false
+
+// UsesCompiledRules reports whether the plugin uses the compiled rule sets of
+// the bundles of s, which may be nil.
+func (s *Source) UsesCompiledRules() bool {
+	if s != nil && s.CompiledRules != nil {
+		return *s.CompiledRules
+	}
+	return DefaultCompiledRules
 }
 
 // IsMultiBundle returns whether or not the config is the newer multi-bundle

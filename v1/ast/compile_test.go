@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1744,6 +1745,7 @@ func TestCompilerCheckSafetyBodyReordering(t *testing.T) {
 		{"or, explicit body", `{ x } or { y }; x = true; y = false`, `x = true; y = false; { x } or { y }`},
 		{"and, explicit body, internal reordering", `{ 1 == z; z = 3 } and { 2 == z; z = 3 }`, `{ z = 3; equal(1, z) } and { z = 3; equal(2, z) }`},
 		{"or, explicit body, internal reordering", `{ 1 == z; z = 3 } or { 2 == z; z = 3 }`, `{ z = 3; equal(1, z) } or { z = 3; equal(2, z) }`},
+		{"closure over a var bound after a later append", `c = 1; d = [d | true]; a = [d, [c | true]]; a = input`, `c = 1; a = [d, [c | true]]; a = input; d = [d | true]`},
 	}
 
 	for i, tc := range tests {
@@ -1845,6 +1847,68 @@ p if {
 			actual := c.Modules["mod"].Rules[last].Body
 			if !actual.Equal(tc.exp) {
 				t.Errorf("Expected reordered body to be equal to:\n%v\nBut got:\n%v", tc.exp, actual)
+			}
+		})
+	}
+}
+
+func TestCompilerCheckSafetyBodyReorderingClosureChains(t *testing.T) {
+	// Each comprehension closes over the var bound just before it. The
+	// reordered body is the chain in binding order. We bound how the cost of
+	// the safety check grows with body length by counting its allocations at n
+	// and 2n expressions, as those counts don't depend on machine load.
+	tests := []struct {
+		note      string
+		n         int
+		reversed  bool
+		maxGrowth float64
+	}{
+		// Doubling n doubles linear growth and quadruples quadratic growth.
+		{note: "in order", n: 200, maxGrowth: 3},
+		// Every pass places a single expression, so growth is quadratic here.
+		// Cubic growth would multiply the count by 8.
+		{note: "reversed", n: 100, reversed: true, maxGrowth: 5},
+	}
+
+	mallocs := func(t *testing.T, n int, reversed bool) uint64 {
+		t.Helper()
+
+		exprs := make([]string, n)
+		exprs[0] = "x0 = input.v"
+		for i := 1; i < n; i++ {
+			exprs[i] = fmt.Sprintf("x%d = [x%d | true]", i, i-1)
+		}
+		exp := MustParseBody(strings.Join(exprs, "; "))
+		if reversed {
+			slices.Reverse(exprs)
+		}
+
+		c := NewCompiler()
+		c.Modules = map[string]*Module{
+			"mod": MustParseModule("package test\np if { " + strings.Join(exprs, "; ") + " }"),
+		}
+		compileStages(c, StageCheckSafetyRuleHeads)
+		assertNotFailed(t, c)
+
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		c.checkSafetyRuleBodies()
+		runtime.ReadMemStats(&after)
+
+		assertNotFailed(t, c)
+		if actual := c.Modules["mod"].Rules[0].Body; !actual.Equal(exp) {
+			t.Fatalf("Expected reordered body to be equal to:\n%v\nBut got:\n%v", exp, actual)
+		}
+		return after.Mallocs - before.Mallocs
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			small := mallocs(t, tc.n, tc.reversed)
+			large := mallocs(t, 2*tc.n, tc.reversed)
+			if growth := float64(large) / float64(small); growth > tc.maxGrowth {
+				t.Errorf("safety check allocations grew %.2fx from %d to %d expressions (%d to %d), want at most %.0fx",
+					growth, tc.n, 2*tc.n, small, large, tc.maxGrowth)
 			}
 		})
 	}

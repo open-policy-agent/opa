@@ -365,6 +365,31 @@ cases:
         }
     want_result:
       - x: true
+  - note: subset/array and set duplicate elements
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [
+        	object.subset(["read", "read"], {"read", "delete"}),
+        	object.subset([1, 1.0], {1, 2}),
+        	object.subset([1, 2, 1], {1, 2}),
+        ]
+    want_result:
+      - x: [false, false, true]
+  - note: subset/array and set empty set
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [
+        	object.subset([], set()),
+        	object.subset([1], set()),
+        ]
+    want_result:
+      - x: [true, true]
   - note: subset/arrays 5
     query: data.test.test_result = x
     modules:

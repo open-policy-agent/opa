@@ -26,9 +26,8 @@ import (
 const defaultLocationFile = "__format_default__"
 
 var (
-	expandedConst     = ast.NewBody(ast.NewExpr(ast.InternedTerm(true)))
-	commentsSlicePool = util.NewSlicePool[*ast.Comment](50)
-	negativeRow       = &ast.Location{Row: -1}
+	expandedConst = ast.NewBody(ast.NewExpr(ast.InternedTerm(true)))
+	negativeRow   = &ast.Location{Row: -1}
 )
 
 // Opts lets you control the code formatting via `AstWithOpts()`.
@@ -1769,18 +1768,6 @@ func (w *writer) writeWith(with *ast.With, comments []*ast.Comment, indented boo
 	return comments, nil
 }
 
-// saveComments saves a copy of the comments slice in a pooled slice to and returns it.
-// This is to avoid having to create a new slice every time we need to save comments.
-// The caller is responsible for putting the slice back in the pool when done.
-func saveComments(comments []*ast.Comment) *[]*ast.Comment {
-	cmlen := len(comments)
-	saved := commentsSlicePool.Get(cmlen)
-
-	copy(*saved, comments)
-
-	return saved
-}
-
 func (w *writer) writeTerm(term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
 	return w.writeTermWithParens(false, term, comments)
 }
@@ -1829,8 +1816,8 @@ func (w *writer) writeTermWithParens(parens bool, term *ast.Term, comments []*as
 
 	currentLen := w.buf.Len()
 	currentLevel := w.level
-	currentComments := saveComments(comments)
-	defer commentsSlicePool.Put(currentComments)
+	// Comment slices are only resliced, never written to: no copy needed.
+	currentComments := comments
 
 	comments, err := w.writeTermParens(parens, term, comments)
 	if err != nil {
@@ -1847,7 +1834,7 @@ func (w *writer) writeTermWithParens(parens bool, term *ast.Term, comments []*as
 				}
 			}
 
-			comments, uErr := w.writeUnformatted(term.Location, *currentComments)
+			comments, uErr := w.writeUnformatted(term.Location, currentComments)
 			if uErr != nil {
 				return nil, uErr
 			}
@@ -2528,7 +2515,10 @@ func (w *writer) writeIterable(elements []any, last *ast.Location, close *ast.Lo
 	// Return an error so that writeTerm will write the original formatting
 	if len(lines) == 1 {
 		for _, c := range comments {
-			if c.Location.Row > last.Row && c.Location.Row < close.Row {
+			if c.Location.Row >= close.Row {
+				break
+			}
+			if c.Location.Row > last.Row {
 				return comments, unexpectedCommentError{
 					newComment:    truncatedString(c.String(), 100),
 					newCommentRow: c.Location.Row,
@@ -2875,41 +2865,22 @@ func groupImports(imports []*ast.Import) [][]*ast.Import {
 }
 
 func partitionComments(comments []*ast.Comment, l *ast.Location) ([]*ast.Comment, *ast.Comment, []*ast.Comment) {
-	if len(comments) == 0 {
-		return nil, nil, nil
+	// comments are sorted by location, so those before l are a prefix.
+	i := 0
+	for i < len(comments) && comments[i].Location.Row < l.Row {
+		i++
 	}
-
-	numBefore, numAfter := 0, 0
-	for _, c := range comments {
-		switch cmp := c.Location.Row - l.Row; {
-		case cmp < 0:
-			numBefore++
-		case cmp > 0:
-			numAfter++
-		}
-	}
-
-	if numAfter == len(comments) {
-		return nil, nil, comments
-	}
-
 	var at *ast.Comment
-
-	before := make([]*ast.Comment, 0, numBefore)
-	after := make([]*ast.Comment, 0, numAfter)
-
-	for _, c := range comments {
-		switch cmp := c.Location.Row - l.Row; {
-		case cmp < 0:
-			before = append(before, c)
-		case cmp > 0:
-			after = append(after, c)
-		default:
-			at = c
-		}
+	j := i
+	for j < len(comments) && comments[j].Location.Row == l.Row {
+		at = comments[j]
+		j++
 	}
-
-	return before, at, after
+	var before []*ast.Comment
+	if i > 0 {
+		before = comments[:i:i]
+	}
+	return before, at, comments[j:]
 }
 
 func gatherImports(others []any) (imports []*ast.Import, rest []any) {

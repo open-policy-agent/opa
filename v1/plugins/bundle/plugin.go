@@ -446,6 +446,7 @@ func (p *Plugin) loadAndActivateBundlesFromDisk(ctx context.Context) {
 			p.checkPluginReadiness()
 
 			p.log(name).Debug("Bundle loaded from disk and activated successfully.")
+			p.logCompiledRulesUnused(name, b)
 			numActivatedBundles++
 		}
 
@@ -470,6 +471,7 @@ func (p *Plugin) newDownloader(name string, source *Source, bundles map[string]*
 			sizeLimitBytes:   source.SizeLimitBytes,
 			f:                p.oneShot,
 			bundleParserOpts: p.manager.ParserOptions(),
+			compiledRules:    source.UsesCompiledRules(),
 		}
 	}
 
@@ -499,7 +501,8 @@ func (p *Plugin) newDownloader(name string, source *Source, bundles map[string]*
 		WithBundlePersistence(p.persistBundle(name, bundles)).
 		WithLazyLoadingMode(true).
 		WithBundleName(name).
-		WithBundleParserOpts(p.manager.ParserOptions())
+		WithBundleParserOpts(p.manager.ParserOptions()).
+		WithCompiledRules(source.UsesCompiledRules())
 }
 
 func (p *Plugin) oneShot(ctx context.Context, name string, u download.Update) error {
@@ -595,6 +598,7 @@ func (p *Plugin) process(ctx context.Context, name string, u download.Update) er
 		} else {
 			p.log(name).Info("Bundle loaded and activated successfully.")
 		}
+		p.logCompiledRulesUnused(name, u.Bundle)
 		p.etags[name] = u.ETag
 
 		// If the plugin wasn't ready yet then check if we are now after activating this bundle.
@@ -642,19 +646,10 @@ func (p *Plugin) activate(ctx context.Context, name string, b *bundle.Bundle, is
 		defer p.log(name).Debug("Closing storage transaction (%v).", txn.ID())
 
 		// Compile the bundle modules with a new compiler and set it on the
-		// transaction params for use by onCommit hooks.
-		// If activating a delta bundle, use the manager's compiler which should have
-		// the polices compiled on it.
-		var compiler *ast.Compiler
-		if b.Type() == bundle.DeltaBundleType {
-			compiler = p.manager.GetCompiler()
-		}
-
-		if compiler == nil {
-			compiler = ast.NewCompiler()
-		}
-
-		compiler = compiler.WithPathConflictsCheck(storage.NonEmpty(ctx, p.manager.Store, txn)).
+		// transaction params for use by onCommit hooks. A delta bundle gets a
+		// new compiler too: compiling resets the compiler in place, and queries
+		// evaluate with the manager's compiler until this transaction commits.
+		compiler := ast.NewCompiler().WithPathConflictsCheck(storage.NonEmpty(ctx, p.manager.Store, txn)).
 			WithEnablePrintStatements(p.manager.EnablePrintStatements())
 
 		if b.Manifest.Roots != nil {
@@ -788,10 +783,19 @@ func (p *Plugin) loadBundleFromDisk(path, name string, src *Source) (*bundle.Bun
 
 	// Persisted bundles were downloaded, so they keep the legacy manifest placement.
 	warn := p.log(name).Warn
+	compiledRules := func(r *bundle.Reader) *bundle.Reader { return r.WithCompiledRules(src.UsesCompiledRules()) }
 	if src != nil {
-		return bundleUtils.LoadBundleFromDiskForRegoVersion(p.manager.ParserOptions().RegoVersion, path, bundleName, src.Signing, warn)
+		return bundleUtils.LoadBundleFromDiskForRegoVersion(p.manager.ParserOptions().RegoVersion, path, bundleName, src.Signing, warn, compiledRules)
 	}
-	return bundleUtils.LoadBundleFromDiskForRegoVersion(p.manager.ParserOptions().RegoVersion, path, bundleName, nil, warn)
+	return bundleUtils.LoadBundleFromDiskForRegoVersion(p.manager.ParserOptions().RegoVersion, path, bundleName, nil, warn, compiledRules)
+}
+
+// logCompiledRulesUnused warns when b carries compiled rule sets that weren't
+// used: its policies were compiled from source, with the memory that takes.
+func (p *Plugin) logCompiledRulesUnused(name string, b *bundle.Bundle) {
+	if err := b.CompiledRulesUnused(); err != nil {
+		p.log(name).Warn("Bundle policies compiled from source, not from its compiled rules: %v", err)
+	}
 }
 
 func (p *Plugin) log(name string) logging.Logger {
@@ -855,6 +859,7 @@ type fileLoader struct {
 	sizeLimitBytes   int64
 	f                func(context.Context, string, download.Update) error
 	bundleParserOpts ast.ParserOptions
+	compiledRules    bool
 }
 
 func (fl *fileLoader) Start(ctx context.Context) {
@@ -910,6 +915,7 @@ func (fl *fileLoader) oneShot(ctx context.Context) (err error) {
 		WithSizeLimitBytes(fl.sizeLimitBytes).
 		WithRegoVersion(fl.bundleParserOpts.RegoVersion).
 		WithProcessAnnotations(fl.bundleParserOpts.ProcessAnnotation).
+		WithCompiledRules(fl.compiledRules).
 		Read()
 	u.Error = err
 	if err == nil {

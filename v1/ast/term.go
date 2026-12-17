@@ -803,7 +803,7 @@ func (num Number) Find(path Ref) (Value, error) {
 // Hash returns the hash code for the Value.
 func (num Number) Hash() int {
 	if len(num) < 4 {
-		if i, ok := util.Atoi(string(num)); ok {
+		if i, ok := util.Atoi(num); ok {
 			return i
 		}
 	}
@@ -2780,12 +2780,14 @@ func (obj *object) insert(k, v *Term, resetSortGuard bool) {
 				obj.ground++
 			}
 
-			// Update hash based on the new value
+			// Update hash based on the new value, counting every entry that
+			// shares a key hash, not only the first.
 			curr.value = v
-			obj.elems[hash] = curr
 			obj.hash = 0
 			for ehash, elem := range obj.elems {
-				obj.hash += ehash + elem.value.Hash()
+				for ; elem != nil; elem = elem.next {
+					obj.hash += ehash + elem.value.Hash()
+				}
 			}
 
 			return

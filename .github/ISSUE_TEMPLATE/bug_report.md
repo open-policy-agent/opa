@@ -28,6 +28,10 @@ Examples:
 * For Go and Wasm, the arguments you invoked OPA with
 -->
 
+## Impact
+
+<!-- Who is affected? Have you reproduced this yourself? -->
+
 ## Steps To Reproduce
 
 <!--

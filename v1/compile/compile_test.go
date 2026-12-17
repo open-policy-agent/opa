@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/open-policy-agent/opa/internal/compiledrules"
 	"github.com/open-policy-agent/opa/internal/debug"
 	"github.com/open-policy-agent/opa/internal/file/archive"
 	"github.com/open-policy-agent/opa/internal/ref"
@@ -26,6 +27,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/format"
 	"github.com/open-policy-agent/opa/v1/ir"
 	"github.com/open-policy-agent/opa/v1/loader"
+	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/util"
 	"github.com/open-policy-agent/opa/v1/util/test"
 )
@@ -2119,6 +2121,56 @@ p if {
 	}
 }
 
+func TestCompilerOptimizationV0SupportRuleLocations(t *testing.T) {
+	files := map[string]string{
+		"a.rego": `package x
+import rego.v1
+r[k] if { some k in input.ks }
+`,
+		"main.rego": `package x
+contains[y] { y := input.ys[_] }
+allow { r[input.k] == true; contains[input.y] }
+`,
+	}
+
+	test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+		buf := bytes.NewBuffer(nil)
+		compiler := New().
+			WithRegoVersion(ast.RegoV0).
+			WithFS(fsys).
+			WithPaths(root).
+			WithOptimizationLevel(1).
+			WithEntrypoints("x/allow").
+			WithOutput(buf)
+		if err := compiler.Build(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		b, err := bundle.NewReader(buf).WithRegoVersion(ast.RegoV0).Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		rs, err := rego.New(
+			rego.Query("data.x.allow"),
+			rego.ParsedBundle("bundle.tar.gz", &b),
+			rego.Input(map[string]any{
+				"ks": []string{"a"},
+				"k":  "a",
+				"ys": []string{"z"},
+				"y":  "z",
+			}),
+			rego.SetRegoVersion(ast.RegoV0),
+		).Eval(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rs) != 1 || len(rs[0].Expressions) != 1 || rs[0].Expressions[0].Value != true {
+			t.Fatalf("expected data.x.allow to be true, got %v", rs)
+		}
+	})
+}
+
 func modulesToString(modules []bundle.ModuleFile) string {
 	var buf bytes.Buffer
 	for i, m := range modules {
@@ -2634,34 +2686,111 @@ func TestCompilerWasmTargetLazyCompile(t *testing.T) {
 	}
 }
 
-func TestCompilerWasmTargetOptimizedWithoutLocations(t *testing.T) {
+func TestCompilerPlanTargetOptimizationLocations(t *testing.T) {
 	files := map[string]string{
 		"test.rego": `package test
+import rego.v1
 
-# METADATA
-# entrypoint: true
-p := true`,
+r[k] := "first" if { k := input.k }
+r[k] := "second" if { k := input.k }
+`,
 	}
 
-	for _, level := range []int{1, 2, 3} {
-		t.Run(fmt.Sprintf("O%d", level), func(t *testing.T) {
+	test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+		compiler := New().
+			WithRegoVersion(ast.RegoV1).
+			WithFS(fsys).
+			WithPaths(root).
+			WithTarget(TargetPlan).
+			WithEntrypoints("test/r").
+			WithOptimizationLevel(1)
+		if err := compiler.Build(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		var locations []*ir.Location
+		var walkBlock func(*ir.Block)
+		walkBlock = func(block *ir.Block) {
+			for _, stmt := range block.Stmts {
+				switch stmt := stmt.(type) {
+				case *ir.ObjectInsertOnceStmt:
+					locations = append(locations, stmt.GetLocation())
+				case *ir.BlockStmt:
+					for _, nested := range stmt.Blocks {
+						walkBlock(nested)
+					}
+				case *ir.ScanStmt:
+					walkBlock(stmt.Block)
+				case *ir.NotStmt:
+					walkBlock(stmt.Block)
+				case *ir.WithStmt:
+					walkBlock(stmt.Block)
+				}
+			}
+		}
+
+		for _, plan := range compiler.policy.Plans.Plans {
+			for _, block := range plan.Blocks {
+				walkBlock(block)
+			}
+		}
+		for _, fn := range compiler.policy.Funcs.Funcs {
+			for _, block := range fn.Blocks {
+				walkBlock(block)
+			}
+		}
+
+		if len(locations) != 2 {
+			t.Fatalf("expected two ObjectInsertOnceStmt locations, got %d", len(locations))
+		}
+		for i, wantRow := range []int{4, 5} {
+			loc := locations[i]
+			if loc == nil {
+				t.Fatalf("ObjectInsertOnceStmt %d has no location", i)
+			}
+			if loc.Row != wantRow {
+				t.Errorf("ObjectInsertOnceStmt %d: expected row %d, got %d", i, wantRow, loc.Row)
+			}
+			if got := compiler.policy.Static.Files[loc.File].Value; got != "test.rego" {
+				t.Errorf("ObjectInsertOnceStmt %d: expected file test.rego, got %q", i, got)
+			}
+		}
+	})
+}
+
+func TestCompilerWasmTargetOptimizeDynamicBuiltin(t *testing.T) {
+	files := map[string]string{
+		"policy.rego": `package authz
+		import rego.v1
+
+		default allow := false
+
+		allow if {
+			"Group:1001" in graph.reachable(data.membership, {input.user})
+			"ResourceGroup:1001" in graph.reachable(data.membership, {input.resource})
+		}`,
+	}
+
+	for _, level := range []int{1, 2} {
+		t.Run(fmt.Sprintf("optimization_level_%d", level), func(t *testing.T) {
 			test.WithTestFS(files, true, func(root string, fsys fs.FS) {
 				compiler := New().
+					WithRegoVersion(ast.RegoV1).
 					WithFS(fsys).
 					WithPaths(root).
 					WithTarget(TargetWasm).
-					WithRegoAnnotationEntrypoints(true).
+					WithEntrypoints("authz/allow").
 					WithOptimizationLevel(level).
 					WithCapabilities(wasmABIVersions(ast.WasmABIVersion{Version: 1}))
 				if err := compiler.Build(t.Context()); err != nil {
 					t.Fatal(err)
 				}
-
-				if len(compiler.bundle.WasmModules) == 0 {
-					t.Fatal("expected to find compiled wasm module")
+				if len(compiler.policy.Static.Files) == 0 {
+					t.Fatal("expected source file locations in compiled policy")
 				}
-
-				ensureEntrypointRemoved(t, compiler.bundle, "test/p")
+				if len(compiler.bundle.WasmModules) != 1 {
+					t.Fatalf("expected 1 Wasm module, got %d", len(compiler.bundle.WasmModules))
+				}
 			})
 		})
 	}
@@ -3712,13 +3841,15 @@ func TestOptimizerErrors(t *testing.T) {
 
 func TestOptimizerOutput(t *testing.T) {
 	tests := []struct {
-		note        string
-		entrypoints []string
-		modules     map[string]string
-		data        string
-		roots       []string
-		namespace   string
-		wantModules map[string]string
+		note          string
+		entrypoints   []string
+		modules       map[string]string
+		data          string
+		roots         []string
+		namespace     string
+		wantModules   map[string]string
+		reparse       bool // compare the modules as printed: wildcards generated by the optimizer have other names than parsed ones
+		parserOptions ast.ParserOptions
 	}{
 		{
 			note:        "rule pruning",
@@ -4189,17 +4320,182 @@ func TestOptimizerOutput(t *testing.T) {
 				`,
 			},
 		},
+		{
+			note:        "negation: assigned value only used under negation keeps its definedness check",
+			reparse:     true,
+			entrypoints: []string{"data.test.allow"},
+			modules: map[string]string{
+				"test.rego": `
+					package test
+
+					default allow := false
+
+					allow if {
+						role := input.user.role
+						not role == "banned"
+					}
+				`,
+			},
+			wantModules: map[string]string{
+				"optimized/test.rego": `
+					package test
+
+					default allow = false
+
+					allow = true if { not input.user.role = "banned"; _ = input.user.role }
+				`,
+			},
+		},
+		{
+			note:          "v2 negation: assigned value only used under negation keeps its definedness check",
+			reparse:       true,
+			parserOptions: ast.ParserOptions{FutureKeywords: []string{"not"}},
+			entrypoints:   []string{"data.test.allow"},
+			modules: map[string]string{
+				"test.rego": `
+					package test
+
+					default allow := false
+
+					allow if {
+						role := input.user.role
+						not role == "banned"
+					}
+				`,
+			},
+			wantModules: map[string]string{
+				"optimized/test.rego": `
+					package test
+
+					default allow = false
+
+					allow = true if { not input.user.role = "banned"; _ = input.user.role }
+				`,
+			},
+		},
+		{
+			note:        "negation: function argument inlined into negation keeps its definedness check",
+			reparse:     true,
+			entrypoints: []string{"data.test.allow"},
+			modules: map[string]string{
+				"test.rego": `
+					package test
+
+					default allow := false
+
+					allow if not denied(input.user)
+
+					denied(user) if user == "alice"
+				`,
+			},
+			wantModules: map[string]string{
+				"optimized/test.rego": `
+					package test
+
+					default allow = false
+
+					allow = true if { not input.user = "alice"; _ = input.user }
+				`,
+				"test.rego": `
+					package test
+
+					denied(user) if user == "alice"
+				`,
+			},
+		},
+		{
+			note:          "v2 negation: function argument is evaluated inside the negation, no definedness check",
+			reparse:       true,
+			parserOptions: ast.ParserOptions{FutureKeywords: []string{"not"}},
+			entrypoints:   []string{"data.test.allow"},
+			modules: map[string]string{
+				"test.rego": `
+					package test
+
+					default allow := false
+
+					allow if not denied(input.user)
+
+					denied(user) if user == "alice"
+				`,
+			},
+			wantModules: map[string]string{
+				"optimized/test.rego": `
+					package test
+
+					default allow = false
+
+					allow = true if { not "alice" = input.user }
+				`,
+				"test.rego": `
+					package test
+
+					denied(user) if user == "alice"
+				`,
+			},
+		},
+		{
+			note:        "negation: negation of an unknown ref gets no definedness check",
+			entrypoints: []string{"data.test.allow"},
+			modules: map[string]string{
+				"test.rego": `
+					package test
+
+					default allow := false
+
+					allow if not input.x == 1
+				`,
+			},
+			wantModules: map[string]string{
+				"optimized/test.rego": `
+					package test
+
+					default allow = false
+
+					allow = true if { not input.x = 1 }
+				`,
+			},
+		},
+		{
+			note:          "v2 negation: negation of an unknown ref gets no definedness check",
+			parserOptions: ast.ParserOptions{FutureKeywords: []string{"not"}},
+			entrypoints:   []string{"data.test.allow"},
+			modules: map[string]string{
+				"test.rego": `
+					package test
+
+					default allow := false
+
+					allow if not input.x == 1
+				`,
+			},
+			wantModules: map[string]string{
+				"optimized/test.rego": `
+					package test
+
+					default allow = false
+
+					allow = true if { not input.x = 1 }
+				`,
+			},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.note, func(t *testing.T) {
 
-			popts := ast.ParserOptions{}
+			popts := tc.parserOptions
 			o := getOptimizer(tc.modules, tc.data, tc.entrypoints, tc.roots, tc.namespace, popts)
 			original := o.bundle.Copy()
 			err := o.Do(t.Context())
 			if err != nil {
 				t.Fatal(err)
+			}
+
+			if tc.reparse {
+				for i := range o.bundle.Modules {
+					o.bundle.Modules[i].Parsed = ast.MustParseModuleWithOpts(o.bundle.Modules[i].Parsed.String(), popts)
+				}
 			}
 
 			exp := &bundle.Bundle{
@@ -4226,6 +4522,212 @@ func TestOptimizerOutput(t *testing.T) {
 
 			if !o.bundle.Manifest.Equal(exp.Manifest) {
 				t.Errorf("Expected manifest: %v\n\nGot manifest: %v", exp.Manifest, o.bundle.Manifest)
+			}
+		})
+	}
+}
+
+// TestOptimizerNegationEquivalence verifies that bundles optimized with shallow
+// inlining (-O 1) and with full inlining (-O 2) decide like the policy they were
+// built from, also when a value used by a negation is missing or false.
+func TestOptimizerNegationEquivalence(t *testing.T) {
+	inputs := []string{
+		`{}`,
+		`{"user": {"role": "banned"}}`,
+		`{"user": {"role": "admin"}}`,
+		`{"user": "alice"}`,
+		`{"user": "bob"}`,
+		`{"user": false}`,
+		`{"x": "a"}`,
+		`{"x": "b"}`,
+		`{"x": false}`,
+		`{"x": "a", "y": "a"}`,
+		`{"x": "a", "y": "b"}`,
+	}
+
+	const v2Not = "import future.keywords.not\n"
+
+	tests := []struct {
+		note   string
+		module string
+	}{
+		// Affected: a value is bound before, or hoisted into, a negation.
+		{
+			note: "assigned value, then negation",
+			module: `default allow := false
+				allow if {
+					role := input.user.role
+					not role == "banned"
+				}`,
+		},
+		{
+			note: "assigned value, then v2 negation",
+			module: v2Not + `default allow := false
+				allow if {
+					role := input.user.role
+					not role == "banned"
+				}`,
+		},
+		{
+			note: "unified value, then negation",
+			module: `default allow := false
+				allow if {
+					input.x = x
+					not x == "a"
+				}`,
+		},
+		{
+			note: "explicit presence check, then negation",
+			module: `default allow := false
+				allow if {
+					input.x = _
+					not input.x == "a"
+				}`,
+		},
+		{
+			note: "call result under negation",
+			module: `default allow := false
+				allow if {
+					x := input.x
+					z := lower(x)
+					not z == "a"
+				}`,
+		},
+		{
+			note: "call result used positively and under negation",
+			module: `default allow := false
+				allow if {
+					x := input.x
+					z := lower(x)
+					z != "b"
+					not z == "a"
+				}`,
+		},
+		{
+			note: "function argument inlined into negation",
+			module: `default allow := false
+				allow if not denied(input.user)
+				denied(user) if user == "alice"`,
+		},
+		{
+			note: "argument of a function with a negation",
+			module: `default allow := false
+				allow if negated(input.x)
+				negated(v) if not v == "a"`,
+		},
+		{
+			note: "argument of a function with a negation, v2 negation",
+			module: v2Not + `default allow := false
+				allow if negated(input.x)
+				negated(v) if not v == "a"`,
+		},
+		{
+			note: "argument of a function with an explicit not body",
+			module: v2Not + `default allow := false
+				allow if negated(input.x)
+				negated(v) if not { v == "a" }`,
+		},
+		{
+			note: "two arguments of a function with a negation",
+			module: `default allow := false
+				allow if negated(input.x, input.y)
+				negated(a, b) if not a == b`,
+		},
+		// Not affected: the negation is intended, or the value is used otherwise.
+		{
+			note: "negation of an unknown ref",
+			module: `default allow := false
+				allow if not input.x == "a"`,
+		},
+		{
+			note: "v2 negation of an unknown ref",
+			module: v2Not + `default allow := false
+				allow if not input.x == "a"`,
+		},
+		{
+			note: "v2 negation of a function argument",
+			module: v2Not + `default allow := false
+				allow if not denied(input.user)
+				denied(user) if user == "alice"`,
+		},
+		{
+			note: "v2 negation of a call",
+			module: v2Not + `default allow := false
+				allow if not startswith(input.x, "a")`,
+		},
+		{
+			note: "not-body with inner binding",
+			module: v2Not + `default allow := false
+				allow if not {
+					x := input.x
+					x == "a"
+				}`,
+		},
+		{
+			note: "assigned value also used positively",
+			module: `default allow := false
+				allow if {
+					x := input.x
+					x != "b"
+					not x == "a"
+				}`,
+		},
+		{
+			note: "bare ref presence check",
+			module: `default allow := false
+				allow if {
+					input.x
+					not input.x == "a"
+				}`,
+		},
+	}
+
+	ctx := t.Context()
+	popts := ast.ParserOptions{}
+
+	eval := func(t *testing.T, opts ...func(*rego.Rego)) map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		for _, in := range inputs {
+			rs, err := rego.New(append(opts,
+				rego.Query("data.test.allow"),
+				rego.Input(util.MustUnmarshalJSON([]byte(in))))...).Eval(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out[in] = "undefined"
+			if len(rs) > 0 {
+				out[in] = fmt.Sprint(rs[0].Expressions[0].Value)
+			}
+		}
+		return out
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			module := "package test\n" + tc.module
+			want := eval(t, rego.Module("test.rego", module))
+
+			for _, shallow := range []bool{true, false} {
+				t.Run(fmt.Sprintf("shallow=%v", shallow), func(t *testing.T) {
+					o := getOptimizer(map[string]string{"test.rego": module}, "", []string{"data.test.allow"}, nil, "", popts).
+						WithShallowInlining(shallow)
+					if err := o.Do(ctx); err != nil {
+						t.Fatal(err)
+					}
+
+					if o.bundle.Data == nil {
+						o.bundle.Data = map[string]any{}
+					}
+
+					got := eval(t, rego.ParsedBundle("optimized", o.bundle))
+					for _, in := range inputs {
+						if got[in] != want[in] {
+							t.Errorf("input %s: optimized bundle gave %s, policy gives %s\noptimized modules:\n%v",
+								in, got[in], want[in], prettyBundle{*o.bundle})
+						}
+					}
+				})
 			}
 		})
 	}
@@ -4650,5 +5152,196 @@ func TestPruneAnnotationsAndCommentsWithoutLocations(t *testing.T) {
 	}
 	if len(comments) != len(mod.Comments) {
 		t.Errorf("comments: %v", comments)
+	}
+}
+
+func TestCompilerOptimizationSupportPerEntrypoint(t *testing.T) {
+	tests := []struct {
+		note        string
+		files       map[string]string
+		inputs      []string
+		rules       []string
+		entrypoints [][]string
+	}{
+		{
+			note: "function mocks",
+			files: map[string]string{
+				"test.rego": `
+					package test
+
+					f(x) := x * 2
+
+					p if { q with f as 1 }
+					s if { q with f as 100 }
+					r if { q }
+					q if {
+						input.n > 3
+						f(input.n) == input.m
+					}
+				`,
+			},
+			inputs:      []string{`{"n": 5, "m": 1}`, `{"n": 5, "m": 10}`, `{"n": 5, "m": 100}`},
+			rules:       []string{"p", "s", "r"},
+			entrypoints: [][]string{{"test/p", "test/s", "test/r"}, {"test/r", "test/s", "test/p"}},
+		},
+		{
+			note: "data mocks",
+			files: map[string]string{
+				"test.rego": `
+					package test
+
+					p if { q with data.max as 100 }
+					s if { q with data.max as 1000 }
+					r if { q }
+					q if input.n < data.max
+				`,
+				"data.json": `{"max": 10}`,
+			},
+			inputs:      []string{`{"n": 5}`, `{"n": 50}`, `{"n": 500}`},
+			rules:       []string{"p", "s", "r"},
+			entrypoints: [][]string{{"test/p", "test/s", "test/r"}},
+		},
+		{
+			note: "negation support rules",
+			files: map[string]string{
+				"test.rego": `
+					package test
+
+					p if { not q }
+					s if { not r }
+
+					q if input.x == 1
+					q if input.x == 2
+
+					r if input.y == 1
+					r if input.y == 2
+				`,
+			},
+			inputs:      []string{`{"x": 1, "y": 5}`, `{"x": 5, "y": 1}`, `{"x": 5, "y": 5}`},
+			rules:       []string{"p", "s"},
+			entrypoints: [][]string{{"test/p", "test/s"}, {"test/s", "test/p"}},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			query := func(t *testing.T, opts ...func(*rego.Rego)) map[string]bool {
+				t.Helper()
+				got := map[string]bool{}
+				for _, in := range tc.inputs {
+					for _, rule := range tc.rules {
+						rs, err := rego.New(append(opts,
+							rego.Query("data.test."+rule),
+							rego.Input(util.MustUnmarshalJSON([]byte(in))),
+						)...).Eval(t.Context())
+						if err != nil {
+							t.Fatal(err)
+						}
+						got[in+" "+rule] = rs.Allowed()
+					}
+				}
+				return got
+			}
+
+			for _, level := range []int{1, 2} {
+				for _, eps := range tc.entrypoints {
+					test.WithTempFS(tc.files, func(root string) {
+						compiler := New().
+							WithRegoVersion(ast.RegoV1).
+							WithPaths(root).
+							WithOptimizationLevel(level).
+							WithEntrypoints(eps...)
+						if err := compiler.Build(t.Context()); err != nil {
+							t.Fatal(err)
+						}
+
+						want := query(t, rego.Load([]string{root}, nil))
+						got := query(t, rego.ParsedBundle("optimized", compiler.Bundle()))
+						for k, w := range want {
+							if got[k] != w {
+								t.Errorf("%v (-O=%d, entrypoints %v): optimized %v, unoptimized %v", k, level, eps, got[k], w)
+							}
+						}
+					})
+				}
+			}
+		})
+	}
+}
+
+// Compiling the rule sets is what checks the policies then.
+func TestCompilerBuildCompiledRulesChecks(t *testing.T) {
+	files := map[string]string{
+		".manifest":  `{"compiled": true}`,
+		"authz.rego": "package authz\n\nallow if input.x == 1\n\nbad if count(1)\n",
+	}
+	test.WithTempFS(files, func(root string) {
+		err := New().WithRegoVersion(ast.RegoV1).WithPaths(root).WithAsBundle(true).
+			WithOutput(bytes.NewBuffer(nil)).Build(t.Context())
+		if err == nil || !strings.Contains(err.Error(), "rego_type_error") {
+			t.Fatalf("expected a type error, got %v", err)
+		}
+	})
+}
+
+func TestCompilerBuildCompiledRules(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("package authz\n\n")
+	for i := range 10 { // the fewest rules a rule set is compiled with
+		fmt.Fprintf(&src, "allow if input.user == \"user-%d\"\n", i)
+	}
+	for _, tc := range []struct {
+		generated, enabled bool
+		options            bool // set by options rather than in the manifest, not as a bundle
+	}{
+		{generated: true, enabled: true},
+		{enabled: true},
+		{generated: true},
+		{generated: true, enabled: true, options: true},
+		{enabled: true, options: true},
+	} {
+		t.Run(fmt.Sprintf("generated=%v,compiled=%v,options=%v", tc.generated, tc.enabled, tc.options), func(t *testing.T) {
+			files := map[string]string{"authz.rego": src.String()}
+			if !tc.options {
+				files[".manifest"] = fmt.Sprintf(`{"generated": %v, "compiled": %v}`, tc.generated, tc.enabled)
+			}
+			test.WithTempFS(files, func(root string) {
+				buf, dbg := bytes.NewBuffer(nil), bytes.NewBuffer(nil)
+				c := New().WithRegoVersion(ast.RegoV1).WithPaths(root).WithAsBundle(!tc.options).
+					WithOutput(buf).WithDebug(dbg)
+				if tc.options {
+					c = c.WithGenerated(tc.generated).WithCompiledRules(tc.enabled)
+				}
+				err := c.Build(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				b, err := bundle.NewReader(buf).WithCompiledRules(true).Read()
+				if err != nil {
+					t.Fatal(err)
+				}
+				// The reader leaves the rules of compiled rule sets out.
+				if parsed := len(b.Modules[0].Parsed.Rules); (parsed == 0) != tc.enabled {
+					t.Fatalf("expected compiled rules to be used: %v, got %d parsed rules", tc.enabled, parsed)
+				}
+				if !tc.enabled {
+					return
+				}
+				_, sets, err := compiledrules.Read(b.CompiledRules, func(string) []byte { return b.Modules[0].Raw })
+				if err != nil {
+					t.Fatal(err)
+				}
+				r, err := sets[0].Rules.Rule(3)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.generated && r.Location != nil || !tc.generated && (r.Location == nil || r.Location.Row != 6 || r.Location.File != b.Modules[0].Path) {
+					t.Errorf("expected a location: %v, got %v", !tc.generated, r.Location)
+				}
+				if logged := strings.Contains(dbg.String(), "compiled rules: compiling data.authz.allow (10 rules)"); logged != tc.enabled {
+					t.Errorf("expected the rule set to be logged: %v, got %q", tc.enabled, dbg.String())
+				}
+			})
+		})
 	}
 }

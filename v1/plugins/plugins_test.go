@@ -16,6 +16,7 @@ import (
 	internal_tracing "github.com/open-policy-agent/opa/internal/distributedtracing"
 	"github.com/open-policy-agent/opa/internal/storage/mock"
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/hooks"
 	"github.com/open-policy-agent/opa/v1/logging"
 	"github.com/open-policy-agent/opa/v1/logging/test"
 	"github.com/open-policy-agent/opa/v1/plugins/rest"
@@ -440,6 +441,55 @@ func TestPluginManagerPrometheusRegister(t *testing.T) {
 	}
 	if !register.Collectors[counter] {
 		t.Fatal("Counter metric was not registered on prometheus")
+	}
+}
+
+type managerHook struct {
+	collector prom.Collector
+	err       error
+}
+
+func (h *managerHook) OnManagerInit(_ context.Context, m *Manager) error {
+	if h.err != nil {
+		return h.err
+	}
+	return m.PrometheusRegister().Register(h.collector)
+}
+
+func TestManagerHook(t *testing.T) {
+	t.Run("registers", func(t *testing.T) {
+		register := prometheusRegisterMock{Collectors: map[prom.Collector]bool{}}
+		h := &managerHook{collector: prom.NewCounter(prom.CounterOpts{Name: "hook_counter"})}
+		m, err := New([]byte(`{}`), "", inmem.New(), WithPrometheusRegister(register), WithHooks(hooks.New(h)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Init(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if !register.Collectors[h.collector] {
+			t.Fatal("hook's collector was not registered")
+		}
+	})
+
+	t.Run("error", func(t *testing.T) {
+		h := &managerHook{err: errors.New("boom")}
+		m, err := New([]byte(`{}`), "", inmem.New(), WithHooks(hooks.New(h)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := m.Init(t.Context()); err == nil || err.Error() != "boom" {
+			t.Fatalf("got error %v, want boom", err)
+		}
+	})
+}
+
+func TestValidateHooks(t *testing.T) {
+	if err := ValidateHooks(hooks.New(&managerHook{})); err != nil {
+		t.Errorf("ManagerHook: %v", err)
+	}
+	if err := ValidateHooks(hooks.New(struct{}{})); err == nil {
+		t.Error("unknown hook: want error")
 	}
 }
 

@@ -901,7 +901,7 @@ func TestGraphQLParseSchemaAlloc(t *testing.T) {
 
 			var finishMemStats runtime.MemStats
 			runtime.ReadMemStats(&finishMemStats)
-			allocDifference := finishMemStats.Alloc - startMemStats.Alloc
+			allocDifference := finishMemStats.TotalAlloc - startMemStats.TotalAlloc
 			runtime.GC()
 
 			if allocDifference > tc.maxAlloc {

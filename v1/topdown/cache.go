@@ -5,6 +5,7 @@
 package topdown
 
 import (
+	"maps"
 	"slices"
 
 	"github.com/open-policy-agent/opa/v1/ast"
@@ -396,4 +397,24 @@ func (s *functionMocksStack) Get(f ast.Ref) (*ast.Term, bool) {
 		}
 	}
 	return nil, false
+}
+
+// merged returns the mocks currently in effect, or nil if there are none.
+func (s *functionMocksStack) merged() map[string]*ast.Term {
+	if s == nil {
+		return nil
+	}
+	group := s.stack.PeekGroup()
+	n := 0
+	for _, f := range group {
+		n += len(f)
+	}
+	if n == 0 {
+		return nil
+	}
+	merged := make(map[string]*ast.Term, n)
+	for _, f := range group {
+		maps.Copy(merged, f)
+	}
+	return merged
 }

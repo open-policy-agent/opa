@@ -433,20 +433,23 @@ func (t *translator) globMatch(expr *Expr, env *translateEnv) cond {
 		Key: delim,
 		MapValue: func(v Value) Value {
 			if s, ok := v.(String); ok {
-				return stringSliceToArray(splitStringEscaped(string(s), delim))
+				return stringSliceToArray(splitString(string(s), delim))
 			}
 			return v
 		},
 	}})
 }
 
-// member is `lhs in rhs`: a ref in a literal collection, or a value in the
-// collection at a ref.
+// member is `lhs in rhs`: a ref, or an element of the collection at one, in a
+// literal collection, or a value in the collection at a ref.
 func (t *translator) member(expr *Expr, env *translateEnv) cond {
 	lhs, rhs := expr.Operand(0), expr.Operand(1)
 	if lv, ok := lhs.Value.(Var); ok {
 		if lref := t.resolve(lv, env); lref != nil {
-			return t.refInValue(lref, rhs, env)
+			return t.refInValue(lref, rhs, env, condValue{})
+		}
+		if coll, ok := env.elements[lv]; ok {
+			return t.refInValue(coll, rhs, env, condValue{member: true})
 		}
 	}
 
@@ -466,7 +469,9 @@ func (t *translator) member(expr *Expr, env *translateEnv) cond {
 	return t.one(rref, condValue{value: lval, member: !valueIsVar(lval)})
 }
 
-func (t *translator) refInValue(ref Ref, rhs *Term, env *translateEnv) cond {
+// refInValue is the value at ref matching one of the members of rhs, as shared
+// says: equal to it, or holding it as an element.
+func (t *translator) refInValue(ref Ref, rhs *Term, env *translateEnv, shared condValue) cond {
 	rval := rhs.Value
 	if rv, ok := rval.(Var); ok {
 		if c, ok := env.constants[rv]; ok {
@@ -507,8 +512,12 @@ func (t *translator) refInValue(ref Ref, rhs *Term, env *translateEnv) cond {
 	if slices.ContainsFunc(members, valueIsVar) {
 		return nil
 	}
+	// An element is only looked for as a scalar, as for `input.x[_] == "a"`.
+	if shared.member && slices.ContainsFunc(members, func(v Value) bool { return !IsScalar(v) }) {
+		return nil
+	}
 
-	return t.some(ref, members, condValue{})
+	return t.some(ref, members, shared)
 }
 
 func (t *translator) affix(expr *Expr, env *translateEnv, a affix) cond {

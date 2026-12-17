@@ -19,6 +19,13 @@
       },
       {
         "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
         "description": "set path of configuration file",
         "name": "--config-file",
         "shorthand": "-c",
@@ -73,7 +80,13 @@
         "shorthand": "",
         "type": "string"
       },
-      { "default": "", "description": "set input file path", "name": "--input", "shorthand": "-i", "type": "string" },
+      {
+        "default": "",
+        "description": "set input file path",
+        "name": "--input",
+        "shorthand": "-i",
+        "type": "string"
+      },
       {
         "default": "true",
         "description": "report query performance metrics",
@@ -88,7 +101,13 @@
         "shorthand": "",
         "type": "bool"
       },
-      { "default": "", "description": "set query package", "name": "--package", "shorthand": "", "type": "string" },
+      {
+        "default": "",
+        "description": "set query package",
+        "name": "--package",
+        "shorthand": "",
+        "type": "string"
+      },
       {
         "default": "false",
         "description": "perform partial evaluation",
@@ -192,7 +211,20 @@
         "shorthand": "",
         "type": "string"
       },
-      { "default": "false", "description": "enable debug output", "name": "--debug", "shorthand": "", "type": "bool" },
+      {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "false",
+        "description": "enable debug output",
+        "name": "--debug",
+        "shorthand": "",
+        "type": "bool"
+      },
       {
         "default": "",
         "description": "set slash separated entrypoint path",
@@ -213,6 +245,13 @@
         "name": "--follow-symlinks",
         "shorthand": "",
         "type": "bool"
+      },
+      {
+        "default": "json",
+        "description": "set the plan output format (only applies when --target=plan)",
+        "name": "--format",
+        "shorthand": "",
+        "type": "{json,proto}"
       },
       {
         "default": "[]",
@@ -241,6 +280,13 @@
         "name": "--partial-namespace",
         "shorthand": "",
         "type": "string"
+      },
+      {
+        "default": "[]",
+        "description": "include optional extra data in the plan; supported value: unplanned_rules (requires --target=plan)",
+        "name": "--plan-addons",
+        "shorthand": "",
+        "type": "stringArray"
       },
       {
         "default": "false",
@@ -393,6 +439,13 @@
         "type": "string"
       },
       {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
         "default": "pretty",
         "description": "set output format",
         "name": "--format",
@@ -476,6 +529,13 @@
       },
       {
         "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
         "description": "set policy or data file(s). This flag can be repeated.",
         "name": "--data",
         "shorthand": "-d",
@@ -494,6 +554,13 @@
         "name": "--ignore",
         "shorthand": "",
         "type": "stringSlice"
+      },
+      {
+        "default": "false",
+        "description": "opt-in to OPA features and behaviors prior to the OPA v1.0 release",
+        "name": "--v0-compatible",
+        "shorthand": "",
+        "type": "bool"
       },
       {
         "default": "false",
@@ -529,13 +596,33 @@
         "type": "string"
       },
       {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
         "default": "1",
         "description": "number of times to repeat each benchmark",
         "name": "--count",
         "shorthand": "",
         "type": "int"
       },
-      { "default": "false", "description": "report coverage", "name": "--coverage", "shorthand": "", "type": "bool" },
+      {
+        "default": "false",
+        "description": "report coverage",
+        "name": "--coverage",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "[index_excluded,early_exit]",
+        "description": "supplementary coverage passes that annotate not-covered ranges with a kind (requires --coverage); pass an empty list to disable",
+        "name": "--coverage-runs",
+        "shorthand": "",
+        "type": "stringSlice"
+      },
       {
         "default": "",
         "description": "set policy or data file(s). This flag can be repeated.",
@@ -613,7 +700,13 @@
         "shorthand": "",
         "type": "string"
       },
-      { "default": "", "description": "set input file path", "name": "--input", "shorthand": "-i", "type": "string" },
+      {
+        "default": "",
+        "description": "set input file path",
+        "name": "--input",
+        "shorthand": "-i",
+        "type": "string"
+      },
       {
         "default": "false",
         "description": "enable query instrumentation metrics (implies --metrics)",
@@ -649,7 +742,13 @@
         "shorthand": "",
         "type": "bool"
       },
-      { "default": "", "description": "set query package", "name": "--package", "shorthand": "", "type": "string" },
+      {
+        "default": "",
+        "description": "set query package",
+        "name": "--package",
+        "shorthand": "",
+        "type": "string"
+      },
       {
         "default": "false",
         "description": "perform partial evaluation",
@@ -797,6 +896,13 @@
       },
       {
         "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
         "description": "set path of configuration file",
         "name": "--config-file",
         "shorthand": "-c",
@@ -927,6 +1033,13 @@
         "type": "bool"
       },
       {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
         "default": "false",
         "description": "only display a diff of the changes",
         "name": "--diff",
@@ -1009,6 +1122,13 @@
         "type": "bool"
       },
       {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
         "default": "pretty",
         "description": "set output format",
         "name": "--format",
@@ -1031,7 +1151,7 @@
       }
     ],
     "id": "inspect",
-    "long": "Inspect opa bundle(s).\n\nThe 'inspect' command provides a summary of the contents in opa bundle(s) or a single Rego file.\nBundles are gzipped tarballs containing policies and data. The 'inspect' command reads bundle(s) and lists\nthe following:\n\n* packages that are contributed by .rego files\n* data locations defined by the data.json and data.yaml files\n* manifest data\n* signature data\n* information about the Wasm module files\n* package- and rule annotations\n\nExample:\n\n    $ ls\n    bundle.tar.gz\n    $ opa inspect bundle.tar.gz\n\nYou can provide exactly one opa bundle, to a bundle directory, or direct path to a Rego file to the 'inspect'\ncommand on the command-line. If you provide a path referring to a directory, the 'inspect' command will load that path as\na bundle and summarize its structure and contents.  If you provide a path referring to a Rego file, the 'inspect' command\nwill load that file and summarize its structure and contents.\n",
+    "long": "Inspect opa bundle(s).\n\nThe 'inspect' command provides a summary of the contents in opa bundle(s) or a single Rego file.\nBundles are gzipped tarballs containing policies and data. The 'inspect' command reads bundle(s) and lists\nthe following:\n\n* packages that are contributed by .rego files\n* data locations defined by the data.json and data.yaml files\n* manifest data\n* signature data\n* information about the Wasm module files\n* package- and rule annotations\n* compiled rule sets: how many rule sets and rules they hold, and whether this\n  opa would use them, or why not\n\nExample:\n\n    $ ls\n    bundle.tar.gz\n    $ opa inspect bundle.tar.gz\n\nYou can provide exactly one opa bundle, to a bundle directory, or direct path to a Rego file to the 'inspect'\ncommand on the command-line. If you provide a path referring to a directory, the 'inspect' command will load that path as\na bundle and summarize its structure and contents.  If you provide a path referring to a Rego file, the 'inspect' command\nwill load that file and summarize its structure and contents.\n",
     "parent_flags": null,
     "short": "Inspect opa bundle(s)",
     "use": "inspect \u003cpath\u003e [\u003cpath\u003e [...]]",
@@ -1041,6 +1161,13 @@
     "children": [],
     "example": "",
     "flags": [
+      {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
       {
         "default": "pretty",
         "description": "set output format",
@@ -1082,6 +1209,186 @@
     "example": "",
     "flags": [
       {
+        "default": "false",
+        "description": "load paths as bundle files or root directories",
+        "name": "--bundle",
+        "shorthand": "-b",
+        "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
+        "description": "set path of configuration file",
+        "name": "--config-file",
+        "shorthand": "-c",
+        "type": "string"
+      },
+      {
+        "default": "false",
+        "description": "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)",
+        "name": "--disable-telemetry",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "[]",
+        "description": "set file names to exclude during bundle verification",
+        "name": "--exclude-files-verify",
+        "shorthand": "",
+        "type": "stringSlice"
+      },
+      {
+        "default": "pretty",
+        "description": "set shell output format, i.e, pretty, json",
+        "name": "--format",
+        "shorthand": "-f",
+        "type": "string"
+      },
+      {
+        "default": "/home/runner/.opa_history",
+        "description": "set path of history file",
+        "name": "--history",
+        "shorthand": "-H",
+        "type": "string"
+      },
+      {
+        "default": "[]",
+        "description": "set file and directory names to ignore during loading (e.g., '.*' excludes hidden files)",
+        "name": "--ignore",
+        "shorthand": "",
+        "type": "stringSlice"
+      },
+      {
+        "default": "json",
+        "description": "set log format",
+        "name": "--log-format",
+        "shorthand": "",
+        "type": "{text,json,json-pretty}"
+      },
+      {
+        "default": "info",
+        "description": "set log level",
+        "name": "--log-level",
+        "shorthand": "-l",
+        "type": "{debug,info,error}"
+      },
+      {
+        "default": "",
+        "description": "set log timestamp format (OPA_LOG_TIMESTAMP_FORMAT environment variable)",
+        "name": "--log-timestamp-format",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "10",
+        "description": "set the number of errors to allow before compilation fails early",
+        "name": "--max-errors",
+        "shorthand": "-m",
+        "type": "int"
+      },
+      {
+        "default": "false",
+        "description": "optimize default in-memory store for read speed. Has possible negative impact on memory footprint and write speed. See https://www.openpolicyagent.org/docs/latest/policy-performance/#storage-optimization for more details.",
+        "name": "--optimize-store-for-read-speed",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "scope to use for bundle signature verification",
+        "name": "--scope",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "[]",
+        "description": "override config values on the command line (use commas to specify multiple values)",
+        "name": "--set",
+        "shorthand": "",
+        "type": "stringArray"
+      },
+      {
+        "default": "[]",
+        "description": "override config values with files on the command line (use commas to specify multiple values)",
+        "name": "--set-file",
+        "shorthand": "",
+        "type": "stringArray"
+      },
+      {
+        "default": "RS256",
+        "description": "name of the signing algorithm",
+        "name": "--signing-alg",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "false",
+        "description": "disables bundle signature verification",
+        "name": "--skip-verify",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "disables version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)",
+        "name": "--skip-version-check",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "opt-in to OPA features and behaviors prior to the OPA v1.0 release",
+        "name": "--v0-compatible",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "opt-in to OPA features and behaviors that are enabled by default in OPA v1.0",
+        "name": "--v1-compatible",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA and ECDSA)",
+        "name": "--verification-key",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "default",
+        "description": "name assigned to the verification key used for bundle verification",
+        "name": "--verification-key-id",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "false",
+        "description": "watch command line files for changes",
+        "name": "--watch",
+        "shorthand": "-w",
+        "type": "bool"
+      }
+    ],
+    "id": "repl",
+    "long": "Start an instance of opa as an interactive shell.\n\n    $ opa repl\n\nThis command is experimental: its flags and defaults may change in a future\nrelease. 'opa run' is the stable alternative.\n\nThe 'repl' command starts the opa runtime as an interactive shell (a\nread-eval-print loop) where users can define rules and evaluate expressions. It is\nthe same as 'opa run' without --server.\n\nThe runtime can be initialized with one or more files that contain policies or\ndata. If the '--bundle' option is specified the paths will be treated as policy\nbundles and loaded following standard bundle conventions. The path can be a\ncompressed archive file or a directory which will be treated as a bundle.\nWithout the '--bundle' flag opa will recursively load ALL rego, JSON, and YAML\nfiles.\n\nWhen loading from directories, only files with known extensions are considered.\nThe current set of file extensions that opa will consider are:\n\n    .json          # JSON data\n    .yaml or .yml  # YAML data\n    .rego          # Rego file\n\nNon-bundle data file and directory paths can be prefixed with the desired\ndestination in the data document with the following syntax:\n\n    \u003cdotted-path\u003e:\u003cfile-path\u003e\n\nTo set a data file as the input document in the interactive shell use the\n\"repl.input\" path prefix with the input file:\n\n    repl.input:\u003cfile-path\u003e\n\nExample:\n\n    $ opa repl repl.input:input.json\n\nWhich will load the \"input.json\" file at path \"data.repl.input\".\n\nUse the \"help input\" command in the interactive shell to see more options.\n\n\nFile paths can be specified as URLs to resolve ambiguity in paths containing colons:\n\n    $ opa repl file:///c:/path/to/data.json\n\nOn Windows, a path beginning with a drive letter is read as a path rather than a\ndestination, so \"C:\\path\\to\\data.json\" loads at the root of the data document. A\nsingle-character destination must therefore be followed by a qualified path:\n\n    $ opa repl c:C:\\path\\to\\data.json\n\nWhich will load the \"data.json\" file at path \"data.c\".\n\nURL paths to remote public bundles (http or https) will be parsed as shorthand\nconfiguration equivalent of using repeated --set flags to accomplish the same:\n\n\t$ opa repl https://example.com/bundles/bundle.tar.gz\n\nThe above shorthand command is identical to:\n\n    $ opa repl --set \"services.cli1.url=https://example.com\" \\\n                 --set \"bundles.cli1.service=cli1\" \\\n                 --set \"bundles.cli1.resource=/bundles/bundle.tar.gz\" \\\n                 --set \"bundles.cli1.persist=true\"\n\nThe 'repl' command can also verify the signature of a signed bundle.\nA signed bundle is a normal opa bundle that includes a file\nnamed \".signatures.json\". For more information on signed bundles\nsee https://www.openpolicyagent.org/docs/latest/management-bundles/#signing.\n\nThe key to verify the signature of signed bundle can be provided\nusing the --verification-key flag. For example, for RSA family of algorithms,\nthe command expects a PEM file containing the public key.\nFor HMAC family of algorithms (eg. HS256), the secret can be provided\nusing the --verification-key flag.\n\nThe --verification-key-id flag can be used to optionally specify a name for the\nkey provided using the --verification-key flag.\n\nThe --signing-alg flag can be used to specify the signing algorithm.\nThe 'repl' command uses RS256 (by default) as the signing algorithm.\n\nThe --scope flag can be used to specify the scope to use for\nbundle signature verification.\n\nExample:\n\n    $ opa repl --verification-key secret --signing-alg HS256 --bundle bundle.tar.gz\n\nThe 'repl' command will read the bundle \"bundle.tar.gz\", check the\n\".signatures.json\" file and perform verification using the provided key.\nAn error will be generated if \"bundle.tar.gz\" does not contain a \".signatures.json\" file.\nFor more information on the bundle verification process see\nhttps://www.openpolicyagent.org/docs/latest/management-bundles/#signature-verification.\n\nThe 'repl' command can ONLY be used with the --bundle flag to verify signatures\nfor existing bundle files or directories following the bundle structure.\n\nTo skip bundle verification, use the --skip-verify flag.\n\nThe --watch flag can be used to monitor policy and data file-system changes. When a change is detected, the updated policy\nand data is reloaded into OPA. Watching individual files (rather than directories) is generally not recommended as some\nupdates might cause them to be dropped by OPA.\n\nThe --v0-compatible flag can be used to opt-in to OPA features and behaviors that were the default in OPA v0.x.\nBehaviors enabled by this flag include:\n- expecting v0 Rego syntax in policy modules instead of the default v1 Rego syntax.\n\n",
+    "parent_flags": null,
+    "short": "Start opa in interactive mode (experimental)",
+    "use": "repl",
+    "useline": "opa repl [flags]"
+  },
+  {
+    "children": [],
+    "example": "",
+    "flags": [
+      {
         "default": "[localhost:8181]",
         "description": "set listening address of the server (e.g., [ip]:\u003cport\u003e for TCP, unix://\u003cpath\u003e for UNIX domain socket)",
         "name": "--addr",
@@ -1108,6 +1415,13 @@
         "name": "--bundle",
         "shorthand": "-b",
         "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
       },
       {
         "default": "",
@@ -1152,7 +1466,7 @@
         "type": "bool"
       },
       {
-        "default": "/Users/charlieegan3/.opa_history",
+        "default": "/home/runner/.opa_history",
         "description": "set path of history file",
         "name": "--history",
         "shorthand": "-H",
@@ -1177,6 +1491,13 @@
         "description": "set log level",
         "name": "--log-level",
         "shorthand": "-l",
+        "type": "{debug,info,error}"
+      },
+      {
+        "default": "info",
+        "description": "set log level for HTTP request/response access logs",
+        "name": "--log-level-request",
+        "shorthand": "",
         "type": "{debug,info,error}"
       },
       {
@@ -1367,14 +1688,362 @@
         "name": "--watch",
         "shorthand": "-w",
         "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "watch the configuration file for changes and restart to apply them",
+        "name": "--watch-config",
+        "shorthand": "",
+        "type": "bool"
       }
     ],
     "id": "run",
-    "long": "Start an instance of opa.\n\nTo run the interactive shell:\n\n    $ opa run\n\nTo run the server:\n\n    $ opa run -s\n\nThe 'run' command starts an instance of the opa runtime. The opa runtime can be\nstarted as an interactive shell or a server.\n\nWhen the runtime is started as a shell, users can define rules and evaluate\nexpressions interactively. When the runtime is started as a server, opa exposes\nan HTTP API for managing policies, reading and writing data, and executing\nqueries.\n\nThe runtime can be initialized with one or more files that contain policies or\ndata. If the '--bundle' option is specified the paths will be treated as policy\nbundles and loaded following standard bundle conventions. The path can be a\ncompressed archive file or a directory which will be treated as a bundle.\nWithout the '--bundle' flag opa will recursively load ALL rego, JSON, and YAML\nfiles.\n\nWhen loading from directories, only files with known extensions are considered.\nThe current set of file extensions that opa will consider are:\n\n    .json          # JSON data\n    .yaml or .yml  # YAML data\n    .rego          # Rego file\n\nNon-bundle data file and directory paths can be prefixed with the desired\ndestination in the data document with the following syntax:\n\n    \u003cdotted-path\u003e:\u003cfile-path\u003e\n\nTo set a data file as the input document in the interactive shell use the\n\"repl.input\" path prefix with the input file:\n\n    repl.input:\u003cfile-path\u003e\n\nExample:\n\n    $ opa run repl.input:input.json\n\nWhich will load the \"input.json\" file at path \"data.repl.input\".\n\nUse the \"help input\" command in the interactive shell to see more options.\n\n\nFile paths can be specified as URLs to resolve ambiguity in paths containing colons:\n\n    $ opa run file:///c:/path/to/data.json\n\nOn Windows, a path beginning with a drive letter is read as a path rather than a\ndestination, so \"C:\\path\\to\\data.json\" loads at the root of the data document. A\nsingle-character destination must therefore be followed by a qualified path:\n\n    $ opa run c:C:\\path\\to\\data.json\n\nWhich will load the \"data.json\" file at path \"data.c\".\n\nURL paths to remote public bundles (http or https) will be parsed as shorthand\nconfiguration equivalent of using repeated --set flags to accomplish the same:\n\n\t$ opa run -s https://example.com/bundles/bundle.tar.gz\n\nThe above shorthand command is identical to:\n\n    $ opa run -s --set \"services.cli1.url=https://example.com\" \\\n                 --set \"bundles.cli1.service=cli1\" \\\n                 --set \"bundles.cli1.resource=/bundles/bundle.tar.gz\" \\\n                 --set \"bundles.cli1.persist=true\"\n\nThe 'run' command can also verify the signature of a signed bundle.\nA signed bundle is a normal opa bundle that includes a file\nnamed \".signatures.json\". For more information on signed bundles\nsee https://www.openpolicyagent.org/docs/latest/management-bundles/#signing.\n\nThe key to verify the signature of signed bundle can be provided\nusing the --verification-key flag. For example, for RSA family of algorithms,\nthe command expects a PEM file containing the public key.\nFor HMAC family of algorithms (eg. HS256), the secret can be provided\nusing the --verification-key flag.\n\nThe --verification-key-id flag can be used to optionally specify a name for the\nkey provided using the --verification-key flag.\n\nThe --signing-alg flag can be used to specify the signing algorithm.\nThe 'run' command uses RS256 (by default) as the signing algorithm.\n\nThe --scope flag can be used to specify the scope to use for\nbundle signature verification.\n\nExample:\n\n    $ opa run --verification-key secret --signing-alg HS256 --bundle bundle.tar.gz\n\nThe 'run' command will read the bundle \"bundle.tar.gz\", check the\n\".signatures.json\" file and perform verification using the provided key.\nAn error will be generated if \"bundle.tar.gz\" does not contain a \".signatures.json\" file.\nFor more information on the bundle verification process see\nhttps://www.openpolicyagent.org/docs/latest/management-bundles/#signature-verification.\n\nThe 'run' command can ONLY be used with the --bundle flag to verify signatures\nfor existing bundle files or directories following the bundle structure.\n\nTo skip bundle verification, use the --skip-verify flag.\n\nThe --watch flag can be used to monitor policy and data file-system changes. When a change is detected, the updated policy\nand data is reloaded into OPA. Watching individual files (rather than directories) is generally not recommended as some\nupdates might cause them to be dropped by OPA.\n\nOPA will automatically perform type checking based on a schema inferred from known input documents and report any errors\nresulting from the schema check. Currently this check is performed on OPA's Authorization Policy Input document and will\nbe expanded in the future. To disable this, use the --skip-known-schema-check flag.\n\nThe --v0-compatible flag can be used to opt-in to OPA features and behaviors that were the default in OPA v0.x.\nBehaviors enabled by this flag include:\n- setting OPA's listening address to \":8181\" by default, corresponding to listening on every network interface.\n- expecting v0 Rego syntax in policy modules instead of the default v1 Rego syntax.\n\nThe --tls-cipher-suites flag can be used to specify the list of enabled TLS 1.0–1.2 cipher suites. Note that TLS 1.3\ncipher suites are not configurable. Following are the supported TLS 1.0 - 1.2 cipher suites (IANA):\nTLS_RSA_WITH_RC4_128_SHA, TLS_RSA_WITH_3DES_EDE_CBC_SHA, TLS_RSA_WITH_AES_128_CBC_SHA, TLS_RSA_WITH_AES_256_CBC_SHA,\nTLS_RSA_WITH_AES_128_CBC_SHA256, TLS_RSA_WITH_AES_128_GCM_SHA256, TLS_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_RC4_128_SHA,\nTLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA, TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA, TLS_ECDHE_RSA_WITH_RC4_128_SHA, TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,\nTLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA, TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256, TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,\nTLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,\nTLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256\n\nSee https://godoc.org/crypto/tls#pkg-constants for more information.\n",
+    "long": "Start an instance of opa.\n\nTo run the interactive shell:\n\n    $ opa run\n\nTo run the server:\n\n    $ opa run -s\n\nThe 'run' command starts an instance of the opa runtime. The opa runtime can be\nstarted as an interactive shell or a server.\n\nWhen the runtime is started as a shell, users can define rules and evaluate\nexpressions interactively. When the runtime is started as a server, opa exposes\nan HTTP API for managing policies, reading and writing data, and executing\nqueries.\n\nThe 'serve' and 'repl' commands start the server and the interactive shell on\ntheir own, with only the flags that apply to each. 'serve' also turns off\nfeatures with security implications unless they are enabled with a flag.\n\nThe runtime can be initialized with one or more files that contain policies or\ndata. If the '--bundle' option is specified the paths will be treated as policy\nbundles and loaded following standard bundle conventions. The path can be a\ncompressed archive file or a directory which will be treated as a bundle.\nWithout the '--bundle' flag opa will recursively load ALL rego, JSON, and YAML\nfiles.\n\nWhen loading from directories, only files with known extensions are considered.\nThe current set of file extensions that opa will consider are:\n\n    .json          # JSON data\n    .yaml or .yml  # YAML data\n    .rego          # Rego file\n\nNon-bundle data file and directory paths can be prefixed with the desired\ndestination in the data document with the following syntax:\n\n    \u003cdotted-path\u003e:\u003cfile-path\u003e\n\nTo set a data file as the input document in the interactive shell use the\n\"repl.input\" path prefix with the input file:\n\n    repl.input:\u003cfile-path\u003e\n\nExample:\n\n    $ opa run repl.input:input.json\n\nWhich will load the \"input.json\" file at path \"data.repl.input\".\n\nUse the \"help input\" command in the interactive shell to see more options.\n\n\nFile paths can be specified as URLs to resolve ambiguity in paths containing colons:\n\n    $ opa run file:///c:/path/to/data.json\n\nOn Windows, a path beginning with a drive letter is read as a path rather than a\ndestination, so \"C:\\path\\to\\data.json\" loads at the root of the data document. A\nsingle-character destination must therefore be followed by a qualified path:\n\n    $ opa run c:C:\\path\\to\\data.json\n\nWhich will load the \"data.json\" file at path \"data.c\".\n\nURL paths to remote public bundles (http or https) will be parsed as shorthand\nconfiguration equivalent of using repeated --set flags to accomplish the same:\n\n\t$ opa run -s https://example.com/bundles/bundle.tar.gz\n\nThe above shorthand command is identical to:\n\n    $ opa run -s --set \"services.cli1.url=https://example.com\" \\\n                 --set \"bundles.cli1.service=cli1\" \\\n                 --set \"bundles.cli1.resource=/bundles/bundle.tar.gz\" \\\n                 --set \"bundles.cli1.persist=true\"\n\nThe 'run' command can also verify the signature of a signed bundle.\nA signed bundle is a normal opa bundle that includes a file\nnamed \".signatures.json\". For more information on signed bundles\nsee https://www.openpolicyagent.org/docs/latest/management-bundles/#signing.\n\nThe key to verify the signature of signed bundle can be provided\nusing the --verification-key flag. For example, for RSA family of algorithms,\nthe command expects a PEM file containing the public key.\nFor HMAC family of algorithms (eg. HS256), the secret can be provided\nusing the --verification-key flag.\n\nThe --verification-key-id flag can be used to optionally specify a name for the\nkey provided using the --verification-key flag.\n\nThe --signing-alg flag can be used to specify the signing algorithm.\nThe 'run' command uses RS256 (by default) as the signing algorithm.\n\nThe --scope flag can be used to specify the scope to use for\nbundle signature verification.\n\nExample:\n\n    $ opa run --verification-key secret --signing-alg HS256 --bundle bundle.tar.gz\n\nThe 'run' command will read the bundle \"bundle.tar.gz\", check the\n\".signatures.json\" file and perform verification using the provided key.\nAn error will be generated if \"bundle.tar.gz\" does not contain a \".signatures.json\" file.\nFor more information on the bundle verification process see\nhttps://www.openpolicyagent.org/docs/latest/management-bundles/#signature-verification.\n\nThe 'run' command can ONLY be used with the --bundle flag to verify signatures\nfor existing bundle files or directories following the bundle structure.\n\nTo skip bundle verification, use the --skip-verify flag.\n\nThe --watch flag can be used to monitor policy and data file-system changes. When a change is detected, the updated policy\nand data is reloaded into OPA. Watching individual files (rather than directories) is generally not recommended as some\nupdates might cause them to be dropped by OPA.\n\nThe --watch-config flag watches the file given by --config-file and, when it changes, restarts the server under the\nnew configuration without the process exiting. In-flight requests are drained and bundles are downloaded again unless\n\"persistence_directory\" is set. An invalid configuration is reported and the running one keeps serving. Changes to\n\"server.metrics\" and \"server.logger_plugin\" still need a process restart, and the file is not watched when discovery\nis enabled. Only supported with --server.\n\nOPA will automatically perform type checking based on a schema inferred from known input documents and report any errors\nresulting from the schema check. Currently this check is performed on OPA's Authorization Policy Input document and will\nbe expanded in the future. To disable this, use the --skip-known-schema-check flag.\n\nThe --v0-compatible flag can be used to opt-in to OPA features and behaviors that were the default in OPA v0.x.\nBehaviors enabled by this flag include:\n- setting OPA's listening address to \":8181\" by default, corresponding to listening on every network interface.\n- expecting v0 Rego syntax in policy modules instead of the default v1 Rego syntax.\n\nThe --tls-cipher-suites flag can be used to specify the list of enabled TLS 1.0–1.2 cipher suites. Note that TLS 1.3\ncipher suites are not configurable. Following are the supported TLS 1.0 - 1.2 cipher suites (IANA):\nTLS_RSA_WITH_RC4_128_SHA, TLS_RSA_WITH_3DES_EDE_CBC_SHA, TLS_RSA_WITH_AES_128_CBC_SHA, TLS_RSA_WITH_AES_256_CBC_SHA,\nTLS_RSA_WITH_AES_128_CBC_SHA256, TLS_RSA_WITH_AES_128_GCM_SHA256, TLS_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_RC4_128_SHA,\nTLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA, TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA, TLS_ECDHE_RSA_WITH_RC4_128_SHA, TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,\nTLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA, TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256, TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,\nTLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,\nTLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256\n\nSee https://godoc.org/crypto/tls#pkg-constants for more information.\n",
     "parent_flags": null,
     "short": "Start opa in interactive or server mode",
     "use": "run",
     "useline": "opa run [flags]"
+  },
+  {
+    "children": [],
+    "example": "",
+    "flags": [
+      {
+        "default": "[localhost:8181]",
+        "description": "set listening address of the server (e.g., [ip]:\u003cport\u003e for TCP, unix://\u003cpath\u003e for UNIX domain socket)",
+        "name": "--addr",
+        "shorthand": "-a",
+        "type": "stringSlice"
+      },
+      {
+        "default": "off",
+        "description": "set authentication scheme",
+        "name": "--authentication",
+        "shorthand": "",
+        "type": "{token,tls,off}"
+      },
+      {
+        "default": "off",
+        "description": "set authorization scheme",
+        "name": "--authorization",
+        "shorthand": "",
+        "type": "{basic,off}"
+      },
+      {
+        "default": "false",
+        "description": "load paths as bundle files or root directories",
+        "name": "--bundle",
+        "shorthand": "-b",
+        "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
+        "description": "set path of configuration file",
+        "name": "--config-file",
+        "shorthand": "-c",
+        "type": "string"
+      },
+      {
+        "default": "[]",
+        "description": "set read-only diagnostic listening address of the server for /health and /metric APIs (e.g., [ip]:\u003cport\u003e for TCP, unix://\u003cpath\u003e for UNIX domain socket)",
+        "name": "--diagnostic-addr",
+        "shorthand": "",
+        "type": "stringSlice"
+      },
+      {
+        "default": "false",
+        "description": "enable the Config API (/v1/config)",
+        "name": "--enable-config-api",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enable writes (PUT, PATCH and DELETE) through the Data API (/v1/data)",
+        "name": "--enable-data-write-api",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enable the explain, instrument, metrics and provenance query parameters",
+        "name": "--enable-debug-params",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enable partial evaluation of ad-hoc queries through POST /v1/compile",
+        "name": "--enable-partial-eval-api",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enable the Policy API (/v1/policies)",
+        "name": "--enable-policy-api",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enable ad-hoc queries through the Query API (/v1/query)",
+        "name": "--enable-query-api",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enable the Status API (/v1/status)",
+        "name": "--enable-status-api",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enable the version check against GitHub releases (see: https://www.openpolicyagent.org/docs/privacy)",
+        "name": "--enable-version-check",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "[]",
+        "description": "set file names to exclude during bundle verification",
+        "name": "--exclude-files-verify",
+        "shorthand": "",
+        "type": "stringSlice"
+      },
+      {
+        "default": "false",
+        "description": "enable H2C for HTTP listeners",
+        "name": "--h2c",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "[]",
+        "description": "set file and directory names to ignore during loading (e.g., '.*' excludes hidden files)",
+        "name": "--ignore",
+        "shorthand": "",
+        "type": "stringSlice"
+      },
+      {
+        "default": "json",
+        "description": "set log format",
+        "name": "--log-format",
+        "shorthand": "",
+        "type": "{text,json,json-pretty}"
+      },
+      {
+        "default": "info",
+        "description": "set log level",
+        "name": "--log-level",
+        "shorthand": "-l",
+        "type": "{debug,info,error}"
+      },
+      {
+        "default": "info",
+        "description": "set log level for HTTP request/response access logs",
+        "name": "--log-level-request",
+        "shorthand": "",
+        "type": "{debug,info,error}"
+      },
+      {
+        "default": "",
+        "description": "set log timestamp format (OPA_LOG_TIMESTAMP_FORMAT environment variable)",
+        "name": "--log-timestamp-format",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "10",
+        "description": "set the number of errors to allow before compilation fails early",
+        "name": "--max-errors",
+        "shorthand": "-m",
+        "type": "int"
+      },
+      {
+        "default": "1.2",
+        "description": "set minimum TLS version to be used by opa's server",
+        "name": "--min-tls-version",
+        "shorthand": "",
+        "type": "{1.0,1.1,1.2,1.3}"
+      },
+      {
+        "default": "false",
+        "description": "optimize default in-memory store for read speed. Has possible negative impact on memory footprint and write speed. See https://www.openpolicyagent.org/docs/latest/policy-performance/#storage-optimization for more details.",
+        "name": "--optimize-store-for-read-speed",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "enables pprof endpoints",
+        "name": "--pprof",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "0",
+        "description": "wait (in seconds) for configured plugins before starting server (value \u003c= 0 disables ready check)",
+        "name": "--ready-timeout",
+        "shorthand": "",
+        "type": "int"
+      },
+      {
+        "default": "",
+        "description": "scope to use for bundle signature verification",
+        "name": "--scope",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "[]",
+        "description": "override config values on the command line (use commas to specify multiple values)",
+        "name": "--set",
+        "shorthand": "",
+        "type": "stringArray"
+      },
+      {
+        "default": "[]",
+        "description": "override config values with files on the command line (use commas to specify multiple values)",
+        "name": "--set-file",
+        "shorthand": "",
+        "type": "stringArray"
+      },
+      {
+        "default": "10",
+        "description": "set the time (in seconds) that the server will wait to gracefully shut down",
+        "name": "--shutdown-grace-period",
+        "shorthand": "",
+        "type": "int"
+      },
+      {
+        "default": "0",
+        "description": "set the time (in seconds) that the server will wait before initiating shutdown",
+        "name": "--shutdown-wait-period",
+        "shorthand": "",
+        "type": "int"
+      },
+      {
+        "default": "RS256",
+        "description": "name of the signing algorithm",
+        "name": "--signing-alg",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "false",
+        "description": "disables type checking on known input schemas",
+        "name": "--skip-known-schema-check",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "disables bundle signature verification",
+        "name": "--skip-verify",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "set path of TLS CA cert file",
+        "name": "--tls-ca-cert-file",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
+        "description": "set path of TLS certificate file",
+        "name": "--tls-cert-file",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "0s",
+        "description": "set certificate refresh period",
+        "name": "--tls-cert-refresh-period",
+        "shorthand": "",
+        "type": "duration"
+      },
+      {
+        "default": "[]",
+        "description": "set list of enabled TLS 1.0–1.2 cipher suites (IANA)",
+        "name": "--tls-cipher-suites",
+        "shorthand": "",
+        "type": "stringSlice"
+      },
+      {
+        "default": "",
+        "description": "set path of TLS private key file",
+        "name": "--tls-private-key-file",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "755",
+        "description": "specify the permissions for the Unix domain socket if used to listen for incoming connections",
+        "name": "--unix-socket-perm",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "false",
+        "description": "opt-in to OPA features and behaviors prior to the OPA v1.0 release",
+        "name": "--v0-compatible",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "opt-in to OPA features and behaviors that are enabled by default in OPA v1.0",
+        "name": "--v1-compatible",
+        "shorthand": "",
+        "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA and ECDSA)",
+        "name": "--verification-key",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "default",
+        "description": "name assigned to the verification key used for bundle verification",
+        "name": "--verification-key-id",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "false",
+        "description": "watch command line files for changes",
+        "name": "--watch",
+        "shorthand": "-w",
+        "type": "bool"
+      },
+      {
+        "default": "false",
+        "description": "watch the configuration file for changes and restart to apply them",
+        "name": "--watch-config",
+        "shorthand": "",
+        "type": "bool"
+      }
+    ],
+    "id": "serve",
+    "long": "Start an instance of opa as a server.\n\n    $ opa serve\n\nThis command is experimental: its flags and defaults may change in a future\nrelease. 'opa run --server' is the stable alternative.\n\nThe 'serve' command starts the opa runtime as a server that exposes an HTTP\nAPI for policy decisions. Unlike 'opa run --server', it turns off\nfeatures with security implications unless they are enabled with a flag:\n\n    --enable-policy-api        the Policy API (/v1/policies)\n    --enable-data-write-api    writes (PUT, PATCH and DELETE) through the Data API\n    --enable-query-api         ad-hoc queries through the Query API (/v1/query)\n    --enable-partial-eval-api  partial evaluation of ad-hoc queries through POST /v1/compile\n    --enable-config-api        the Config API (/v1/config)\n    --enable-status-api        the Status API (/v1/status)\n    --enable-debug-params      the explain, instrument, metrics and provenance query parameters\n    --enable-version-check     the version check against GitHub releases\n\nThese features can only be enabled on the command line, so a configuration file or\na discovery bundle cannot turn them on. The /metrics endpoint is only served on the\n--diagnostic-addr listeners, the page with version and build information on GET /\nis turned off, and --v0-compatible does not change the default listening address.\n\nThe runtime can be initialized with one or more files that contain policies or\ndata. If the '--bundle' option is specified the paths will be treated as policy\nbundles and loaded following standard bundle conventions. The path can be a\ncompressed archive file or a directory which will be treated as a bundle.\nWithout the '--bundle' flag opa will recursively load ALL rego, JSON, and YAML\nfiles.\n\nWhen loading from directories, only files with known extensions are considered.\nThe current set of file extensions that opa will consider are:\n\n    .json          # JSON data\n    .yaml or .yml  # YAML data\n    .rego          # Rego file\n\nNon-bundle data file and directory paths can be prefixed with the desired\ndestination in the data document with the following syntax:\n\n    \u003cdotted-path\u003e:\u003cfile-path\u003e\n\nFile paths can be specified as URLs to resolve ambiguity in paths containing colons:\n\n    $ opa serve file:///c:/path/to/data.json\n\nOn Windows, a path beginning with a drive letter is read as a path rather than a\ndestination, so \"C:\\path\\to\\data.json\" loads at the root of the data document. A\nsingle-character destination must therefore be followed by a qualified path:\n\n    $ opa serve c:C:\\path\\to\\data.json\n\nWhich will load the \"data.json\" file at path \"data.c\".\n\nURL paths to remote public bundles (http or https) will be parsed as shorthand\nconfiguration equivalent of using repeated --set flags to accomplish the same:\n\n\t$ opa serve https://example.com/bundles/bundle.tar.gz\n\nThe above shorthand command is identical to:\n\n    $ opa serve --set \"services.cli1.url=https://example.com\" \\\n                 --set \"bundles.cli1.service=cli1\" \\\n                 --set \"bundles.cli1.resource=/bundles/bundle.tar.gz\" \\\n                 --set \"bundles.cli1.persist=true\"\n\nThe 'serve' command can also verify the signature of a signed bundle.\nA signed bundle is a normal opa bundle that includes a file\nnamed \".signatures.json\". For more information on signed bundles\nsee https://www.openpolicyagent.org/docs/latest/management-bundles/#signing.\n\nThe key to verify the signature of signed bundle can be provided\nusing the --verification-key flag. For example, for RSA family of algorithms,\nthe command expects a PEM file containing the public key.\nFor HMAC family of algorithms (eg. HS256), the secret can be provided\nusing the --verification-key flag.\n\nThe --verification-key-id flag can be used to optionally specify a name for the\nkey provided using the --verification-key flag.\n\nThe --signing-alg flag can be used to specify the signing algorithm.\nThe 'serve' command uses RS256 (by default) as the signing algorithm.\n\nThe --scope flag can be used to specify the scope to use for\nbundle signature verification.\n\nExample:\n\n    $ opa serve --verification-key secret --signing-alg HS256 --bundle bundle.tar.gz\n\nThe 'serve' command will read the bundle \"bundle.tar.gz\", check the\n\".signatures.json\" file and perform verification using the provided key.\nAn error will be generated if \"bundle.tar.gz\" does not contain a \".signatures.json\" file.\nFor more information on the bundle verification process see\nhttps://www.openpolicyagent.org/docs/latest/management-bundles/#signature-verification.\n\nThe 'serve' command can ONLY be used with the --bundle flag to verify signatures\nfor existing bundle files or directories following the bundle structure.\n\nTo skip bundle verification, use the --skip-verify flag.\n\nThe --watch flag can be used to monitor policy and data file-system changes. When a change is detected, the updated policy\nand data is reloaded into OPA. Watching individual files (rather than directories) is generally not recommended as some\nupdates might cause them to be dropped by OPA.\n\nThe --watch-config flag watches the file given by --config-file and, when it changes, restarts the server under the\nnew configuration without the process exiting. In-flight requests are drained and bundles are downloaded again unless\n\"persistence_directory\" is set. An invalid configuration is reported and the running one keeps serving. Changes to\n\"server.metrics\" and \"server.logger_plugin\" still need a process restart, and the file is not watched when discovery\nis enabled.\n\nOPA will automatically perform type checking based on a schema inferred from known input documents and report any errors\nresulting from the schema check. Currently this check is performed on OPA's Authorization Policy Input document and will\nbe expanded in the future. To disable this, use the --skip-known-schema-check flag.\n\nThe --v0-compatible flag can be used to opt-in to OPA features and behaviors that were the default in OPA v0.x.\nBehaviors enabled by this flag include:\n- expecting v0 Rego syntax in policy modules instead of the default v1 Rego syntax.\n\nThe --tls-cipher-suites flag can be used to specify the list of enabled TLS 1.0–1.2 cipher suites. Note that TLS 1.3\ncipher suites are not configurable. Following are the supported TLS 1.0 - 1.2 cipher suites (IANA):\nTLS_RSA_WITH_RC4_128_SHA, TLS_RSA_WITH_3DES_EDE_CBC_SHA, TLS_RSA_WITH_AES_128_CBC_SHA, TLS_RSA_WITH_AES_256_CBC_SHA,\nTLS_RSA_WITH_AES_128_CBC_SHA256, TLS_RSA_WITH_AES_128_GCM_SHA256, TLS_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_RC4_128_SHA,\nTLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA, TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA, TLS_ECDHE_RSA_WITH_RC4_128_SHA, TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA,\nTLS_ECDHE_RSA_WITH_AES_128_CBC_SHA, TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA, TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256, TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256,\nTLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,\nTLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256, TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256\n\nSee https://godoc.org/crypto/tls#pkg-constants for more information.\n",
+    "parent_flags": null,
+    "short": "Start opa as a locked-down server (experimental)",
+    "use": "serve",
+    "useline": "opa serve [flags]"
   },
   {
     "children": [],
@@ -1424,7 +2093,7 @@
       }
     ],
     "id": "sign",
-    "long": "Generate an opa bundle signature.\n\nThe 'sign' command generates a digital signature for policy bundles. It generates a\n\".signatures.json\" file that dictates which files should be included in the bundle,\nwhat their SHA hashes are, and is cryptographically secure.\n\nThe signatures file is a JSON file with an array containing a single JSON Web Token (JWT)\nthat encapsulates the signature for the bundle.\n\nThe --signing-alg flag can be used to specify the algorithm to sign the token. The 'sign'\ncommand uses RS256 (by default) as the signing algorithm.\nSee https://www.openpolicyagent.org/docs/latest/configuration/#keys\nfor a list of supported signing algorithms.\n\nThe key to be used for signing the JWT MUST be provided using the --signing-key flag.\nFor example, for RSA family of algorithms, the command expects a PEM file containing\nthe private key.\nFor HMAC family of algorithms (e.g. HS256), the secret can be provided using\nthe --signing-key flag.\n\nopa 'sign' can ONLY be used with the --bundle flag to load paths that refer to\nexisting bundle files or directories following the bundle structure.\n\n\t$ opa sign --signing-key /path/to/private_key.pem --bundle foo\n\nWhere foo has the following structure:\n\n\tfoo/\n\t  |\n\t  +-- bar/\n\t  |     |\n\t  |     +-- data.json\n\t  |\n\t  +-- policy.rego\n\t  |\n\t  +-- .manifest\n\nThis will create a \".signatures.json\" file in the current directory.\nThe --output-file-path flag can be used to specify a different location for\nthe \".signatures.json\" file.\n\nThe content of the \".signatures.json\" file is shown below:\n\n\t{\n\t  \"signatures\": [\n\t\t\"eyJhbGciOiJSUzI1NiJ9.eyJmaWxlcyI6W3sibmFtZSI6Ii5tYW5pZmVzdCIsImhhc2giOiIxODc0NWRlNzJjMDFlODBjZDlmNTIwZjQxOGMwMDlhYzRkMmMzZDAyYjE3YTUwZTJkMDQyMTU4YmMzNTJhMzJkIiwiYWxnb3JpdGhtIjoiU0hBLTI1NiJ9LHsibmFtZSI6ImJhci9kYXRhLmpzb24iLCJoYXNoIjoiOTNhMjM5NzFhOTE0ZTVlYWNiZjBhOGQyNTE1NGNkYTMwOWMzYzFjNzJmYmI5OTE0ZDQ3YzYwZjNjYjY4MTU4OCIsImFsZ29yaXRobSI6IlNIQS0yNTYifSx7Im5hbWUiOiJwb2xpY3kucmVnbyIsImhhc2giOiJkMGYyNDJhYWUzNGRiNTRlZjU2NmJlYTRkNDVmY2YxOTcwMGM1ZDhmODdhOWRiOTMyZGZhZDZkMWYwZjI5MWFjIiwiYWxnb3JpdGhtIjoiU0hBLTI1NiJ9XX0.lNsmRqrmT1JI4Z_zpY6IzHRZQAU306PyOjZ6osquixPuTtdSBxgbsdKDcp7Civw3B77BgygVsvx4k3fYr8XCDKChm0uYKScrpFr9_yS6g5mVTQws3KZncZXCQHdupRFoqMS8vXAVgJr52C83AinYWABwH2RYq_B0ZPf_GDzaMgzpep9RlDNecGs57_4zlyxmP2ESU8kjfX8jAA6rYFKeGXJHMD-j4SassoYIzYRv9YkHx8F8Y2ae5Kd5M24Ql0kkvqc_4eO_T9s4nbQ4q5qGHGE-91ND1KVn2avcUyVVPc0-XCR7EH8HnHgCl0v1c7gX1RL7ET7NJbPzfmzQAzk0ZW0dEHI4KZnXSpqy8m-3zAc8kIARm2QwoNEWpy3MWiooPeZVSa9d5iw1aLrbyumfjBP0vCQEPes-Aa6PrARwd5jR9SacO5By0-4emzskvJYRZqbfJ9tXSXDMcAFOAm6kqRPJaj8AO4CyajTC_Lt32_0OLeXqYgNpt3HDqLqGjrb-8fVeQc-hKh0aES8XehQqXj4jMwfsTyj5alsXZm08LwzcFlfQZ7s1kUtmr0_BBNJYcdZUdlu6Qio3LFSRYXNuu6edAO1VH5GKqZISvE1uvDZb2E0Z-rtH-oPp1iSpfvsX47jKJ42LVpI6OahEBri44dzHOIwwm3CIuV8gFzOwR0k\"\n\t  ]\n\t}\n\nAnd the decoded JWT payload has the following form:\n\n\t{\n\t  \"files\": [\n\t\t{\n\t\t  \"name\": \".manifest\",\n\t\t  \"hash\": \"18745de72c01e80cd9f520f418c009ac4d2c3d02b17a50e2d042158bc352a32d\",\n\t\t  \"algorithm\": \"SHA-256\"\n\t\t},\n\t\t{\n\t\t  \"name\": \"policy.rego\",\n\t\t  \"hash\": \"d0f242aae34db54ef566bea4d45fcf19700c5d8f87a9db932dfad6d1f0f291ac\",\n\t\t  \"algorithm\": \"SHA-256\"\n\t\t},\n\t\t{\n\t\t  \"name\": \"bar/data.json\",\n\t\t  \"hash\": \"93a23971a914e5eacbf0a8d25154cda309c3c1c72fbb9914d47c60f3cb681588\",\n\t\t  \"algorithm\": \"SHA-256\"\n\t\t}\n\t  ]\n\t}\n\nThe \"files\" field is generated from the files under the directory path(s)\nprovided to the 'sign' command. During bundle signature verification, opa will check\neach file name (ex. \"foo/bar/data.json\") in the \"files\" field\nexists in the actual bundle. The file content is hashed using SHA256.\n\nTo include additional claims in the payload use the --claims-file flag to provide\na JSON file containing optional claims.\n\nFor more information on the format of the \".signatures.json\" file see\nhttps://www.openpolicyagent.org/docs/latest/management-bundles/#signature-format.\n",
+    "long": "Generate an opa bundle signature.\n\nThe 'sign' command generates a digital signature for policy bundles. It generates a\n\".signatures.json\" file that dictates which files should be included in the bundle,\nwhat their SHA hashes are, and is cryptographically secure.\n\nThe signatures file is a JSON file with an array containing a single JSON Web Token (JWT)\nthat encapsulates the signature for the bundle.\n\nThe --signing-alg flag can be used to specify the algorithm to sign the token. The 'sign'\ncommand uses RS256 (by default) as the signing algorithm.\nSee https://www.openpolicyagent.org/docs/latest/configuration/#keys\nfor a list of supported signing algorithms.\n\nThe key to be used for signing the JWT MUST be provided using the --signing-key flag.\nFor example, for RSA family of algorithms, the command expects a PEM file containing\nthe private key.\nFor HMAC family of algorithms (e.g. HS256), the secret can be provided using\nthe --signing-key flag.\n\nopa 'sign' can ONLY be used with the --bundle flag to load paths that refer to\nexisting bundle files or directories following the bundle structure.\n\n\t$ opa sign --signing-key /path/to/private_key.pem --bundle foo\n\nWhere foo has the following structure:\n\n\tfoo/\n\t  |\n\t  +-- bar/\n\t  |     |\n\t  |     +-- data.json\n\t  |\n\t  +-- policy.rego\n\t  |\n\t  +-- .manifest\n\nThis will create a \".signatures.json\" file in the current directory.\nThe --output-file-path flag can be used to specify a different location for\nthe \".signatures.json\" file.\n\nThe content of the \".signatures.json\" file is shown below:\n\n\t{\n\t  \"signatures\": [\n\t\t\"eyJhbGciOiJSUzI1NiJ9.eyJmaWxlcyI6W3sibmFtZSI6Ii5tYW5pZmVzdCIsImhhc2giOiIxODc0NWRlNzJjMDFlODBjZDlmNTIwZjQxOGMwMDlhYzRkMmMzZDAyYjE3YTUwZTJkMDQyMTU4YmMzNTJhMzJkIiwiYWxnb3JpdGhtIjoiU0hBLTI1NiJ9LHsibmFtZSI6ImJhci9kYXRhLmpzb24iLCJoYXNoIjoiOTNhMjM5NzFhOTE0ZTVlYWNiZjBhOGQyNTE1NGNkYTMwOWMzYzFjNzJmYmI5OTE0ZDQ3YzYwZjNjYjY4MTU4OCIsImFsZ29yaXRobSI6IlNIQS0yNTYifSx7Im5hbWUiOiJwb2xpY3kucmVnbyIsImhhc2giOiJkMGYyNDJhYWUzNGRiNTRlZjU2NmJlYTRkNDVmY2YxOTcwMGM1ZDhmODdhOWRiOTMyZGZhZDZkMWYwZjI5MWFjIiwiYWxnb3JpdGhtIjoiU0hBLTI1NiJ9XX0.lNsmRqrmT1JI4Z_zpY6IzHRZQAU306PyOjZ6osquixPuTtdSBxgbsdKDcp7Civw3B77BgygVsvx4k3fYr8XCDKChm0uYKScrpFr9_yS6g5mVTQws3KZncZXCQHdupRFoqMS8vXAVgJr52C83AinYWABwH2RYq_B0ZPf_GDzaMgzpep9RlDNecGs57_4zlyxmP2ESU8kjfX8jAA6rYFKeGXJHMD-j4SassoYIzYRv9YkHx8F8Y2ae5Kd5M24Ql0kkvqc_4eO_T9s4nbQ4q5qGHGE-91ND1KVn2avcUyVVPc0-XCR7EH8HnHgCl0v1c7gX1RL7ET7NJbPzfmzQAzk0ZW0dEHI4KZnXSpqy8m-3zAc8kIARm2QwoNEWpy3MWiooPeZVSa9d5iw1aLrbyumfjBP0vCQEPes-Aa6PrARwd5jR9SacO5By0-4emzskvJYRZqbfJ9tXSXDMcAFOAm6kqRPJaj8AO4CyajTC_Lt32_0OLeXqYgNpt3HDqLqGjrb-8fVeQc-hKh0aES8XehQqXj4jMwfsTyj5alsXZm08LwzcFlfQZ7s1kUtmr0_BBNJYcdZUdlu6Qio3LFSRYXNuu6edAO1VH5GKqZISvE1uvDZb2E0Z-rtH-oPp1iSpfvsX47jKJ42LVpI6OahEBri44dzHOIwwm3CIuV8gFzOwR0k\"\n\t  ]\n\t}\n\nAnd the decoded JWT payload has the following form:\n\n\t{\n\t  \"files\": [\n\t\t{\n\t\t  \"name\": \".manifest\",\n\t\t  \"hash\": \"18745de72c01e80cd9f520f418c009ac4d2c3d02b17a50e2d042158bc352a32d\",\n\t\t  \"algorithm\": \"SHA-256\"\n\t\t},\n\t\t{\n\t\t  \"name\": \"policy.rego\",\n\t\t  \"hash\": \"d0f242aae34db54ef566bea4d45fcf19700c5d8f87a9db932dfad6d1f0f291ac\",\n\t\t  \"algorithm\": \"SHA-256\"\n\t\t},\n\t\t{\n\t\t  \"name\": \"bar/data.json\",\n\t\t  \"hash\": \"93a23971a914e5eacbf0a8d25154cda309c3c1c72fbb9914d47c60f3cb681588\",\n\t\t  \"algorithm\": \"SHA-256\"\n\t\t}\n\t  ]\n\t}\n\nThe \"files\" field is generated from the files under the bundle root, which is the\ndirectory containing the \".manifest\" file (or the directory provided to the 'sign'\ncommand if there is no manifest). File names are relative to the bundle root.\nDuring bundle signature verification, opa will check each file name\n(ex. \"bar/data.json\") in the \"files\" field exists in the actual bundle. The file\ncontent is hashed using SHA256.\n\nTo include additional claims in the payload use the --claims-file flag to provide\na JSON file containing optional claims.\n\nFor more information on the format of the \".signatures.json\" file see\nhttps://www.openpolicyagent.org/docs/latest/management-bundles/#signature-format.\n",
     "parent_flags": null,
     "short": "Generate an opa bundle signature",
     "use": "sign \u003cpath\u003e [\u003cpath\u003e [...]]",
@@ -1463,6 +2132,13 @@
         "type": "string"
       },
       {
+        "default": "",
+        "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
+        "name": "--compatible",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
         "default": "1",
         "description": "number of times to repeat each test",
         "name": "--count",
@@ -1475,6 +2151,13 @@
         "name": "--coverage",
         "shorthand": "-c",
         "type": "bool"
+      },
+      {
+        "default": "[index_excluded,early_exit]",
+        "description": "supplementary coverage passes that annotate not-covered ranges with a kind (requires --coverage); pass an empty list to disable",
+        "name": "--coverage-runs",
+        "shorthand": "",
+        "type": "stringSlice"
       },
       {
         "default": "false",
@@ -1519,7 +2202,7 @@
         "type": "int"
       },
       {
-        "default": "16",
+        "default": "4",
         "description": "the number of tests that can run in parallel, defaulting to the number of CPUs (explicitly set with 0). Benchmarks are always run sequentially.",
         "name": "--parallel",
         "shorthand": "-p",
@@ -1545,6 +2228,13 @@
         "name": "--sort",
         "shorthand": "",
         "type": "{none,duration}"
+      },
+      {
+        "default": "false",
+        "description": "treat the first built-in function error encountered in a test as fatal and report the test as an error",
+        "name": "--strict-builtin-errors",
+        "shorthand": "",
+        "type": "bool"
       },
       {
         "default": "rego",

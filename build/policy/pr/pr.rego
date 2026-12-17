@@ -18,8 +18,16 @@ deny contains $"PR description has {length} characters. Please shorten it to {ma
 	input.pr.author_association in non_maintainer_associations
 	not _is_dependabot
 
-	length := count(input.pr.body)
+	length := count(_written_description)
 	length > max_description_length
+}
+
+deny contains "Please explain why this change is needed in the PR description." if {
+	input.pr.author_association in non_maintainer_associations
+	not _is_dependabot
+
+	some section in regex.find_all_string_submatch_n(_why_section_pattern, _written_description, 1)
+	trim_space(section[1]) == ""
 }
 
 deny contains "PR titles start with pkg/area/topic, (e.g. ast: Fix a bug)" if {
@@ -30,3 +38,8 @@ deny contains "PR titles start with pkg/area/topic, (e.g. ast: Fix a bug)" if {
 _is_release if regex.match(`^(Release|Prepare|Integrate) `, input.pr.title)
 
 _is_dependabot if input.pr.user.login == "dependabot[bot]"
+
+# The template's guidance comments don't count as written by the author.
+_written_description := regex.replace(input.pr.body, `(?s)<!--.*?-->`, "")
+
+_why_section_pattern := `(?s)#+ *Why the changes in this PR are needed\?(.*?)(?:\n#+ |$)`

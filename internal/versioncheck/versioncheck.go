@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -75,6 +76,25 @@ type GitHubRelease struct {
 	TagName      string `json:"tag_name,omitempty"`   // latest OPA release tag
 	ReleaseNotes string `json:"html_url,omitempty"`   // link to the OPA release notes
 	Download     string `json:"assets_url,omitempty"` // link to download the OPA release
+}
+
+// Enabled reports whether the version check should be performed.
+func Enabled() (bool, error) {
+	if Managed {
+		return false, nil
+	}
+
+	v := os.Getenv("OPA_VERSION_CHECK_ENABLED")
+	if v == "" {
+		return true, nil
+	}
+
+	enabled, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("invalid value %q of OPA_VERSION_CHECK_ENABLED environment variable: must be a boolean", v)
+	}
+
+	return enabled, nil
 }
 
 // New returns an instance of the Checker

@@ -19,7 +19,8 @@ For the `opa version` command, this feature can be enabled by specifying the
 OPA checks the latest release version by querying the GitHub
 API at `https://api.github.com`. The environment variable
 `OPA_VERSION_CHECK_SERVICE_URL` can be used to configure an alternative service
-URL.
+URL. The version check can be disabled for both `opa run` and `opa version` by
+setting the `OPA_VERSION_CHECK_ENABLED` environment variable to `false`.
 
 Sample HTTP request from OPA to the GitHub API:
 
@@ -45,3 +46,16 @@ download link for your platform. Sample response from the GitHub API:
 
 Based on this response, OPA constructs a platform-specific download link and
 displays update information if a newer version is available.
+
+## Builds without the version check
+
+Linux distributions and other package managers that ship their own OPA builds
+can build OPA with the `opa_managed` build tag:
+
+```shell
+go build -tags opa_managed
+```
+
+In these builds the version check is disabled entirely: OPA never queries the
+GitHub API, regardless of command-line flags or the `OPA_VERSION_CHECK_ENABLED`
+and `OPA_VERSION_CHECK_SERVICE_URL` environment variables.
