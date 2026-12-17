@@ -262,6 +262,15 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 				}
 			}
 
+			if not, ok := expr.Terms.(*Not); ok {
+				if err := tc.checkExprWith(exprEnv, expr, 0); err != nil {
+					errors = append(errors, err)
+				}
+				_, errs := tc.copy().CheckBody(exprEnv, not.Body)
+				errors = append(errors, errs...)
+				return true
+			}
+
 			closureErrs := tc.checkClosures(exprEnv, expr)
 			errors = append(errors, closureErrs...)
 
