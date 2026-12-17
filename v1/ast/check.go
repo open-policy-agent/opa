@@ -47,6 +47,9 @@ type typeChecker struct {
 	funcRules           func(Ref) []*Rule
 	calls               *checkedCalls
 	dedupedRefs         map[*Expr][]Ref
+	// callArgs is set when checking a function body against the argument
+	// types of a call.
+	callArgs bool
 }
 
 // checkedCalls holds the environments that the bodies of functions were checked
@@ -113,6 +116,7 @@ func (tc *typeChecker) copy() *typeChecker {
 	// environments it has recorded.
 	cpy.withTargets = tc.withTargets
 	cpy.calls = tc.calls
+	cpy.callArgs = tc.callArgs
 	return cpy
 }
 
@@ -261,15 +265,24 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 			closureErrs := tc.checkClosures(exprEnv, expr)
 			errors = append(errors, closureErrs...)
 
+			// In a function body checked against the argument types of a call, a
+			// negated expression is true if what it negates can't succeed, like
+			// not x.field when the argument has no field. Negated calls to
+			// functions are still checked, as one that can't succeed is likely a
+			// mistake.
+			negationHolds := tc.callArgs && expr.IsNegated() && !callsFunction(expr)
+
 			// reset errors from previous iteration
 			exprVis.errs = nil
 			exprVis.dedupedErrs = nil
 			exprGV.Walk(expr)
-			if len(exprVis.dedupedErrs) > 0 {
-				hasDedupedErrs = true
-				errors = append(errors, exprVis.dedupedErrs...)
+			if !negationHolds {
+				if len(exprVis.dedupedErrs) > 0 {
+					hasDedupedErrs = true
+					errors = append(errors, exprVis.dedupedErrs...)
+				}
+				errors = append(errors, exprVis.errs...)
 			}
-			errors = append(errors, exprVis.errs...)
 
 			if err := tc.checkExpr(exprEnv, expr); err != nil {
 				hasClosureErrors := len(closureErrs) > 0
@@ -278,7 +291,7 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 				// this case, if an error occurred in a ref or closure contained in
 				// this expression, and the error is due to a nil type, then it's
 				// likely to be the result of the more specific error.
-				skip := (hasClosureErrors || hasRefErrors) && causedByNilType(err)
+				skip := negationHolds || ((hasClosureErrors || hasRefErrors) && causedByNilType(err))
 				if !skip {
 					errors = append(errors, err)
 				}
@@ -772,7 +785,9 @@ func (tc *typeChecker) checkCallBody(rule *Rule, args []types.Type) (Errors, boo
 	}
 	if applies {
 		// The builtins called were recorded when the function was first checked.
-		env, errs = tc.copy().WithRequiredCapabilities(nil).CheckBody(env, rule.Body)
+		checker := tc.copy().WithRequiredCapabilities(nil)
+		checker.callArgs = true
+		env, errs = checker.CheckBody(env, rule.Body)
 		if applies = !typeGuardFails(env, rule.Body); !applies {
 			errs = nil
 		}
@@ -781,6 +796,13 @@ func (tc *typeChecker) checkCallBody(rule *Rule, args []types.Type) (Errors, boo
 	tc.calls.results[rule] = append(tc.calls.results[rule], checkedCall{args: args, errs: errs, applies: applies})
 
 	return errs, applies
+}
+
+// callsFunction reports whether expr is a call to a function defined in policy.
+// A call in a not block, as with future.keywords.not, doesn't count, as a field
+// missing from its arguments makes the block true at runtime.
+func callsFunction(expr *Expr) bool {
+	return expr.IsCall() && expr.Operator().HasPrefix(DefaultRootRef)
 }
 
 // typeGuards maps the built-in functions that check the type of a value to the
@@ -802,6 +824,7 @@ var typeGuards = map[string]string{
 //   - is_object(x), and the other is_<type> built-in functions
 //   - type_name(x) compared to a string with ==, = or !=, also through
 //     t := type_name(x)
+//   - x != null
 //
 // Checks inside comprehensions or every, made through another function, or
 // written differently, like type_name(x) in {"object", "array"},
@@ -845,6 +868,18 @@ func typeGuardFails(env *TypeEnv, body Body) bool {
 				typeNames[v] = operands[0]
 			}
 		case Equality.Name, Equal.Name, NotEqual.Name:
+			negated := expr.Negated != (name == NotEqual.Name)
+			// Comparing x to null with == or = types x as null rather than
+			// checking it, so only != is a check.
+			if name == NotEqual.Name {
+				if x := comparedToNull(operands); x != nil {
+					if typeCheckFails(env, x, "null", negated) {
+						return true
+					}
+					continue
+				}
+			}
+
 			x, other := typeNameOf(operands[0]), operands[1]
 			if x == nil {
 				x, other = typeNameOf(operands[1]), operands[0]
@@ -854,7 +889,6 @@ func typeGuardFails(env *TypeEnv, body Body) bool {
 			}
 			switch s := other.Value.(type) {
 			case String:
-				negated := expr.Negated != (name == NotEqual.Name)
 				if typeCheckFails(env, x, string(s), negated) {
 					return true
 				}
@@ -868,6 +902,18 @@ func typeGuardFails(env *TypeEnv, body Body) bool {
 	}
 
 	return false
+}
+
+// comparedToNull returns the operand compared to null, or nil if neither operand
+// is null.
+func comparedToNull(operands []*Term) *Term {
+	if _, ok := operands[1].Value.(Null); ok {
+		return operands[0]
+	}
+	if _, ok := operands[0].Value.(Null); ok {
+		return operands[1]
+	}
+	return nil
 }
 
 // typeCheckFails reports whether the type of x in env is never typeName, or

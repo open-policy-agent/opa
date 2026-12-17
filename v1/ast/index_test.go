@@ -2679,6 +2679,23 @@ r = 3 if {
 			},
 		},
 		{
+			note:            "no early exit: partial object rules, indexing disabled",
+			disableIndexing: true,
+			expectedEE:      false,
+			module: module(`package test
+r[k] = 1 if {
+	k := "x"
+}
+r[k] = 2 if {
+	k := "x"
+}`),
+			input: `{}`,
+			expectedRS: []string{
+				`r[k] = 1 { k := "x" }`,
+				`r[k] = 2 { k := "x" }`,
+			},
+		},
+		{
 			note:            "two rules, indexing disabled",
 			disableIndexing: true,
 			expectedEE:      true,
