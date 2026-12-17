@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/internal/future"
 	"github.com/open-policy-agent/opa/v1/ast"
@@ -1926,6 +1927,9 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 			return nil, err
 		}
 	case ast.String:
+		// Terms without a location get one from x.String() (see defaultLocation),
+		// so the text below isn't always from source and must be checked too.
+		w.checkValidUTF8(x, term.Location)
 		if term.Location.Text[0] == '`' {
 			// To preserve raw strings, we need to output the original text,
 			w.writeBytes(term.Location.Text)
@@ -2067,6 +2071,7 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 			}
 		case *ast.Term:
 			if s, ok := x.Value.(ast.String); ok {
+				w.checkValidUTF8(s, x.Location)
 				if ts.MultiLine {
 					// Adjacent string parts are written as one piece of text, so collect them
 					// and write the text once the next part is not a string.
@@ -2139,6 +2144,25 @@ func (w *writer) writeRef(x ast.Ref, comments []*ast.Comment) ([]*ast.Comment, e
 	return comments, nil
 }
 
+// quoteString returns s as a double-quoted Rego string, as written by
+// ast.String's String method.
+func (w *writer) quoteString(s ast.String, loc *ast.Location) string {
+	w.checkValidUTF8(s, loc)
+	return s.String()
+}
+
+// checkValidUTF8 records an error if s is not valid UTF-8. A Rego string can't
+// represent such bytes, and writing them any other way would change the value.
+func (w *writer) checkValidUTF8(s ast.String, loc *ast.Location) {
+	if utf8.ValidString(string(s)) {
+		return
+	}
+	if loc == nil {
+		loc = &ast.Location{}
+	}
+	w.errs = append(w.errs, ast.NewError(ast.FormatErr, loc, "string %v is not valid UTF-8 and cannot be written in Rego", s))
+}
+
 func (w *writer) writeBracketed(str string) {
 	w.write("[" + str + "]")
 }
@@ -2146,7 +2170,7 @@ func (w *writer) writeBracketed(str string) {
 func (w *writer) writeRefStringPath(s ast.String, l *ast.Location) {
 	str := string(s)
 	if w.shouldBracketRefTerm(str, l) {
-		w.writeBracketed(s.String())
+		w.writeBracketed(w.quoteString(s, l))
 	} else {
 		w.write("." + str)
 	}
