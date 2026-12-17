@@ -368,10 +368,7 @@ func (qc *QueryContext) Copy() *QueryContext {
 	if cpy.Package != nil {
 		cpy.Package = qc.Package.Copy()
 	}
-	cpy.Imports = make([]*Import, len(qc.Imports))
-	for i := range qc.Imports {
-		cpy.Imports[i] = qc.Imports[i].Copy()
-	}
+	cpy.Imports = util.Map(qc.Imports, (*Import).Copy)
 	return &cpy
 }
 
