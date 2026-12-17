@@ -183,6 +183,41 @@ func TestOutputVarsForNode(t *testing.T) {
 			exp:   "{x, y, z}",
 		},
 		{
+			note:      "eq - safe vars bind others",
+			query:     "[x, y] = [z, 1]",
+			extraSafe: "{z}",
+			exp:       "{x, y}",
+		},
+		{
+			note:  "eq - ref vars bind others",
+			query: "[y, data.p[x]] = [x, z]",
+			exp:   "{x, y, z}",
+		},
+		{
+			note:  "eq - ref vars make ref heads safe",
+			query: "[data.p[x], x[0]] = [1, y]",
+			exp:   "{x, y}",
+		},
+		{
+			note:      "functions - safe input args",
+			query:     `f(z, y)`,
+			arities:   map[string]int{"f": 1},
+			extraSafe: "{z}",
+			exp:       "{y}",
+		},
+		{
+			note:    "functions - input args bound by embedded refs",
+			query:   `f(data.p[x], x, y)`,
+			arities: map[string]int{"f": 2},
+			exp:     "{x, y}",
+		},
+		{
+			note:    "functions - unsafe input args beside embedded refs",
+			query:   `f(data.p[x], w, y)`,
+			arities: map[string]int{"f": 2},
+			exp:     "set()",
+		},
+		{
 			note:  "composite head",
 			query: "{1, 2}[1] = x",
 			exp:   `{x}`,
@@ -262,6 +297,62 @@ func TestOutputVarsForNode(t *testing.T) {
 		})
 	}
 
+}
+
+// TestOutputVarsForExprSharedSets checks that the output var helpers don't
+// modify safe, and that the equality and call helpers clear the shared output
+// buffer on entry. The equality helper also leaves it empty on return.
+func TestOutputVarsForExprSharedSets(t *testing.T) {
+	tests := []struct {
+		note   string
+		expr   string
+		arity  int
+		assign bool // the expression comes from `:=`
+		exp    string
+	}{
+		{note: "eq", expr: "[x, data.p[y]] = [z, w]", exp: "{w, x, y}"},
+		{note: "eq - unsafe", expr: "[x, y] = [w, v]", exp: "set()"},
+		{note: "eq - ref vars make arrays safe", expr: "y = [x, data.p[x]]", exp: "{x, y}"},
+		{note: "eq - safe lhs", expr: "[z, x] = [y, 1]", exp: "{x, y}"},
+		{note: "eq - safe lhs of assignment", expr: "[z, x] = [y, 1]", assign: true, exp: "{x}"},
+		{note: "eq - safe ref head", expr: "[z, w] = [1, z[0]]", exp: "{w}"},
+		{note: "eq - ref head in lhs of assignment", expr: "[z, w] = [1, z[0]]", assign: true, exp: "set()"},
+		{note: "call", expr: "f(z, data.p[y], y, x)", arity: 3, exp: "{x, y}"},
+		{note: "every", expr: "every v in data.p[y] { v > 0 }", exp: "{y}"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			expr := MustParseExpr(tc.expr)
+			expr.fromAssignment = tc.assign
+			safe := ReservedVars.Copy()
+			safe.Add("z")
+			want := safe.Copy()
+
+			// The every path reads output without clearing it, so we start it
+			// empty there.
+			output := NewVarSet()
+			if !expr.IsEvery() {
+				output.Add("stale")
+			}
+
+			got := outputVarsForExpr(expr, func(Ref) int { return tc.arity }, safe, output, nil)
+
+			vs := NewSet()
+			for v := range got {
+				vs.Add(NewTerm(v))
+			}
+			if exp := MustParseTerm(tc.exp); exp.Value.Compare(vs) != 0 {
+				t.Errorf("Expected %v but got %v", exp, vs)
+			}
+			if !safe.Equal(want) {
+				t.Errorf("Expected safe to stay %v but got %v", want, safe)
+			}
+			if output.Contains("stale") || (expr.IsEquality() && len(output) != 0) {
+				t.Errorf("Expected output buffer to be cleared but got %v", output)
+			}
+		})
+	}
 }
 
 func TestModuleTree(t *testing.T) {
