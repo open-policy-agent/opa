@@ -531,6 +531,12 @@ func SkipBundleVerification(yes bool) func(r *Rego) {
 	return v1.SkipBundleVerification(yes)
 }
 
+// BundleVerificationConfig sets the key configuration used to verify signed
+// bundles loaded with LoadBundle.
+func BundleVerificationConfig(config *bundle.VerificationConfig) func(r *Rego) {
+	return v1.BundleVerificationConfig(config)
+}
+
 // InterQueryBuiltinCache sets the inter-query cache that built-in functions can utilize
 // during evaluation.
 func InterQueryBuiltinCache(c cache.InterQueryCache) func(r *Rego) {

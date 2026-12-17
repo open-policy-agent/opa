@@ -737,6 +737,7 @@ type Rego struct {
 	bundlePaths                 []string
 	bundles                     map[string]*bundle.Bundle
 	skipBundleVerification      bool
+	bundleVerificationConfig    *bundle.VerificationConfig
 	bundleActivationPlugin      string
 	enableBundleLazyLoadingMode bool
 	interQueryBuiltinCache      cache.InterQueryCache
@@ -1299,6 +1300,16 @@ func UnsafeBuiltins(unsafeBuiltins map[string]struct{}) func(r *Rego) {
 func SkipBundleVerification(yes bool) func(r *Rego) {
 	return func(r *Rego) {
 		r.skipBundleVerification = yes
+	}
+}
+
+// BundleVerificationConfig sets the key configuration used to verify signed
+// bundles loaded with LoadBundle. A bundle that is unsigned, or whose signature
+// does not verify with these keys, fails to load. It has no effect when
+// SkipBundleVerification(true) is also given.
+func BundleVerificationConfig(config *bundle.VerificationConfig) func(r *Rego) {
+	return func(r *Rego) {
+		r.bundleVerificationConfig = config
 	}
 }
 
@@ -2154,6 +2165,7 @@ func (r *Rego) loadBundles(_ context.Context, _ storage.Transaction, m metrics.M
 			WithProcessAnnotation(true).
 			WithBundleLazyLoadingMode(bundle.HasExtension()).
 			WithSkipBundleVerification(r.skipBundleVerification).
+			WithBundleVerificationConfig(r.bundleVerificationConfig).
 			WithRegoVersion(r.regoVersion).
 			WithCapabilities(r.capabilities).
 			WithFilter(r.filter).

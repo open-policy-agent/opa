@@ -288,7 +288,7 @@ against ` + brand + ` v0.22.0:
 	// bundle verification config
 	addVerificationKeyFlag(buildCommand.Flags(), &buildParams.pubKey)
 	addVerificationKeyIDFlag(buildCommand.Flags(), &buildParams.pubKeyID, defaultPublicKeyID)
-	addSigningAlgFlag(buildCommand.Flags(), &buildParams.algorithm, defaultTokenSigningAlg)
+	addSigningAlgFlag(buildCommand.Flags(), &buildParams.algorithm)
 	addBundleVerificationScopeFlag(buildCommand.Flags(), &buildParams.scope)
 	addBundleVerificationExcludeFilesFlag(buildCommand.Flags(), &buildParams.excludeVerifyFiles)
 

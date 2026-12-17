@@ -15,6 +15,7 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -29,6 +30,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/ast/location"
 	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/open-policy-agent/opa/v1/format"
+	"github.com/open-policy-agent/opa/v1/keys"
 	"github.com/open-policy-agent/opa/v1/metrics"
 	"github.com/open-policy-agent/opa/v1/storage"
 	"github.com/open-policy-agent/opa/v1/storage/inmem"
@@ -2792,6 +2794,81 @@ func TestRegoLoadBundleWithProvidedStore(t *testing.T) {
 	}
 	if pq.r != nil {
 		t.Fatalf("Expected pq.r == nil, got: %+v", pq)
+	}
+}
+
+func TestRegoLoadBundleWithVerificationConfig(t *testing.T) {
+	writeBundle := func(t *testing.T, signed bool) string {
+		t.Helper()
+		mod := "package x\n\np := 7"
+		b := bundle.Bundle{
+			Manifest: bundle.Manifest{Roots: &[]string{"x"}, Revision: "r1"},
+			Data:     map[string]any{},
+			Modules: []bundle.ModuleFile{
+				{Path: "/x.rego", Raw: []byte(mod), Parsed: ast.MustParseModule(mod)},
+			},
+		}
+		if signed {
+			if err := b.GenerateSignature(bundle.NewSigningConfig("secret", "HS256", ""), "default", true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var buf bytes.Buffer
+		if err := bundle.Write(&buf, b); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(t.TempDir(), "bundle.tar.gz")
+		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	verification := func(t *testing.T, secret string) *bundle.VerificationConfig {
+		t.Helper()
+		kc, err := keys.NewKeyConfig(secret, "HS256", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bundle.NewVerificationConfig(map[string]*keys.Config{"default": kc}, "default", "", nil)
+	}
+
+	tests := []struct {
+		note   string
+		signed bool
+		secret string
+		expErr string
+	}{
+		{note: "signed bundle, right key", signed: true, secret: "secret"},
+		{note: "signed bundle, wrong key", signed: true, secret: "other", expErr: "failed to verify JWT signature"},
+		{note: "unsigned bundle", secret: "secret", expErr: "bundle missing .signatures.json file"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			pq, err := New(
+				Query("data.x.p"),
+				LoadBundle(writeBundle(t, tc.signed)),
+				BundleVerificationConfig(verification(t, tc.secret)),
+			).PrepareForEval(t.Context())
+
+			if tc.expErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.expErr) {
+					t.Fatalf("Expected error containing %q, got %v", tc.expErr, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			rs, err := pq.Eval(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rs) != 1 || !reflect.DeepEqual(rs[0].Expressions[0].Value, json.Number("7")) {
+				t.Fatalf("Unexpected result: %v", rs)
+			}
+		})
 	}
 }
 
