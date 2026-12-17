@@ -6791,22 +6791,29 @@ func outputVarsForExprEq(expr *Expr, safe VarSet, output VarSet) VarSet {
 	// Clear the shared buffer before use. Callers of outputVarsForExpr reuse the
 	// same VarSet across candidate expressions in a single reorderBodyForSafety
 	// pass. Without this, leftover bindings from an earlier (not-yet-schedulable)
-	// call expression can leak into Unify() via the safe basis and incorrectly
-	// mark an equality as grounded. See issue #8302.
+	// call expression can leak into the unify basis (output is its added layer)
+	// and incorrectly mark an equality as grounded. See issue #8302.
 	clear(output)
 
 	output = outputVarsForTerms(expr, safe, output)
-	output.Update(safe)
+
+	// We unify against a view of safe plus output, so the cost doesn't grow
+	// with the size of safe.
+	basis := safeVarsView{base: safe, added: output}
 	if expr.fromAssignment {
-		// The LHS of `:=` is a pure output; excluding it from the safe basis
+		// The LHS of `:=` is a pure output. Excluding it from the safe basis
 		// stops the RHS being made safe by unifying backwards through the LHS.
-		// See issue #3546.
+		// See issue #3546. We delete the LHS vars from output and mask them in
+		// safe through the view.
+		lhs := VarSet{}
 		WalkVars(expr.Operand(0), func(v Var) bool {
+			lhs.Add(v)
 			delete(output, v)
 			return false
 		})
+		basis.excluded = lhs
 	}
-	output.Update(Unify(output, expr.Operand(0), expr.Operand(1)))
+	output.Update(unifyView(basis, expr.Operand(0), expr.Operand(1)))
 
 	diff := output.Diff(safe)
 
@@ -6835,16 +6842,12 @@ func outputVarsForExprCall(expr *Expr, arity int, safe VarSet, terms []*Term, vi
 	vis = ClearOrNewVarVisitor(vis).WithParams(params)
 	vis.WalkArgs(Args(terms[:numInputTerms]))
 
-	unsafe := vis.Vars()
-	for i := range output {
-		delete(unsafe, i)
-	}
-	for i := range safe {
-		delete(unsafe, i)
-	}
-
-	if len(unsafe) > 0 {
-		return VarSet{}
+	// We return no outputs unless every input var is safe or bound by a ref in
+	// expr.
+	for v := range vis.Vars() {
+		if !safe.Contains(v) && !output.Contains(v) {
+			return VarSet{}
+		}
 	}
 
 	vis = vis.Clear().WithParams(params)
@@ -6862,7 +6865,7 @@ func outputVarsForTerms(expr any, safe, output VarSet) VarSet {
 		case *SetComprehension, *ArrayComprehension, *ObjectComprehension, *TemplateString:
 			return true
 		case Ref:
-			if !isRefSafe(r, safe) {
+			if !isRefSafe(r, safeVarsView{base: safe}) {
 				return true
 			}
 			if !r.IsGround() {
