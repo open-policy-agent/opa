@@ -524,7 +524,9 @@ func TestRoundTripLocations(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, have := locs(r), locs(dec)
+			// Numbering the locals of both sorts the sets holding them alike: the
+			// encoder renumbers them, which can reorder a set's elements.
+			want, have := locs(numberLocals(r)), locs(numberLocals(dec))
 			if len(want) != len(have) {
 				t.Fatalf("%v: expected %d nodes, got %d", r, len(want), len(have))
 			}
