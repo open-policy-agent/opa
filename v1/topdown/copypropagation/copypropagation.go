@@ -128,14 +128,17 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 
 	result := ast.NewBody()
 	removedEqs := ast.NewValueMap()
+	keptBindings := ast.NewVarSet()
 
 	for _, expr := range query {
 		pctx := &plugContext{
-			removedEqs: removedEqs,
-			uf:         uf,
-			negated:    expr.IsNegated(),
-			headvars:   headvars,
-			negvars:    negvars,
+			removedEqs:   removedEqs,
+			uf:           uf,
+			negated:      expr.IsNegated(),
+			headvars:     headvars,
+			negvars:      negvars,
+			keptBindings: keptBindings,
+			compiler:     p.compiler,
 		}
 
 		expr = p.plugBindings(pctx, expr)
@@ -234,16 +237,21 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 		// If the value is only used that way, removing the binding would make
 		// the query succeed where it originally failed, so the definedness is
 		// required explicitly.
+		kept := false
+		if k, ok := b.k.(ast.Var); ok {
+			kept = keptBindings.Contains(k)
+		}
+
 		positive, negated := usedIn(b.v, result)
 
-		if !providesSafety && !safevarRef && !positive && negated {
+		if !kept && !providesSafety && !safevarRef && !positive && negated {
 			// The bound var has no other use in the result than being negated: only
 			// require the value to be defined, without binding a named var.
 			result.Append(ast.Equality.Expr(p.wildcard(), ast.NewTerm(b.v)))
 			continue
 		}
 
-		if providesSafety || (!safevarRef && !positive) {
+		if kept || providesSafety || (!safevarRef && !positive) {
 			// For a placeholder key, emit the bare ref rather than `__localcp0__ =
 			// input.project`: both only require the ref to be defined, but the
 			// equality leaks the internal var into results (#6378).
@@ -274,30 +282,31 @@ func (p *CopyPropagator) Apply(query ast.Body) ast.Body {
 // plugBindings applies the binding list and union-find to x. This process
 // removes as many variables as possible.
 func (*CopyPropagator) plugBindings(pctx *plugContext, expr *ast.Expr) *ast.Expr {
-
-	xform := bindingPlugTransform{
+	xform := &bindingPlugTransform{
 		pctx: pctx,
 	}
 
 	// Deep copy the expression as it may be mutated during the transform and
 	// the caller running copy propagation may have references to the
-	// expression. Note, the transform does not contain any error paths and
-	// should never return a non-expression value for the root so consider
-	// errors unreachable.
-	x, err := ast.Transform(xform, expr.Copy())
-
-	expr, ok := x.(*ast.Expr)
-	if !ok || err != nil {
-		panic("unreachable")
+	// expression.
+	cp := expr.Copy()
+	if !hasWith(cp) {
+		x, err := ast.Transform(xform, cp)
+		out, ok := x.(*ast.Expr)
+		if !ok || err != nil {
+			panic("unreachable")
+		}
+		return out
 	}
-	return expr
+	return xform.plugExpr(cp)
 }
 
 type bindingPlugTransform struct {
-	pctx *plugContext
+	pctx        *plugContext
+	withTargets []ast.Ref
 }
 
-func (t bindingPlugTransform) Transform(x any) (any, error) {
+func (t *bindingPlugTransform) Transform(x any) (any, error) {
 	switch x := x.(type) {
 	case ast.Var:
 		return t.plugBindingsVar(t.pctx, x), nil
@@ -308,7 +317,117 @@ func (t bindingPlugTransform) Transform(x any) (any, error) {
 	}
 }
 
-func (bindingPlugTransform) plugBindingsVar(pctx *plugContext, v ast.Var) ast.Value {
+func (t *bindingPlugTransform) plugBody(body ast.Body) {
+	for i, expr := range body {
+		body[i] = t.plugExpr(expr)
+	}
+}
+
+func (t *bindingPlugTransform) plugExpr(expr *ast.Expr) *ast.Expr {
+	// Transform `with` values in the enclosing scope before this expression's
+	// own `with` targets take effect.
+	for _, w := range expr.With {
+		w.Value = t.plugTerm(w.Value)
+	}
+
+	prevLen := len(t.withTargets)
+	for _, w := range expr.With {
+		if ref := withTargetRef(w.Target); len(ref) > 0 {
+			t.withTargets = append(t.withTargets, ref)
+		}
+	}
+	defer func() { t.withTargets = t.withTargets[:prevLen] }()
+
+	switch ts := expr.Terms.(type) {
+	case *ast.SomeDecl:
+		for i, term := range ts.Symbols {
+			ts.Symbols[i] = t.plugTerm(term)
+		}
+	case []*ast.Term:
+		for i, term := range ts {
+			ts[i] = t.plugTerm(term)
+		}
+	case *ast.Term:
+		expr.Terms = t.plugTerm(ts)
+	case *ast.Every:
+		if ts.Key != nil {
+			ts.Key = t.plugTerm(ts.Key)
+		}
+		ts.Value = t.plugTerm(ts.Value)
+		ts.Domain = t.plugTerm(ts.Domain)
+		t.plugBody(ts.Body)
+	case *ast.Not:
+		t.plugBody(ts.Body)
+	case *ast.LogicalAnd:
+		t.plugBody(ts.Lhs)
+		t.plugBody(ts.Rhs)
+	case *ast.LogicalOr:
+		t.plugBody(ts.Lhs)
+		t.plugBody(ts.Rhs)
+	}
+	return expr
+}
+
+func (t *bindingPlugTransform) plugTerm(term *ast.Term) *ast.Term {
+	if term == nil {
+		return nil
+	}
+	switch v := term.Value.(type) {
+	case ast.Var:
+		term.Value = t.plugBindingsVar(t.pctx, v)
+	case ast.Ref:
+		for i := 1; i < len(v); i++ {
+			v[i] = t.plugTerm(v[i])
+		}
+		term.Value = t.plugBindingsRef(t.pctx, v)
+	case ast.Call:
+		for i, arg := range v {
+			v[i] = t.plugTerm(arg)
+		}
+	case *ast.Array:
+		for i := range v.Len() {
+			v.Set(i, t.plugTerm(v.Elem(i)))
+		}
+	case ast.Object:
+		obj, err := v.Map(func(k, val *ast.Term) (*ast.Term, *ast.Term, error) {
+			return t.plugTerm(k), t.plugTerm(val), nil
+		})
+		if err != nil {
+			panic("unreachable")
+		}
+		term.Value = obj
+	case ast.Set:
+		set, err := v.Map(func(elem *ast.Term) (*ast.Term, error) {
+			return t.plugTerm(elem), nil
+		})
+		if err != nil {
+			panic("unreachable")
+		}
+		term.Value = set
+	case *ast.ArrayComprehension:
+		v.Term = t.plugTerm(v.Term)
+		t.plugBody(v.Body)
+	case *ast.SetComprehension:
+		v.Term = t.plugTerm(v.Term)
+		t.plugBody(v.Body)
+	case *ast.ObjectComprehension:
+		v.Key = t.plugTerm(v.Key)
+		v.Value = t.plugTerm(v.Value)
+		t.plugBody(v.Body)
+	case *ast.TemplateString:
+		for i, part := range v.Parts {
+			switch p := part.(type) {
+			case *ast.Expr:
+				v.Parts[i] = t.plugExpr(p)
+			case *ast.Term:
+				v.Parts[i] = t.plugTerm(p)
+			}
+		}
+	}
+	return term
+}
+
+func (t *bindingPlugTransform) plugBindingsVar(pctx *plugContext, v ast.Var) ast.Value {
 	var result ast.Value = v
 
 	// Apply union-find to remove redundant variables from input.
@@ -332,6 +451,10 @@ func (bindingPlugTransform) plugBindingsVar(pctx *plugContext, v ast.Var) ast.Va
 	if isCall(b) && (pctx.negated || pctx.negvars.Contains(v)) {
 		return result
 	}
+	if affectedByWith(b, t.withTargets, pctx.compiler) {
+		pctx.keptBindings.Add(v)
+		return result
+	}
 
 	if ast.NewTerm(b).Vars().Contains(v) {
 		return result
@@ -342,7 +465,7 @@ func (bindingPlugTransform) plugBindingsVar(pctx *plugContext, v ast.Var) ast.Va
 	return ast.CopyValue(b)
 }
 
-func (bindingPlugTransform) plugBindingsRef(pctx *plugContext, v ast.Ref) ast.Ref {
+func (t *bindingPlugTransform) plugBindingsRef(pctx *plugContext, v ast.Ref) ast.Ref {
 
 	// Apply union-find to remove redundant variables from input.
 	if root, ok := pctx.uf.Find(v[0].Value); ok {
@@ -362,7 +485,14 @@ func (bindingPlugTransform) plugBindingsRef(pctx *plugContext, v ast.Ref) ast.Re
 			default:
 				base = ast.Ref{ast.NewTerm(ast.CopyValue(x))}
 			}
-			result = base.Concat(v[1:])
+			candidate := base.Concat(v[1:])
+			if affectedByWith(b, t.withTargets, pctx.compiler) || affectedByWith(candidate, t.withTargets, pctx.compiler) {
+				if headVar, ok := v[0].Value.(ast.Var); ok {
+					pctx.keptBindings.Add(headVar)
+				}
+				return result
+			}
+			result = candidate
 		}
 	}
 
@@ -477,11 +607,141 @@ func ufFound(uf *unionFind, v ast.Var) bool {
 }
 
 type plugContext struct {
-	removedEqs *ast.ValueMap
-	uf         *unionFind
-	headvars   ast.VarSet
-	negvars    ast.VarSet
-	negated    bool
+	removedEqs   *ast.ValueMap
+	uf           *unionFind
+	headvars     ast.VarSet
+	negvars      ast.VarSet
+	keptBindings ast.VarSet
+	negated      bool
+	compiler     *ast.Compiler
+}
+
+func hasWith(x any) bool {
+	found := false
+	ast.WalkWiths(x, func(*ast.With) bool {
+		found = true
+		return true
+	})
+	return found
+}
+
+func withTargetRef(term *ast.Term) ast.Ref {
+	if term == nil {
+		return nil
+	}
+	switch v := term.Value.(type) {
+	case ast.Ref:
+		return v
+	case ast.Var:
+		return ast.Ref{term}
+	default:
+		return nil
+	}
+}
+
+func collectWithTargets(x any) []ast.Ref {
+	var targets []ast.Ref
+	ast.WalkWiths(x, func(w *ast.With) bool {
+		if ref := withTargetRef(w.Target); len(ref) > 0 {
+			targets = append(targets, ref)
+		}
+		return false
+	})
+	return targets
+}
+
+// refsOverlap reports whether refs a and b could refer to overlapping paths.
+// Two refs are disjoint only if they have different roots or a ground term
+// differs at the same position.
+func refsOverlap(a, b ast.Ref) bool {
+	if len(a) == 0 || len(b) == 0 || !a[0].Equal(b[0]) {
+		return false
+	}
+	n := min(len(a), len(b))
+	for i := 1; i < n; i++ {
+		if a[i].IsGround() && b[i].IsGround() && !a[i].Equal(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func anyRefOverlaps(r ast.Ref, targets []ast.Ref) bool {
+	for _, t := range targets {
+		if refsOverlap(r, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// affectedByWith reports whether evaluating val inside the scope of targets
+// could produce a different result than evaluating it outside.
+func affectedByWith(val ast.Value, targets []ast.Ref, compiler *ast.Compiler) bool {
+	if len(targets) == 0 {
+		return false
+	}
+	affected := false
+	var vis *ast.GenericVisitor
+	vis = ast.NewGenericVisitor(func(x any) bool {
+		if affected {
+			return true
+		}
+		switch x := x.(type) {
+		case ast.Var:
+			if x.Equal(ast.InputRootDocument.Value) {
+				if anyRefOverlaps(ast.InputRootRef, targets) {
+					affected = true
+					return true
+				}
+			} else if x.Equal(ast.DefaultRootDocument.Value) {
+				if anyRefOverlaps(ast.DefaultRootRef, targets) || (compiler != nil && len(compiler.GetRulesDynamic(ast.DefaultRootRef)) > 0) {
+					affected = true
+					return true
+				}
+			}
+		case ast.Ref:
+			if anyRefOverlaps(x, targets) {
+				affected = true
+				return true
+			}
+			// A data ref that may evaluate a virtual rule can depend on any
+			// active `with` override (input, data, or mocked function).
+			if x.HasPrefix(ast.DefaultRootRef) && compiler != nil && len(compiler.GetRulesDynamic(x)) > 0 {
+				affected = true
+				return true
+			}
+			// Inspect dynamic operands of the ref without revisiting x[0] as a bare Var.
+			for _, operand := range x[1:] {
+				vis.Walk(operand)
+				if affected {
+					return true
+				}
+			}
+			return true
+		case ast.Call:
+			if len(x) > 0 {
+				if op := withTargetRef(x[0]); len(op) > 0 {
+					// A mocked builtin/function or any user-defined function call
+					// can observe active `with` overrides.
+					if anyRefOverlaps(op, targets) || op.HasPrefix(ast.DefaultRootRef) {
+						affected = true
+						return true
+					}
+				}
+				for _, arg := range x[1:] {
+					vis.Walk(arg)
+					if affected {
+						return true
+					}
+				}
+			}
+			return true
+		}
+		return false
+	})
+	vis.Walk(val)
+	return affected
 }
 
 type binding struct {
@@ -574,6 +834,7 @@ func makeDisjointSets(livevars ast.VarSet, query ast.Body) (*unionFind, bool) {
 		}
 		return r2, r1
 	})
+	withTargets := collectWithTargets(query)
 	for _, expr := range query {
 		if expr.IsEquality() && !expr.Negated && len(expr.With) == 0 {
 			a, b := expr.Operand(0), expr.Operand(1)
@@ -582,6 +843,9 @@ func makeDisjointSets(livevars ast.VarSet, query ast.Body) (*unionFind, bool) {
 
 			switch {
 			case aIsVar && bIsVar:
+				if affectedByWith(a.Value, withTargets, nil) || affectedByWith(b.Value, withTargets, nil) {
+					continue
+				}
 				if _, ok := uf.Merge(a.Value, b.Value); !ok {
 					return nil, false
 				}

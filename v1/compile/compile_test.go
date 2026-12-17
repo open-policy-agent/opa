@@ -5345,3 +5345,66 @@ func TestCompilerBuildCompiledRules(t *testing.T) {
 		})
 	}
 }
+
+func TestOptimizeCopyPropagationWithTarget(t *testing.T) {
+	t.Parallel()
+
+	mod := `package example
+
+default allow := false
+
+# METADATA
+# entrypoint: true
+allow if {
+	role = input.role
+	f(role) with input as {"foo": "bar"}
+}
+
+f(r) if {
+	r == input.foo
+}
+`
+	files := map[string]string{
+		"test.rego": mod,
+	}
+
+	test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+		var buf bytes.Buffer
+		compiler := New().
+			WithRegoVersion(ast.RegoV1).
+			WithFS(fsys).
+			WithPaths(root).
+			WithOptimizationLevel(2).
+			WithEntrypoints("example/allow").
+			WithOutput(&buf)
+
+		if err := compiler.Build(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		outBundle, err := bundle.NewReader(&buf).Read()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		for _, tc := range []struct {
+			role string
+			want bool
+		}{
+			{role: "bar", want: true},
+			{role: "baz", want: false},
+		} {
+			rs, err := rego.New(
+				rego.Query("data.example.allow"),
+				rego.ParsedBundle("optimized", &outBundle),
+				rego.Input(map[string]any{"role": tc.role}),
+			).Eval(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(rs) != 1 || rs[0].Expressions[0].Value != tc.want {
+				t.Fatalf("role=%q: expected %v, got %v", tc.role, tc.want, rs)
+			}
+		}
+	})
+}
