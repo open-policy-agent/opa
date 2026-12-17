@@ -609,6 +609,114 @@ func TestTermString(t *testing.T) {
 	assertToString(t, MustParseTerm(`$"foo \t\n\{bar}"`).Value, `$"foo \t\n\{bar}"`)
 }
 
+func TestStringStringIsValidRego(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{input: "a\u0007b", want: `"a\u0007b"`},
+		{input: "\u000b", want: `"\u000b"`},
+		{input: "\u0000\u0002\u007f", want: `"\u0000\u0002\u007f"`},
+		{input: "\U000e0001", want: `"\udb40\udc01"`},
+		{input: "\u00a0\u2028", want: `"\u00a0\u2028"`},
+		{input: "\b\f\n\r\t\"\\", want: `"\b\f\n\r\t\"\\"`},
+		{input: "é😀", want: `"é😀"`},
+		{input: "\ufeff\u200b\u202e\u00ad", want: `"\ufeff\u200b\u202e\u00ad"`},
+		{input: "\U0001d173", want: `"\ud834\udd73"`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			got := String(tc.input).String()
+			if got != tc.want {
+				t.Fatalf("expected %s, got %s", tc.want, got)
+			}
+
+			if n := String(tc.input).StringLength(); n != len(got) {
+				t.Fatalf("StringLength() = %d, want %d", n, len(got))
+			}
+
+			term, err := ParseTerm(got)
+			if err != nil {
+				t.Fatalf("String() output %s is not valid Rego: %v", got, err)
+			}
+			if term.Value.Compare(String(tc.input)) != 0 {
+				t.Fatalf("String() output %s parses to %v, want %q", got, term.Value, tc.input)
+			}
+		})
+	}
+}
+
+func TestRefStringKeysAreValidRego(t *testing.T) {
+	cases := []struct {
+		key  string
+		want string
+	}{
+		{key: "k\u0007k", want: `input["k\u0007k"]`},
+		{key: "a\"b", want: `input["a\"b"]`},
+		{key: "soft\u00adhyphen", want: `input["soft\u00adhyphen"]`},
+		{key: "\u2028", want: `input["\u2028"]`},
+		{key: "\U000e0001", want: `input["\udb40\udc01"]`},
+		{key: "a b é", want: `input["a b é"]`},
+		{key: "\ufeffbom", want: `input["\ufeffbom"]`},
+		{key: "zw\u200bsp", want: `input["zw\u200bsp"]`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			ref := Ref{VarTerm("input"), StringTerm(tc.key)}
+			got := ref.String()
+			if got != tc.want {
+				t.Fatalf("expected %s, got %s", tc.want, got)
+			}
+
+			if n := ref.StringLength(); n != len(got) {
+				t.Fatalf("StringLength() = %d, want %d", n, len(got))
+			}
+
+			parsed, err := ParseRef(got)
+			if err != nil {
+				t.Fatalf("String() output %s is not valid Rego: %v", got, err)
+			}
+			want := Ref{VarTerm("input"), StringTerm(tc.key)}
+			if !parsed.Equal(want) {
+				t.Fatalf("String() output %s parses to %v, want %v", got, parsed, want)
+			}
+		})
+	}
+}
+
+// Invalid UTF-8 can't be written in a Rego string. String() must not replace
+// it with U+FFFD, which would parse to a different value.
+func TestStringInvalidUTF8(t *testing.T) {
+	cases := []struct {
+		value Value
+		want  string
+	}{
+		{value: String("\xff"), want: `"\xff"`},
+		{value: String("a\xc3"), want: `"a\xc3"`},
+		{value: String("\xed\xa0\x80"), want: `"\xed\xa0\x80"`}, // encoded surrogate
+		{value: Ref{VarTerm("input"), StringTerm("\xff")}, want: `input["\xff"]`},
+		{value: NewArray(StringTerm("\xff")), want: `["\xff"]`},
+		{value: TemplateStringTerm(false, StringTerm("a\xff{")).Value, want: `$"a\xff\{"`},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.want, func(t *testing.T) {
+			got := tc.value.String()
+			if got != tc.want {
+				t.Fatalf("expected %s, got %s", tc.want, got)
+			}
+			if n := tc.value.(interface{ StringLength() int }).StringLength(); n != len(got) {
+				t.Fatalf("StringLength() = %d, want %d", n, len(got))
+			}
+			if _, err := ParseTerm(got); err == nil {
+				t.Fatalf("expected %s to be rejected by the parser", got)
+			}
+		})
+	}
+}
+
 func TestRefString_Escapes(t *testing.T) {
 	cases := []struct {
 		name  string

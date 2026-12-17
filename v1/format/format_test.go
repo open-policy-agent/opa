@@ -287,6 +287,108 @@ func TestFormatAssignedResultWithNestedComparisons(t *testing.T) {
 	}
 }
 
+func TestFormatControlCharactersInGeneratedStrings(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "ref key",
+			input: "package p\n\nr := input[\"k\\u0007k\"]\n",
+			want:  "package p\n\nr := input[\"k\\u0007k\"]\n",
+		},
+		{
+			name:  "rule head ref key",
+			input: "package p\n\nA[\"a\\u0002b\"] := 1\n",
+			want:  "package p\n\nA[\"a\\u0002b\"] := 1\n",
+		},
+		{
+			name:  "template string part",
+			input: "package p\n\nt := $\"a\\u0007b{input.x}\\u000b\"\n",
+			want:  "package p\n\nt := $\"a\\u0007b{input.x}\\u000b\"\n",
+		},
+		{
+			name:  "non-printable rune outside the BMP",
+			input: "package p\n\nr := input[\"\\udb40\\udc01\"]\n",
+			want:  "package p\n\nr := input[\"\\udb40\\udc01\"]\n",
+		},
+		{
+			name:  "invisible format characters",
+			input: "package p\n\nr := input[\"\\ufeffa\\u200bb\\u202ec\"]\n",
+			want:  "package p\n\nr := input[\"\\ufeffa\\u200bb\\u202ec\"]\n",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := SourceWithOpts("p.rego", []byte(tc.input), Opts{RegoVersion: ast.RegoV1})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if string(got) != tc.want {
+				t.Fatalf("expected:\n%s\ngot:\n%s", tc.want, got)
+			}
+		})
+	}
+}
+
+// A Rego string can't hold bytes that are not valid UTF-8, so formatting a
+// string that has them must fail rather than write something that parses to a
+// different value.
+func TestFormatAstInvalidUTF8(t *testing.T) {
+	invalid := ast.StringTerm("a\xffb")
+	rule := func(value *ast.Term) *ast.Rule {
+		return &ast.Rule{Head: ast.NewHead(ast.Var("r"), nil, value), Body: ast.NewBody(ast.NewExpr(ast.BooleanTerm(true)))}
+	}
+
+	cases := []struct {
+		name string
+		node any
+	}{
+		{name: "string", node: invalid},
+		{name: "rule value", node: rule(invalid)},
+		{name: "array element", node: ast.ArrayTerm(invalid)},
+		{name: "object key", node: ast.ObjectTerm(ast.Item(invalid, ast.IntNumberTerm(1)))},
+		{name: "ref key", node: ast.RefTerm(ast.VarTerm("input"), invalid)},
+		{name: "template string part", node: ast.TemplateStringTerm(false, invalid)},
+		{name: "multi-line template string part", node: ast.TemplateStringTerm(true, invalid)},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Ast(tc.node)
+			if err == nil {
+				t.Fatalf("expected an error, got:\n%s", got)
+			}
+			if !strings.Contains(err.Error(), "not valid UTF-8") {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		})
+	}
+}
+
+// Strings without a location are written from their value, so non-printable
+// characters must come out as escapes Rego accepts.
+func TestFormatAstNonPrintableStrings(t *testing.T) {
+	for _, s := range []string{"\u0007", "\u000b", "\u007f", "\ufeff", "\u200b", "\u202e", "\U000e0001", "é😀"} {
+		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
+			got, err := Ast(ast.ArrayTerm(ast.StringTerm(s), ast.RefTerm(ast.VarTerm("input"), ast.StringTerm(s))))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			term, err := ast.ParseTerm(string(got))
+			if err != nil {
+				t.Fatalf("output %s is not valid Rego: %v", got, err)
+			}
+			want := ast.ArrayTerm(ast.StringTerm(s), ast.RefTerm(ast.VarTerm("input"), ast.StringTerm(s)))
+			if !term.Equal(want) {
+				t.Fatalf("output %s parses to %v, want %v", got, term, want)
+			}
+		})
+	}
+}
+
 func TestFormatV0Source(t *testing.T) {
 	regoFiles, err := filepath.Glob("testfiles/v0/*.rego")
 	if err != nil {

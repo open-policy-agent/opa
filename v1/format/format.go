@@ -10,10 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
-	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/internal/future"
@@ -467,13 +465,6 @@ func squashTrailingNewlines(bs []byte) []byte {
 }
 
 func defaultLocation(x ast.Node) *ast.Location {
-	if t, ok := x.(*ast.Term); ok {
-		if s, ok := t.Value.(ast.String); ok {
-			if formatted, err := formatRegoString(string(s)); err == nil {
-				return ast.NewLocation([]byte(formatted), defaultLocationFile, 1, 1)
-			}
-		}
-	}
 	return ast.NewLocation([]byte(x.String()), defaultLocationFile, 1, 1)
 }
 
@@ -2084,6 +2075,7 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 		case *ast.Term:
 			if s, ok := x.Value.(ast.String); ok {
 				if ts.MultiLine {
+					w.checkValidUTF8(s, x.Location)
 					// Adjacent string parts are written as one piece of text, so collect them
 					// and write the text once the next part is not a string.
 					text += string(s)
@@ -2170,64 +2162,26 @@ func (w *writer) writeRefStringPath(s ast.String, l *ast.Location) {
 	}
 }
 
+// formatRegoString returns s as a double-quoted Rego string, as written by
+// ast.String's String method, recording an error if s is not valid UTF-8.
 func (w *writer) formatRegoString(s string, loc *ast.Location) string {
-	formatted, err := formatRegoString(s)
-	if err != nil {
-		if loc == nil {
-			loc = &ast.Location{}
-		}
-		w.errs = append(w.errs, ast.NewError(ast.FormatErr, loc, "%s", err.Error()))
+	if !w.checkValidUTF8(ast.String(s), loc) {
 		return ""
 	}
-	return formatted
+	return ast.String(s).String()
 }
 
-// formatRegoString formats s as a double-quoted Rego string literal using only
-// escape sequences accepted by the Rego parser (RFC 8259 JSON escapes). Unlike
-// strconv.Quote, non-printable runes such as \a, \v, \x02, and Unicode format
-// characters are emitted as \uXXXX escapes (or UTF-16 surrogate pairs above
-// U+FFFF), and invalid UTF-8 byte sequences return an error instead of being
-// silently replaced with U+FFFD.
-func formatRegoString(s string) (string, error) {
-	var b strings.Builder
-	b.Grow(len(s) + 2)
-	b.WriteByte('"')
-	for i := 0; i < len(s); {
-		r, size := utf8.DecodeRuneInString(s[i:])
-		if r == utf8.RuneError && size == 1 {
-			return "", fmt.Errorf("invalid UTF-8 byte 0x%02x in string", s[i])
-		}
-		i += size
-		switch r {
-		case '"':
-			b.WriteString(`\"`)
-		case '\\':
-			b.WriteString(`\\`)
-		case '\b':
-			b.WriteString(`\b`)
-		case '\f':
-			b.WriteString(`\f`)
-		case '\n':
-			b.WriteString(`\n`)
-		case '\r':
-			b.WriteString(`\r`)
-		case '\t':
-			b.WriteString(`\t`)
-		default:
-			if !strconv.IsPrint(r) {
-				if r <= 0xffff {
-					fmt.Fprintf(&b, `\u%04x`, r)
-				} else {
-					r1, r2 := utf16.EncodeRune(r)
-					fmt.Fprintf(&b, `\u%04x\u%04x`, r1, r2)
-				}
-			} else {
-				b.WriteRune(r)
-			}
-		}
+// checkValidUTF8 records an error if s is not valid UTF-8. A Rego string can't
+// represent such bytes, and writing them any other way would change the value.
+func (w *writer) checkValidUTF8(s ast.String, loc *ast.Location) bool {
+	if utf8.ValidString(string(s)) {
+		return true
 	}
-	b.WriteByte('"')
-	return b.String(), nil
+	if loc == nil {
+		loc = &ast.Location{}
+	}
+	w.errs = append(w.errs, ast.NewError(ast.FormatErr, loc, "string %v is not valid UTF-8 and cannot be written in Rego", s))
+	return false
 }
 
 func (w *writer) shouldBracketRefTerm(s string, l *ast.Location) bool {

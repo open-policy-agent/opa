@@ -17,7 +17,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"unicode"
 
 	"github.com/cespare/xxhash/v2"
 	"github.com/open-policy-agent/opa/v1/ast/location"
@@ -969,7 +968,7 @@ func (String) IsGround() bool {
 }
 
 func (str String) String() string {
-	return strconv.Quote(string(str))
+	return util.ByteSliceToString(appendQuotedString(make([]byte, 0, str.StringLength()), string(str)))
 }
 
 // Hash returns the hash code for the Value.
@@ -1084,7 +1083,7 @@ func TemplateStringTerm(multiLine bool, parts ...Node) *Term {
 // // TODO(anders): a future optimization would be to combine this with the other escaping done
 // // for strings (e.g. escaping quotes, backslashes, and JSON control characters) in a single operation
 // // to avoid multiple passes and allocations over the same string. That's currently done by
-// // strconv.Quote, so we would need to re-implement that logic in code of our own.
+// // appendEscapedString, which could be extended to escape left curly braces too.
 // // NOTE(anders): I would love to come up with a better name for this component than
 // // "TemplateStringStringPart"..
 func EscapeTemplateStringStringPart(s string) string {
@@ -3195,11 +3194,6 @@ func termSliceHash(a []*Term) int {
 		hash += v.Value.Hash()
 	}
 	return hash
-}
-
-// Detect when String() need to use expensive JSON‐escaped form
-func isControlOrBackslash(r rune) bool {
-	return r == '\\' || unicode.IsControl(r)
 }
 
 // NOTE(tsandall): The unmarshalling errors in these functions are not
