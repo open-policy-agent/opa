@@ -1,0 +1,132 @@
+---
+cases:
+  - note: safety/term expr with a ref and a call over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains i if {
+        	[[1, 2, 3][i], i, i * 2]
+        }
+    want_result:
+      - x:
+          - 0
+          - 1
+          - 2
+    sort_bindings: true
+  - note: safety/assignment with a ref and a call over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains x if {
+        	x := {data.a[i]: i * 2}
+        }
+    data:
+      a: [foo, bar]
+    want_result:
+      - x:
+          - bar: 2
+          - foo: 0
+    sort_bindings: true
+  - note: safety/call over a composite with a ref and a call over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains n if {
+        	n := count({[1, 2, 3][i], i * 2})
+        }
+    want_result:
+      - x:
+          - 1
+          - 2
+    sort_bindings: true
+  - note: safety/rule head with a ref and a call over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains [[1, 2, 3][i], i * 2]
+    want_result:
+      - x:
+          - [1, 0]
+          - [2, 2]
+          - [3, 4]
+    sort_bindings: true
+  - note: safety/comprehension head with a ref and a call over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [[y[i], i * 2] | y := [1, 2, 3]]
+    want_result:
+      - x:
+          - [1, 0]
+          - [2, 2]
+          - [3, 4]
+    sort_bindings: true
+  - note: safety/ref head key with a ref and a call over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        q[[x[i], i * 2]] := i if {
+        	x := ["a", "b"]
+        }
+
+        p := [q[["a", 0]], q[["b", 2]], count(q)]
+    want_result:
+      - x: [0, 1, 2]
+  - note: safety/composites compared with a ref and a call over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains i if {
+        	a := [0, 2, 3]
+        	[a[i]] == [i * 2]
+        }
+    want_result:
+      - x:
+          - 0
+          - 1
+    sort_bindings: true
+  - note: safety/composite with a ref and a comprehension over its var
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains x if {
+        	a := ["a", "b"]
+        	x := [a[i], {i | true}]
+        }
+    want_result:
+      - x:
+          - ["a", [0]]
+          - ["b", [1]]
+    sort_bindings: true
+  - note: safety/comprehension in a composite closing over a var bound by a ref in it
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains x if {
+        	a := [1, 2]
+        	b := ["x"]
+        	x := [a[i], [y | y := [b[j], i]]]
+        }
+    want_result:
+      - x:
+          - [1, [["x", 0]]]
+          - [2, [["x", 1]]]
+    sort_bindings: true

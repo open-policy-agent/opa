@@ -1271,6 +1271,38 @@ FAIL: 1/1
 `,
 		},
 		{
+			note: "composite with a ref and a call over its var",
+			files: map[string]string{
+				"/test.rego": `package test
+
+test_foo if {
+	a := [1, 2]
+	b := []
+	[a[i], b[j], i * 2]
+}`,
+			},
+			expected: `%ROOT%/test.rego:3:
+data.test.test_foo: FAIL (%TIME%)
+--------------------------------------------------------------------------------
+FAILURES
+--------------------------------------------------------------------------------
+data.test.test_foo: FAIL (%TIME%)
+
+  %ROOT%/test.rego:6:
+    	[a[i], b[j], i * 2]
+    	 | |   | |
+    	 | |   | undefined
+    	 | |   b[j]: undefined
+    	 | |   b: []
+    	 | 1
+    	 a[i]: 2
+    	 a: [1, 2]
+
+--------------------------------------------------------------------------------
+FAIL: 1/1
+`,
+		},
+		{
 			note: "ref equality",
 			files: map[string]string{
 				"/test.rego": `package test

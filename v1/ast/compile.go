@@ -2034,7 +2034,7 @@ func (c *Compiler) checkSafetyRuleBodies() {
 }
 
 func (c *Compiler) checkBodySafety(safe VarSet, b Body, r *Rule, scopes *ruleScopes) Body {
-	reordered, unsafe := reorderBodyForSafety(c.builtins, c.GetArity, safe, b)
+	reordered, unsafe := reorderBodyForSafety(c.builtins, c.GetArity, safe, b, c.localvargen)
 	if len(unsafe) == 0 {
 		return reordered
 	}
@@ -4631,7 +4631,16 @@ func (qc *queryCompiler) checkUndefinedFuncs(_ *QueryContext, body Body) (Body, 
 
 func (qc *queryCompiler) checkSafety(_ *QueryContext, body Body) (Body, error) {
 	safe := ReservedVars.Copy()
-	reordered, unsafe := reorderBodyForSafety(qc.compiler.builtins, qc.compiler.GetArity, safe, body)
+	reordered, unsafe := reorderBodyForSafety(qc.compiler.builtins, qc.compiler.GetArity, safe, body, nil)
+	if len(unsafe) > 0 {
+		// The generator walks the whole query, so it is only built when the
+		// body may need refs hoisted to be ordered, see hoistCompositeRefsInBody.
+		gen := newLocalVarGenerator("q", body)
+		if r, u := reorderBodyForSafety(qc.compiler.builtins, qc.compiler.GetArity, safe, body, gen); len(u) == 0 {
+			qc.refSubjects = mergeRefSubjects(qc.refSubjects, gen.subjects)
+			return r, nil
+		}
+	}
 	if errs := safetyErrorSlice(unsafe, qc.RewrittenVars(), ""); len(errs) > 0 {
 		return nil, errs
 	}
@@ -6301,9 +6310,12 @@ func (vs unsafeVars) Slice() (result []unsafePair) {
 // safe. If multiple expressions become safe in the same pass, they are added
 // in their original order. This results in minimal re-ordering of the body.
 //
-// If the body cannot be reordered to ensure safety, the second return value
-// contains a mapping of expressions to unsafe variables in those expressions.
-func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, globals VarSet, body Body) (Body, unsafeVars) {
+// If the body cannot be reordered to ensure safety and gen is set, refs nested
+// in the composites of its expressions are bound to locals first, see
+// hoistCompositeRefsInBody, and that body is returned if it can be reordered.
+// Otherwise, the second return value contains a mapping of expressions to
+// unsafe variables in those expressions.
+func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, globals VarSet, body Body, gen *localVarGenerator) (Body, unsafeVars) {
 	params := SafetyCheckVisitorParamsWithArity(arity)
 
 	vis := varVisitorPool.Get().WithParams(params)
@@ -6412,7 +6424,7 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 	// Recursively visit closures and perform the safety checks on them.
 	// Update the globals at each expression to include the variables that could
 	// be closed over.
-	xform := newBodySafetyTransformer(builtins, arity)
+	xform := newBodySafetyTransformer(builtins, arity, gen)
 	xform.gv = NewGenericVisitor(xform.Visit)
 
 	xform.unsafe = unsafe
@@ -6429,7 +6441,141 @@ func reorderBodyForSafety(builtins map[string]*Builtin, arity func(Ref) int, glo
 		xform.gv.Walk(e)
 	}
 
+	if gen != nil && len(unsafe) > 0 {
+		if hoisted, undo := hoistCompositeRefsInBody(gen, body); hoisted != nil {
+			if r, u := reorderBodyForSafety(builtins, arity, globals, hoisted, gen); len(u) == 0 {
+				return r, u
+			}
+			undo()
+		}
+	}
+
 	return reordered, unsafe
+}
+
+// hoistCompositeRefsInBody binds the refs with vars nested in the composites of
+// the expressions of body to locals, in place, and returns body with the
+// equalities binding them added ahead of those expressions, and a func undoing
+// the changes. It returns nil if there are no such refs.
+//
+// Such a ref binds its vars only together with the rest of its expression, so
+// if that expression also needs a var computed from them, neither can go first:
+// in [[1, 2][i], i * 2], the call hoisted out of the array by RewriteExprTerms
+// needs i, which only the expression holding its result binds, and the same
+// goes for a comprehension in the array closing over i. Negated expressions are
+// left as they are: hoisting a ref out of one would bind its vars outside the
+// negation, making it hold for some binding of them rather than reporting them
+// unsafe.
+func hoistCompositeRefsInBody(gen *localVarGenerator, body Body) (Body, func()) {
+	var result Body
+	var undo []func()
+	indices := make([]int, len(body))
+	for i, e := range body {
+		indices[i] = e.Index
+
+		var support []*Expr
+		if !e.Negated {
+			saved, generates := e.Copy(), len(e.generates)
+			if support = hoistCompositeRefsInExpr(gen, e); len(support) > 0 {
+				undo = append(undo, func() {
+					e.Terms = saved.Terms
+					for j := range e.With {
+						e.With[j].Value = saved.With[j].Value
+					}
+					e.generates = e.generates[:generates]
+				})
+			}
+		}
+
+		if len(support) > 0 && result == nil {
+			result = make(Body, 0, len(body)+len(support))
+			for _, prev := range body[:i] {
+				result.Append(prev)
+			}
+		}
+		if result != nil {
+			for _, s := range support {
+				result.Append(s)
+			}
+			result.Append(e)
+		}
+	}
+
+	if result == nil {
+		return nil, nil
+	}
+
+	// Appending to a body renumbers the expressions, so restore their indices.
+	return result, func() {
+		for _, f := range undo {
+			f()
+		}
+		for i, e := range body {
+			e.Index = indices[i]
+		}
+	}
+}
+
+// hoistCompositeRefsInExpr replaces the refs with vars nested in the composites
+// of expr's operands and with values by the locals of the equalities returned.
+func hoistCompositeRefsInExpr(gen *localVarGenerator, expr *Expr) (support []*Expr) {
+	// With values are evaluated outside of the with modifiers.
+	for _, w := range expr.With {
+		support = hoistCompositeRefs(gen, w.Value, support)
+	}
+	n := len(support)
+	switch terms := expr.Terms.(type) {
+	case *Term:
+		support = hoistCompositeRefs(gen, terms, support)
+	case []*Term:
+		for _, t := range terms[1:] {
+			support = hoistCompositeRefs(gen, t, support)
+		}
+	}
+	for _, s := range support[n:] {
+		s.With = expr.With
+	}
+	connectGeneratedExprs(expr, support...)
+	return support
+}
+
+func hoistCompositeRefs(gen *localVarGenerator, term *Term, support []*Expr) []*Expr {
+	elem := func(t *Term) *Term {
+		if ref, ok := t.Value.(Ref); ok && !ref.IsGround() {
+			eq := newEqualityFactory(gen).Generate(t)
+			gen.recordSubject(eq.Operand(0).Value.(Var), t)
+			support = append(support, eq)
+			return eq.Operand(0)
+		}
+		support = hoistCompositeRefs(gen, t, support)
+		return t
+	}
+
+	switch v := term.Value.(type) {
+	case Ref:
+		for _, t := range v[1:] {
+			support = hoistCompositeRefs(gen, t, support)
+		}
+	case *Array:
+		for i := range v.Len() {
+			v.set(i, elem(v.Elem(i)))
+		}
+	case *object:
+		n := len(support)
+		if cpy, _ := v.Map(func(k, v *Term) (*Term, *Term, error) {
+			return elem(k), elem(v), nil
+		}); len(support) > n {
+			term.Value = cpy
+		}
+	case *set:
+		n := len(support)
+		if cpy, _ := v.Map(func(t *Term) (*Term, error) {
+			return elem(t), nil
+		}); len(support) > n {
+			term.Value = cpy
+		}
+	}
+	return support
 }
 
 // SafetyCheckVisitorParamsWithArity installs a customVisit hook on top of
@@ -6593,16 +6739,18 @@ func unsafeImplicitBodyVars(body Body, arity func(Ref) int) VarSet {
 type bodySafetyTransformer struct {
 	builtins map[string]*Builtin
 	arity    func(Ref) int
+	gen      *localVarGenerator
 	current  *Expr
 	globals  VarSet
 	unsafe   unsafeVars
 	gv       *GenericVisitor
 }
 
-func newBodySafetyTransformer(builtins map[string]*Builtin, arity func(Ref) int) *bodySafetyTransformer {
+func newBodySafetyTransformer(builtins map[string]*Builtin, arity func(Ref) int, gen *localVarGenerator) *bodySafetyTransformer {
 	return &bodySafetyTransformer{
 		builtins: builtins,
 		arity:    arity,
+		gen:      gen,
 	}
 }
 
@@ -6676,7 +6824,7 @@ func (xform *bodySafetyTransformer) reorderComprehensionSafety(tv VarSet, body B
 		}
 	}
 
-	r, u := reorderBodyForSafety(xform.builtins, xform.arity, xform.globals, body)
+	r, u := reorderBodyForSafety(xform.builtins, xform.arity, xform.globals, body, xform.gen)
 	if len(u) == 0 {
 		return r
 	}
