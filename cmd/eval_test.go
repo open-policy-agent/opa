@@ -2196,9 +2196,7 @@ query:1 %.*%         | Index data.test.p (matched 1 rule, early exit)       {}
 %.*%/test.rego:4     | | | Exit data.test.a early                           {}
 %.*%/test.rego:7     | | Eval plus(__local2__, 1, __local0__)               {__local2__: 1}
 %.*%/test.rego:7     | | Eval __local0__ = 2                                {__local0__: 2}
-%.*%/test.rego:8     | | Eval __local3__ = data.test.a                      {data.test.a: 1}
-%.*%/test.rego:8     | | Index data.test.a (matched 1 rule, early exit)     {data.test.a: 1}
-%.*%/test.rego:8     | | Eval plus(__local3__, 2, __local1__)               {__local3__: 1}
+%.*%/test.rego:8     | | Eval plus(__local2__, 2, __local1__)               {__local2__: 1}
 %.*%/test.rego:8     | | Eval __local1__ = 3                                {__local1__: 3}
 %.*%/test.rego:6     | | Exit data.test.p early                             {}
 query:1 %.*%         | Exit data.test.p = _                                 {_: true, data.test.p: true}
@@ -2206,8 +2204,7 @@ query:1 %.*%         Redo data.test.p = _                                   {_: 
 query:1 %.*%         | Redo data.test.p = _                                 {_: true, data.test.p: true}
 %.*%/test.rego:6     | Redo data.test.p                                     {}
 %.*%/test.rego:8     | | Redo __local1__ = 3                                {__local1__: 3}
-%.*%/test.rego:8     | | Redo plus(__local3__, 2, __local1__)               {__local1__: 3, __local3__: 1}
-%.*%/test.rego:8     | | Redo __local3__ = data.test.a                      {__local3__: 1, data.test.a: 1}
+%.*%/test.rego:8     | | Redo plus(__local2__, 2, __local1__)               {__local1__: 3, __local2__: 1}
 %.*%/test.rego:7     | | Redo __local0__ = 2                                {__local0__: 2}
 %.*%/test.rego:7     | | Redo plus(__local2__, 1, __local0__)               {__local0__: 2, __local2__: 1}
 %.*%/test.rego:7     | | Redo __local2__ = data.test.a                      {__local2__: 1, data.test.a: 1}
