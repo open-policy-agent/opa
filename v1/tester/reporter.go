@@ -365,27 +365,32 @@ type JSONCoverageReporter struct {
 	Verbose   bool
 }
 
-// Report prints the test report to the reporter's output. If any tests fail or
-// encounter errors, this function returns an error.
+// Report writes the coverage report as JSON to the reporter's output. The
+// report is written even if tests fail or encounter errors, in which case the
+// returned error holds the test results as formatted by PrettyReporter.
+// Otherwise, if coverage is below the threshold, no report is written and a
+// *cover.CoverageThresholdError is returned.
 func (r JSONCoverageReporter) Report(ch chan *Result) error {
-	var failures []*Result
-	for tr := range ch {
-		if tr.Error != nil {
-			return tr.Error
+	// Results are streamed through PrettyReporter, which only keeps failures,
+	// rather than collecting every result and its trace.
+	var failed bool
+	results := make(chan *Result)
+	go func() {
+		defer close(results)
+		for tr := range ch {
+			failed = failed || tr.Fail || tr.Error != nil
+			results <- tr
 		}
-		if tr.Fail {
-			failures = append(failures, tr)
-		}
-	}
+	}()
 
-	if len(failures) > 0 {
-		reportFailures(r.Output, r.Verbose, failures)
-		return errors.New(failures[0].String())
+	var summary strings.Builder
+	if err := (PrettyReporter{Output: &summary, Verbose: r.Verbose}).Report(results); err != nil {
+		return err
 	}
 
 	report := r.Cover.Report(r.Modules)
 
-	if report.Coverage < r.Threshold {
+	if !failed && report.Coverage < r.Threshold {
 		err := cover.CoverageThresholdError{
 			Coverage:  report.Coverage,
 			Threshold: r.Threshold,
@@ -400,16 +405,15 @@ func (r JSONCoverageReporter) Report(ch chan *Result) error {
 
 	encoder := json.NewEncoder(r.Output)
 	encoder.SetIndent("", "  ")
-	return encoder.Encode(report)
-}
-
-func reportFailures(output io.Writer, verbose bool, results []*Result) {
-	ch := make(chan *Result, len(results))
-	for _, r := range results {
-		ch <- r
+	if err := encoder.Encode(report); err != nil {
+		return err
 	}
-	close(ch)
-	_ = PrettyReporter{Output: output, Verbose: verbose}.Report(ch)
+
+	if failed {
+		return errors.New(strings.TrimSuffix(summary.String(), "\n"))
+	}
+
+	return nil
 }
 
 type indentingWriter struct {
