@@ -47,6 +47,11 @@ func NilOr[T any](vals ...*T) *T {
 	return nil
 }
 
+// New simply wraps Go's `new` built-in function to allow its use in generic contexts like [Or] and [OrNew].
+func New[T any]() *T {
+	return new(T)
+}
+
 // SliceLenCompare is a convenience function for comparing / sorting
 // slices by their length using the various slices.SortX functions.
 func SliceLenCompare[T any, S ~[]T](a, b S) int {

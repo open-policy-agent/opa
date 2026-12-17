@@ -74,7 +74,7 @@ func (u *updateAST) Apply(v any) any {
 
 func newUpdateAST(data any, op storage.PatchOp, path storage.Path, idx int, value ast.Value) (*updateAST, error) {
 	switch data.(type) {
-	case ast.Null, ast.Boolean, ast.Number, ast.String:
+	case ast.Null, ast.Boolean, ast.Numeric, ast.String:
 		return nil, errors.NotFoundErr
 	}
 

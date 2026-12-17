@@ -48,7 +48,7 @@ func (pp *prettyPrinter) Before(x any) bool {
 		}
 		extras = append(extras, fmt.Sprintf("index=%d", x.Index))
 		pp.writeIndent("%v %v", TypeName(x), strings.Join(extras, " "))
-	case Null, Boolean, Number, String, Var:
+	case Null, Boolean, Numeric, String, Var:
 		pp.writeValue(x)
 	case *Not:
 		pp.writeType(x)

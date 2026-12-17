@@ -21,7 +21,7 @@ func builtinToNumber(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term
 			return iter(ast.InternedTerm(1))
 		}
 		return iter(ast.InternedTerm(0))
-	case ast.Number:
+	case ast.Numeric:
 		return iter(operands[0])
 	case ast.String:
 		strValue := string(a)
@@ -37,8 +37,7 @@ func builtinToNumber(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term
 			return builtins.NewOperandTypeErr(1, operands[0].Value, "valid number string")
 		}
 
-		_, err := strconv.ParseFloat(strValue, 64)
-		if err != nil {
+		if _, err := strconv.ParseFloat(strValue, 64); err != nil {
 			return err
 		}
 		n, err := ast.NumberChecked(strValue)

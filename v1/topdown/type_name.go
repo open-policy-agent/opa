@@ -12,22 +12,9 @@ import (
 
 func builtinTypeName(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
 	switch operands[0].Value.(type) {
-	case ast.Null:
-		return iter(ast.InternedTerm("null"))
-	case ast.Boolean:
-		return iter(ast.InternedTerm("boolean"))
-	case ast.Number:
-		return iter(ast.InternedTerm("number"))
-	case ast.String:
-		return iter(ast.InternedTerm("string"))
-	case *ast.Array:
-		return iter(ast.InternedTerm("array"))
-	case ast.Object:
-		return iter(ast.InternedTerm("object"))
-	case ast.Set:
-		return iter(ast.InternedTerm("set"))
+	case ast.Null, ast.Boolean, ast.Numeric, ast.String, *ast.Array, ast.Object, ast.Set:
+		return iter(ast.InternedTerm(ast.ValueName(operands[0].Value)))
 	}
-
 	return errors.New("illegal value")
 }
 

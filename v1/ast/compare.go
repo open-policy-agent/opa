@@ -89,8 +89,8 @@ func Compare(a, b any) int {
 			return -1
 		}
 		return 1
-	case Number:
-		return NumberCompare(a, b.(Number))
+	case Numeric:
+		return a.Compare(b.(Value))
 	case String:
 		b := b.(String)
 		if a == b {
@@ -167,7 +167,7 @@ func valueSortOrder(v Value) int {
 		return 0
 	case Boolean:
 		return 1
-	case Number:
+	case Numeric:
 		return 2
 	case String:
 		return 3
@@ -283,7 +283,7 @@ func ValueEqual(a, b Value) bool {
 	case Var:
 		bv, ok := b.(Var)
 		return ok && av == bv
-	case Number:
+	case Numeric:
 		return av.Equal(b)
 	case Ref:
 		return av.Equal(b)
@@ -364,4 +364,20 @@ func NumberCompare(x, y Number) int {
 	}
 
 	return a.Cmp(b)
+}
+
+func numberNumericCompare(x Number, y Numeric) int {
+	// Happy path: y doesn't need to be compared as string
+	if i, ok := x.Int64(); ok {
+		if j, ok := y.Int64(); ok {
+			if i == j {
+				return 0
+			}
+			if i < j {
+				return -1
+			}
+			return 1
+		}
+	}
+	return NumberCompare(x, Number(y.String()))
 }

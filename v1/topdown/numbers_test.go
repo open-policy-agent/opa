@@ -36,7 +36,7 @@ func TestRandIntnNegative(t *testing.T) {
 		t.Fatal("expected one result")
 	}
 
-	x, ok := qrs[0][ast.Var("out")].Value.(ast.Number).Int()
+	x, ok := qrs[0][ast.Var("out")].Value.(ast.Int64er).Int64()
 	if !ok {
 		t.Fatal("expected int")
 	}
