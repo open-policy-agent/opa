@@ -54,3 +54,64 @@ func TestFormatGeneratedStringTermWithControlChars(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestFormatNonPrintableRunesAndSurrogatePairs(t *testing.T) {
+	// Non-printable BMP runes (U+FEFF, U+202E, U+200B) and supplementary-plane
+	// non-printable rune U+E0001 (UTF-16 surrogate pair \udb40\udc01).
+	raw := "a\ufeff\u202e\u200b\U000e0001b"
+	formatted, err := Ast(ast.StringTerm(raw))
+	if err != nil {
+		t.Fatalf("Ast failed: %v", err)
+	}
+
+	want := `"a\ufeff\u202e\u200b\udb40\udc01b"`
+	got := strings.TrimSpace(string(formatted))
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	// Verify the formatted literal re-parses back to the exact original string.
+	modSrc := "package p\n\nx := " + got + "\n"
+	mod, err := ast.ParseModuleWithOpts("p.rego", modSrc, ast.ParserOptions{RegoVersion: ast.RegoV1})
+	if err != nil {
+		t.Fatalf("re-parse failed: %v\n%s", err, modSrc)
+	}
+	parsed := string(mod.Rules[0].Head.Value.Value.(ast.String))
+	if parsed != raw {
+		t.Fatalf("round-trip mismatch: got %q, want %q", parsed, raw)
+	}
+}
+
+func TestFormatInvalidUTF8StringReturnsError(t *testing.T) {
+	t.Run("standalone string term", func(t *testing.T) {
+		out, err := Ast(ast.StringTerm("\xff"))
+		if err == nil {
+			t.Fatalf("expected error for invalid UTF-8 string, got output %q", string(out))
+		}
+	})
+
+	t.Run("module with generated invalid UTF-8 string", func(t *testing.T) {
+		mod := ast.MustParseModuleWithOpts("package p\n\nallow if input.x == \"placeholder\"\n", ast.ParserOptions{RegoVersion: ast.RegoV1})
+		mod.Rules[0].Body[0].Operands()[1] = ast.StringTerm("\xff")
+		out, err := Ast(mod)
+		if err == nil {
+			t.Fatalf("expected error for invalid UTF-8 in module, got:\n%s", string(out))
+		}
+	})
+}
+
+func TestFormatAstStringWithoutLocationInElseBranch(t *testing.T) {
+	rule := ast.MustParseRuleWithOpts("r := \"a\" if { input.x } else := y if { y := \"b\" }", ast.ParserOptions{RegoVersion: ast.RegoV1})
+	// Replace the string term inside the else branch with a generated term that
+	// has no Location, exercising the nil-location path in writeTermParens.
+	rule.Else.Body[0].Operands()[1] = ast.StringTerm("fallback\x07")
+
+	formatted, err := Ast(rule)
+	if err != nil {
+		t.Fatalf("Ast failed on else branch string without location: %v", err)
+	}
+	got := string(formatted)
+	if !strings.Contains(got, `"fallback\u0007"`) {
+		t.Fatalf("expected escaped fallback string in output, got:\n%s", got)
+	}
+}

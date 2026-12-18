@@ -10,8 +10,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/internal/future"
 	"github.com/open-policy-agent/opa/v1/ast"
@@ -466,7 +469,9 @@ func squashTrailingNewlines(bs []byte) []byte {
 func defaultLocation(x ast.Node) *ast.Location {
 	if t, ok := x.(*ast.Term); ok {
 		if s, ok := t.Value.(ast.String); ok {
-			return ast.NewLocation([]byte(formatRegoString(string(s))), defaultLocationFile, 1, 1)
+			if formatted, err := formatRegoString(string(s)); err == nil {
+				return ast.NewLocation([]byte(formatted), defaultLocationFile, 1, 1)
+			}
 		}
 	}
 	return ast.NewLocation([]byte(x.String()), defaultLocationFile, 1, 1)
@@ -1000,7 +1005,7 @@ func (w *writer) writeHead(head *ast.Head, isDefault bool, isExpandedConst bool,
 		w.write(ref[0].String())
 		w.write("[")
 		if s, ok := ref[1].Value.(ast.String); ok {
-			w.write(formatRegoString(string(s)))
+			w.write(w.formatRegoString(string(s), ref[1].Location))
 		} else {
 			w.write(ref[1].String())
 		}
@@ -1935,8 +1940,8 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 			return nil, err
 		}
 	case ast.String:
-		if term.Location == nil || len(term.Location.Text) == 0 {
-			w.write(formatRegoString(string(x)))
+		if term.Location == nil || len(term.Location.Text) == 0 || term.Location.File == defaultLocationFile {
+			w.write(w.formatRegoString(string(x), term.Location))
 		} else if term.Location.Text[0] == '`' {
 			// To preserve raw strings, we need to output the original text,
 			w.writeBytes(term.Location.Text)
@@ -1957,7 +1962,7 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 			if !found {
 				// If no quoted string was found, that means it is a key being formatted to a string
 				// e.g. partial_set.y to partial_set["y"]
-				w.write(formatRegoString(string(x)))
+				w.write(w.formatRegoString(string(x), term.Location))
 			} else {
 				w.writeBytes(quote)
 				w.writeBytes(after)
@@ -2089,8 +2094,10 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 					w.write(multiLineTemplateText(text, beforeExpr))
 					text = ""
 				} else {
-					str := ast.EscapeTemplateStringStringPart(formatRegoString(string(s)))
-					w.write(str[1 : len(str)-1])
+					if formatted := w.formatRegoString(string(s), x.Location); len(formatted) >= 2 {
+						str := ast.EscapeTemplateStringStringPart(formatted)
+						w.write(str[1 : len(str)-1])
+					}
 				}
 			} else {
 				s := x.String()
@@ -2157,21 +2164,40 @@ func (w *writer) writeBracketed(str string) {
 func (w *writer) writeRefStringPath(s ast.String, l *ast.Location) {
 	str := string(s)
 	if w.shouldBracketRefTerm(str, l) {
-		w.writeBracketed(formatRegoString(str))
+		w.writeBracketed(w.formatRegoString(str, l))
 	} else {
 		w.write("." + str)
 	}
 }
 
+func (w *writer) formatRegoString(s string, loc *ast.Location) string {
+	formatted, err := formatRegoString(s)
+	if err != nil {
+		if loc == nil {
+			loc = &ast.Location{}
+		}
+		w.errs = append(w.errs, ast.NewError(ast.FormatErr, loc, "%s", err.Error()))
+		return ""
+	}
+	return formatted
+}
+
 // formatRegoString formats s as a double-quoted Rego string literal using only
 // escape sequences accepted by the Rego parser (RFC 8259 JSON escapes). Unlike
-// strconv.Quote, control characters such as \a, \v, and \x02 are emitted as
-// \uXXXX escapes rather than Go-specific escapes.
-func formatRegoString(s string) string {
+// strconv.Quote, non-printable runes such as \a, \v, \x02, and Unicode format
+// characters are emitted as \uXXXX escapes (or UTF-16 surrogate pairs above
+// U+FFFF), and invalid UTF-8 byte sequences return an error instead of being
+// silently replaced with U+FFFD.
+func formatRegoString(s string) (string, error) {
 	var b strings.Builder
 	b.Grow(len(s) + 2)
 	b.WriteByte('"')
-	for _, r := range s {
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && size == 1 {
+			return "", fmt.Errorf("invalid UTF-8 byte 0x%02x in string", s[i])
+		}
+		i += size
 		switch r {
 		case '"':
 			b.WriteString(`\"`)
@@ -2188,15 +2214,20 @@ func formatRegoString(s string) string {
 		case '\t':
 			b.WriteString(`\t`)
 		default:
-			if r < 0x20 {
-				fmt.Fprintf(&b, `\u%04x`, r)
+			if !strconv.IsPrint(r) {
+				if r <= 0xffff {
+					fmt.Fprintf(&b, `\u%04x`, r)
+				} else {
+					r1, r2 := utf16.EncodeRune(r)
+					fmt.Fprintf(&b, `\u%04x\u%04x`, r1, r2)
+				}
 			} else {
 				b.WriteRune(r)
 			}
 		}
 	}
 	b.WriteByte('"')
-	return b.String()
+	return b.String(), nil
 }
 
 func (w *writer) shouldBracketRefTerm(s string, l *ast.Location) bool {
