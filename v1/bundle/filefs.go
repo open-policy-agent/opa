@@ -58,7 +58,7 @@ func (d *dirLoaderFS) walkDir(path string, dirEntry fs.DirEntry, err error) erro
 	}
 
 	if dirEntry.IsDir() {
-		if d.filter != nil && d.filter(path, info, getdepthFS(path, true)) {
+		if d.filter != nil && path != d.root && d.filter(path, info, getdepthFS(path, true)) {
 			return fs.SkipDir
 		}
 	} else if dirEntry.Type().IsRegular() || (dirEntry.Type()&fs.ModeSymlink != 0 && d.followSymlinks) {

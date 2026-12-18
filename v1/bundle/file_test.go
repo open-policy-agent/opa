@@ -268,21 +268,14 @@ func TestTarballLoaderWithFilterDir(t *testing.T) {
 		}
 
 		loader := NewTarballLoaderWithBaseURL(f, tarballFile).WithFilter(func(abspath string, info os.FileInfo, depth int) bool {
-			return getFilter("*_test.rego")(abspath, info, depth)
+			return getFilter("*_test.rego")(abspath, info, depth) || getFilter("a")(abspath, info, depth)
 		})
 
 		defer f.Close()
 
-		tl, ok := loader.(*tarballLoader)
-		if !ok {
-			t.Fatal("Expected tar loader instance")
-		}
-
-		tl.skipDir = map[string]struct{}{"a": {}}
-
 		fileCount := 0
 		for {
-			f, err := tl.NextFile()
+			f, err := loader.NextFile()
 			if err != nil && err != io.EOF {
 				t.Fatalf("Unexpected error: %s", err)
 			} else if err == io.EOF {
@@ -325,6 +318,7 @@ func TestTarballLoaderWithFilterDirEntries(t *testing.T) {
 			name:   "dot-slash prefixed hidden directory skipped with ignore dot-star",
 			ignore: ".*",
 			entries: []tarEntry{
+				{name: "./", isDir: true},
 				{name: "./.hidden/", isDir: true},
 				{name: "./.hidden/policy.rego", content: "package hidden\np = 1"},
 				{name: "./.hidden/sub/", isDir: true},
@@ -348,6 +342,37 @@ func TestTarballLoaderWithFilterDirEntries(t *testing.T) {
 				{name: "policy.rego", content: "package root\ns = 1"},
 			},
 			expected: []string{"ab/policy.rego", "policy.rego"},
+		},
+		{
+			name:   "dot-slash prefixed hidden directory without an entry skipped with ignore dot-star",
+			ignore: ".*",
+			entries: []tarEntry{
+				{name: "./", isDir: true},
+				{name: "./policy.rego", content: "package root\ns = 1"},
+				{name: "./.github/policy.rego", content: "package github\np = 1"},
+			},
+			expected: []string{"./policy.rego"},
+		},
+		{
+			name:   "directories without entries skipped",
+			ignore: "vendor",
+			entries: []tarEntry{
+				{name: "/vendor/policy.rego", content: "package vendor\np = 1"},
+				{name: "/vendor/sub/policy.rego", content: "package sub\nq = 1"},
+				{name: "/policy.rego", content: "package root\ns = 1"},
+			},
+			expected: []string{"/policy.rego"},
+		},
+		{
+			name:   "file listed before its directory entry skipped",
+			ignore: "a",
+			entries: []tarEntry{
+				{name: "a/b.rego", content: "package b\np = 1"},
+				{name: "a/", isDir: true},
+				{name: "a/c.rego", content: "package c\nq = 1"},
+				{name: "policy.rego", content: "package root\ns = 1"},
+			},
+			expected: []string{"policy.rego"},
 		},
 	}
 
@@ -381,9 +406,7 @@ func TestTarballLoaderWithFilterDirEntries(t *testing.T) {
 				t.Fatalf("gzip Close: %v", err)
 			}
 
-			loader := NewTarballLoaderWithBaseURL(&buf, "").WithFilter(func(abspath string, info os.FileInfo, depth int) bool {
-				return getFilter(tc.ignore)(abspath, info, depth)
-			})
+			loader := NewTarballLoaderWithBaseURL(&buf, "").WithFilter(getFilter(tc.ignore))
 
 			var got []string
 			for {
@@ -503,6 +526,48 @@ func TestDirectoryLoaderWithFilterDir(t *testing.T) {
 		}
 	})
 
+}
+
+func TestDirectoryLoaderWithFilterMatchingRoot(t *testing.T) {
+	files := map[string]string{
+		"/.bundle/policy.rego":         "package foo\n p = 1",
+		"/.bundle/.hidden/policy.rego": "package hidden\n q = 1",
+		"/.bundle/sub/policy.rego":     "package sub\n r = 1",
+	}
+
+	expectedFiles := map[string]string{
+		"/policy.rego":     "package foo\n p = 1",
+		"/sub/policy.rego": "package sub\n r = 1",
+	}
+
+	test.WithTempFS(files, func(rootDir string) {
+		root := filepath.Join(rootDir, ".bundle")
+		testLoader(t, NewDirectoryLoader(root).WithFilter(getFilter(".*")), root, expectedFiles)
+	})
+}
+
+func TestGetDepth(t *testing.T) {
+	cases := []struct {
+		path  string
+		isDir bool
+		want  int
+	}{
+		{path: "policy.rego", want: 1},
+		{path: "/policy.rego", want: 1},
+		{path: "a/b/c.rego", want: 2},
+		{path: "./a/b/c.rego", want: 2},
+		{path: filepath.Join("a", "b", "c.rego"), want: 2},
+		{path: "b/", isDir: true, want: 1},
+		{path: "./b/", isDir: true, want: 1},
+		{path: "/a/b/", isDir: true, want: 2},
+		{path: filepath.Join("a", "b"), isDir: true, want: 2},
+	}
+
+	for _, tc := range cases {
+		if got := getdepth(tc.path, tc.isDir); got != tc.want {
+			t.Errorf("getdepth(%q, %t) = %d, want %d", tc.path, tc.isDir, got, tc.want)
+		}
+	}
 }
 
 func testGetTarballFile(t *testing.T, root string) *os.File {

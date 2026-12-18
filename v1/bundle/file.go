@@ -133,6 +133,8 @@ type DirectoryLoader interface {
 	// NextFile must return io.EOF if there is no next value. The returned
 	// descriptor should *always* be closed when no longer needed.
 	NextFile() (*Descriptor, error)
+	// WithFilter skips the files and directories, other than the loader's
+	// root, for which filter returns true.
 	WithFilter(filter filter.LoaderFilter) DirectoryLoader
 	WithPathFormat(PathFormat) DirectoryLoader
 	WithSizeLimitBytes(sizeLimitBytes int64) DirectoryLoader
@@ -248,7 +250,7 @@ func (d *dirLoader) NextFile() (*Descriptor, error) {
 				}
 				d.files = append(d.files, path)
 			} else if info.Mode().IsDir() {
-				if d.filter != nil && d.filter(filepath.ToSlash(path), info, getdepth(path, true)) {
+				if d.filter != nil && path != d.walkRoot && d.filter(filepath.ToSlash(path), info, getdepth(path, true)) {
 					return filepath.SkipDir
 				}
 			}
@@ -284,7 +286,7 @@ type tarballLoader struct {
 	files             []file
 	idx               int
 	filter            filter.LoaderFilter
-	skipDir           map[string]struct{}
+	skipDir           map[string]bool
 	pathFormat        PathFormat
 	maxSizeLimitBytes int64
 }
@@ -356,7 +358,7 @@ func (t *tarballLoader) NextFile() (*Descriptor, error) {
 		t.files = []file{}
 
 		if t.skipDir == nil {
-			t.skipDir = map[string]struct{}{}
+			t.skipDir = map[string]bool{}
 		}
 
 		for {
@@ -372,26 +374,8 @@ func (t *tarballLoader) NextFile() (*Descriptor, error) {
 			if header.Typeflag == tar.TypeReg {
 
 				if t.filter != nil {
-					if t.filter(filepath.ToSlash(header.Name), header.FileInfo(), getdepth(header.Name, false)) {
-						continue
-					}
-
-					basePath := strings.Trim(path.Dir(filepath.ToSlash(header.Name)), "/")
-
-					// check if the directory is to be skipped
-					if _, ok := t.skipDir[basePath]; ok {
-						continue
-					}
-
-					match := false
-					for p := range t.skipDir {
-						if p == "" || strings.HasPrefix(basePath, p+"/") {
-							match = true
-							break
-						}
-					}
-
-					if match {
+					name := filepath.ToSlash(header.Name)
+					if t.skippedDir(path.Dir(name), nil) || t.filter(name, header.FileInfo(), getdepth(header.Name, false)) {
 						continue
 					}
 				}
@@ -411,11 +395,9 @@ func (t *tarballLoader) NextFile() (*Descriptor, error) {
 				f.reader = buf
 
 				t.files = append(t.files, f)
-			} else if header.Typeflag == tar.TypeDir {
-				cleanedPath := filepath.ToSlash(header.Name)
-				if t.filter != nil && t.filter(cleanedPath, header.FileInfo(), getdepth(header.Name, true)) {
-					t.skipDir[strings.Trim(path.Clean(cleanedPath), "/")] = struct{}{}
-				}
+			} else if header.Typeflag == tar.TypeDir && t.filter != nil {
+				// Decide on the directory now so the filter sees its entry's metadata.
+				t.skippedDir(path.Clean(filepath.ToSlash(header.Name)), header)
 			}
 		}
 	}
@@ -493,14 +475,33 @@ func NewIterator(raw []Raw) storage.Iterator {
 	return &it
 }
 
-func getdepth(path string, isDir bool) int {
-	if isDir {
-		cleanedPath := strings.Trim(filepath.ToSlash(path), "/")
-		return segmentCount(cleanedPath)
+// skippedDir reports whether dir, a cleaned slash path, or a directory above it
+// is excluded by the filter. Archives need not have entries for directories,
+// nor list them before their contents, so each directory is filtered when first
+// seen and the result cached. hdr is dir's entry, or nil if none has been read.
+func (t *tarballLoader) skippedDir(dir string, hdr *tar.Header) bool {
+	key := strings.Trim(dir, "/")
+	if key == "" || key == "." { // the archive root
+		return false
 	}
+	if skip, ok := t.skipDir[key]; ok {
+		return skip
+	}
+	if hdr == nil {
+		hdr = &tar.Header{Name: dir + "/", Typeflag: tar.TypeDir}
+	}
+	skip := t.skippedDir(path.Dir(dir), nil) ||
+		t.filter(filepath.ToSlash(hdr.Name), hdr.FileInfo(), getdepth(hdr.Name, true))
+	t.skipDir[key] = skip
+	return skip
+}
 
-	basePath := strings.Trim(filepath.Dir(filepath.ToSlash(path)), "/")
-	return segmentCount(basePath)
+func getdepth(p string, isDir bool) int {
+	p = path.Clean(filepath.ToSlash(p))
+	if !isDir {
+		p = path.Dir(p)
+	}
+	return segmentCount(strings.Trim(p, "/"))
 }
 
 // segmentCount avoids the []string allocation of len(strings.Split(path, "/")).
