@@ -22,6 +22,8 @@ import (
 	"github.com/open-policy-agent/opa/internal/debug"
 	"github.com/open-policy-agent/opa/internal/file/archive"
 	"github.com/open-policy-agent/opa/internal/ref"
+	"github.com/open-policy-agent/opa/internal/wasm/encoding"
+	"github.com/open-policy-agent/opa/internal/wasm/module"
 	"github.com/open-policy-agent/opa/v1/ast"
 	"github.com/open-policy-agent/opa/v1/bundle"
 	"github.com/open-policy-agent/opa/v1/format"
@@ -30,6 +32,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/rego"
 	"github.com/open-policy-agent/opa/v1/util"
 	"github.com/open-policy-agent/opa/v1/util/test"
+	"github.com/open-policy-agent/opa/v1/version"
 )
 
 func TestCompilerV1Module(t *testing.T) {
@@ -2213,6 +2216,24 @@ func TestCompilerWasmTarget(t *testing.T) {
 
 			if len(compiler.bundle.WasmModules) == 0 {
 				t.Fatal("expected to find compiled wasm module")
+			}
+
+			mod, err := encoding.ReadModule(bytes.NewReader(compiler.bundle.WasmModules[0].Raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(mod.Customs, func(section module.CustomSection) bool {
+				return section.Name == "producers"
+			})
+			if i < 0 {
+				t.Fatal("expected to find a producers custom section")
+			}
+			// The producers section holds length-prefixed names, so check that
+			// both the tool name and the version were recorded in it.
+			for _, want := range []string{"opa", version.Version} {
+				if !bytes.Contains(mod.Customs[i].Data, []byte(want)) {
+					t.Errorf("producers section %q does not mention %q", mod.Customs[i].Data, want)
+				}
 			}
 
 			if len(compiler.bundle.Wasm) != 0 {

@@ -59,6 +59,16 @@ one entrypoint rule (specified by `-e`, or a metadata `entrypoint` annotation).
 opa build -t wasm -e example/allow example.rego
 ```
 
+The compiled module records the OPA version in the `producers` custom section,
+as the WebAssembly tool conventions describe, so any tool that reads that
+section can tell which OPA version built it:
+
+```bash
+wasm-tools metadata show policy.wasm
+```
+
+This is separate from the Wasm ABI version exported by the module.
+
 The output of a Wasm module built this way contain the `result` of evaluating the
 entrypoint rule. For example:
 
