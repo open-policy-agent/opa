@@ -77,6 +77,19 @@ func TestRejectsKeyOfAnotherParameterSet(t *testing.T) {
 	}
 }
 
+func TestRejectsUninitializedKeys(t *testing.T) {
+	for _, key := range []*mldsa.PrivateKey{nil, {}} {
+		if _, err := Sign(MLDSA44, key, []byte("message")); err == nil {
+			t.Error("expected signing with a nil or zero private key to fail")
+		}
+	}
+	for _, key := range []*mldsa.PublicKey{nil, {}} {
+		if err := Verify(MLDSA44, key, []byte("message"), nil); err == nil {
+			t.Error("expected verification with a nil or zero public key to fail")
+		}
+	}
+}
+
 func TestRejectsKeyOfAnotherType(t *testing.T) {
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {

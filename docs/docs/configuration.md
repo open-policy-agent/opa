@@ -928,7 +928,8 @@ The following signing algorithms are supported:
 
 The ML-DSA algorithms are only available when OPA is built with Go 1.27 or later, which official OPA releases are.
 They are not available in builds that use the FIPS 140-3 Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0`), because
-that module does not include ML-DSA. A build without ML-DSA rejects these algorithms when it loads the configuration.
+that module does not include ML-DSA. This also applies to `GOFIPS140=certified` when it selects v1.0.0.
+A build without ML-DSA rejects these algorithms when it loads the configuration.
 ML-DSA keys use the PEM encodings from [RFC 9881](https://www.rfc-editor.org/rfc/rfc9881.html): `PUBLIC KEY` (PKIX) for
 verification and `PRIVATE KEY` (PKCS #8) for signing.
 

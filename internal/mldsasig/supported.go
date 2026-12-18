@@ -36,9 +36,14 @@ func Sign(alg string, key any, message []byte) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s: expected an ML-DSA private key, got %T", alg, key)
 	}
+	if k == nil || *k == (mldsa.PrivateKey{}) {
+		return nil, fmt.Errorf("%s: nil or uninitialized ML-DSA private key", alg)
+	}
 	if got := k.PublicKey().Parameters(); got != params {
 		return nil, fmt.Errorf("%s: the key is an %s key", alg, got)
 	}
+	// Use randomized signing to help protect against side-channel and fault
+	// attacks. Signing the same bundle twice can produce different signatures.
 	return k.Sign(nil, message, nil)
 }
 
@@ -52,6 +57,9 @@ func Verify(alg string, key any, message, signature []byte) error {
 	k, ok := key.(*mldsa.PublicKey)
 	if !ok {
 		return fmt.Errorf("%s: expected an ML-DSA public key, got %T", alg, key)
+	}
+	if k == nil || *k == (mldsa.PublicKey{}) {
+		return fmt.Errorf("%s: nil or uninitialized ML-DSA public key", alg)
 	}
 	if got := k.Parameters(); got != params {
 		return fmt.Errorf("%s: the key is an %s key", alg, got)

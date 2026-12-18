@@ -95,9 +95,7 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 	return string(signed), nil
 }
 
-// signMLDSA returns token as a compact JWS signed with ML-DSA. The protected
-// header has the same fields that jwx writes for the other algorithms, except
-// that "kid" is left out when keyID is empty.
+// signMLDSA returns token as a compact JWS signed with ML-DSA.
 func signMLDSA(token jwt.Token, alg string, privateKey any, keyID string) (string, error) {
 	header, err := json.Marshal(struct {
 		Algorithm string `json:"alg"`

@@ -3,7 +3,7 @@
 // license that can be found in the LICENSE file.
 
 // Package mldsasig signs and verifies with ML-DSA (FIPS 204), under the JOSE
-// algorithm names from RFC 9881.
+// algorithm names from RFC 9964.
 //
 // ML-DSA needs crypto/mldsa, which ships with Go 1.27 and is not part of the
 // FIPS 140-3 Go Cryptographic Module v1.0.0. Builds without it still compile
