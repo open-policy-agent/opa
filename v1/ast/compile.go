@@ -16,6 +16,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/debug"
 	"github.com/open-policy-agent/opa/internal/gojsonschema"
+	"github.com/open-policy-agent/opa/v1/ast/internal/keyword"
 	"github.com/open-policy-agent/opa/v1/ast/location"
 	"github.com/open-policy-agent/opa/v1/metrics"
 	"github.com/open-policy-agent/opa/v1/types"
@@ -1279,12 +1280,10 @@ func (c *Compiler) buildComprehensionIndices() {
 // built-in function dependencies will have already been added by the type
 // checker.
 func (c *Compiler) buildRequiredCapabilities() {
-
 	features := map[string]struct{}{}
 
 	// extract required keywords from modules
-
-	keywords := map[string]struct{}{}
+	var keywords keyword.Bits
 
 	for _, name := range c.sorted {
 		baseline := c.moduleRegoVersion(c.Modules[name]).Min()
@@ -1300,26 +1299,16 @@ func (c *Compiler) buildRequiredCapabilities() {
 					features[FeatureRegoV2Import] = struct{}{}
 				}
 			case path.HasPrefix(futureKeywordsPrefix):
-				importable := futureKeywordsForBaseline(baseline)
-				if len(path) == 2 {
-					for kw := range importable {
-						// Don't output experimental keywords for wildcard imports
-						if _, internal := experimentalFutureKeywords[kw]; internal {
-							continue
-						}
-						keywords[kw] = struct{}{}
-					}
-				} else {
-					kw := string(path[2].Value.(String))
-					if _, ok := importable[kw]; ok {
-						keywords[kw] = struct{}{}
-					}
+				if importable := futureKeywordsForBaseline(baseline); len(path) == 2 {
+					keywords |= importable
+				} else if kw := keyword.Named(path[2].Value.(String)); importable.Has(kw) {
+					keywords |= kw
 				}
 			}
 		}
 	}
 
-	c.Required.FutureKeywords = util.KeysSorted(keywords)
+	c.Required.FutureKeywords = keywords.Names()
 
 	// extract required features from modules
 
@@ -9014,7 +9003,7 @@ func safetyErrorSlice(unsafe unsafeVars, rewritten map[Var]Var, scope string) (r
 			if hasNonAssignmentLHS && (assignmentLHS.Contains(v) || assignmentLHS.Contains(pair.Var)) {
 				continue
 			}
-			if _, ok := allFutureKeywords[string(v)]; ok {
+			if keyword.FutureBits.Has(keyword.Named(v)) {
 				result = append(result, NewError(UnsafeVarErr, pair.Loc,
 					"var %[1]v is unsafe%[2]v (hint: `import future.keywords.%[1]v` to import a future keyword)", v, scope))
 				continue

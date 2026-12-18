@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/open-policy-agent/opa/v1/ast/internal/keyword"
 	"github.com/open-policy-agent/opa/v1/ast/internal/tokens"
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -310,7 +311,7 @@ func TestRefTermsContainingKeywords(t *testing.T) {
 		caps := CapabilitiesForThisVersion(CapabilitiesRegoVersion(RegoV0))
 		popts := ParserOptions{RegoVersion: RegoV0, Capabilities: caps}
 
-		for kw := range futureKeywordsV0 {
+		for _, kw := range keyword.FutureV0Bits.Names() {
 			popts.FutureKeywords = []string{kw}
 
 			t.Run(kw, func(t *testing.T) {
@@ -572,7 +573,7 @@ func TestRefTermsContainingKeywords_NoCapability(t *testing.T) {
 		caps = removeCapabilityFeature(caps, FeatureKeywordsInRefs)
 		popts := ParserOptions{RegoVersion: RegoV0, Capabilities: caps}
 
-		for kw := range futureKeywordsV0 {
+		for _, kw := range keyword.FutureV0Bits.Names() {
 			popts.FutureKeywords = []string{kw}
 
 			t.Run(kw, func(t *testing.T) {
@@ -730,7 +731,7 @@ func TestCallRefTermsContainingKeywords(t *testing.T) {
 		caps := CapabilitiesForThisVersion(CapabilitiesRegoVersion(RegoV0))
 		popts := ParserOptions{RegoVersion: RegoV0, Capabilities: caps}
 
-		for kw := range futureKeywordsV0 {
+		for _, kw := range keyword.FutureV0Bits.Names() {
 			popts.FutureKeywords = []string{kw}
 
 			t.Run(kw, func(t *testing.T) {
@@ -3759,7 +3760,7 @@ func TestFutureAndRegoV1ImportsExtraction(t *testing.T) {
 				}
 			}
 			for _, kw := range tc.absent {
-				if parser.s.s.IsKeyword(kw) {
+				if parser.s.s.HasKeyword(keyword.Named(kw)) {
 					t.Errorf("expected %q not to be a keyword, but it yields token %v", kw, parser.s.s.Keyword(kw))
 				}
 			}
