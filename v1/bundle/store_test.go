@@ -5000,17 +5000,24 @@ func TestDeltaBundleActivate_LogicalKeywords(t *testing.T) {
 	verifyBundleModulesCompiled(t, deltaCompiler, bundles)
 
 	var ands, ors int
+	var orExpr *ast.Expr
 	ast.WalkExprs(deltaCompiler.Modules["bundle1/a/policy.rego"], func(e *ast.Expr) bool {
 		switch {
 		case e.IsAnd():
 			ands++
 		case e.IsOr():
 			ors++
+			orExpr = e
 		}
 		return false
 	})
-	if ands != 1 || ors != 1 {
-		t.Fatalf("expected 1 and-expression and 1 or-expression after delta activation, got %d and %d", ands, ors)
+	// No-op `and` is flattened into sequential expressions during compilation,
+	// so the compiled `or` retains its two-expression right-hand body.
+	if ands != 0 || ors != 1 {
+		t.Fatalf("expected 0 and-expressions and 1 or-expression after delta activation, got %d and %d", ands, ors)
+	}
+	if orTerms, ok := orExpr.Terms.(*ast.LogicalOr); !ok || len(orTerms.Rhs) != 2 {
+		t.Fatalf("expected flattened 2-expression body on or RHS after delta activation, got %v", orExpr)
 	}
 
 	store.AssertValid(t)
