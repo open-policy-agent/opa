@@ -94,4 +94,44 @@ a if {
 			t.Fatalf("expected no errors, got: %v", c.Errors)
 		}
 	})
+
+	t.Run("not block with with-modifier checks both with and body", func(t *testing.T) {
+		module := `package p
+
+import future.keywords.not
+
+bad_fn(x) := true
+
+a if {
+	not {
+		x := 1
+		startswith(x, "a")
+	} with input as {"s": "hello"}
+}
+
+b if {
+	not {
+		startswith("abc", "a")
+	} with startswith as bad_fn
+}
+
+c if {
+	not {
+		startswith(input.s, "a")
+	} with input as {"s": "hello"}
+}
+`
+		c := NewCompiler()
+		c.Compile(map[string]*Module{"test.rego": MustParseModule(module)})
+		if len(c.Errors) != 2 {
+			t.Fatalf("expected 2 type errors, got %d: %v", len(c.Errors), c.Errors)
+		}
+		got := c.Errors.Error()
+		if !strings.Contains(got, "startswith: invalid argument(s)") {
+			t.Errorf("expected startswith type error inside not.Body, got: %s", got)
+		}
+		if !strings.Contains(got, "startswith: arity mismatch") {
+			t.Errorf("expected startswith arity mismatch from with modifier, got: %s", got)
+		}
+	})
 }
