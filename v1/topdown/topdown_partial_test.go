@@ -5026,7 +5026,15 @@ q if { input.x = 7 }`},
 			query:           "data.test.p = x",
 			modules: []string{`package test
 				p := {k: v | v := input[k]; v > 0 and v < 10}`},
-			wantQueries: []string{`x = {k1: __local0__1 | __local0__1 = input[k1]; gt(__local0__1, 0) and lt(__local0__1, 10)}`},
+			wantQueries: []string{`x = {k1: __local0__1 | __local0__1 = input[k1]; gt(__local0__1, 0); lt(__local0__1, 10)}`},
+		},
+		{
+			note:            "object comprehension: body contains explicit and with unknowns",
+			logicalKeywords: true,
+			query:           "data.test.p = x",
+			modules: []string{`package test
+				p := {k: v | v := input[k]; { v > 0 } and { v < 10 }}`},
+			wantQueries: []string{`x = {k1: __local0__1 | __local0__1 = input[k1]; { gt(__local0__1, 0) } and { lt(__local0__1, 10) }}`},
 		},
 
 		// copy-propagation

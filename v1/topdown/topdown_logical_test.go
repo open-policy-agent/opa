@@ -674,3 +674,77 @@ func TestTopDownLogicalRuleIndexing(t *testing.T) {
 		})
 	}
 }
+
+func TestTopDownLogicalAndWildcardCardinality(t *testing.T) {
+	t.Parallel()
+
+	// Wildcard iteration inside an `and` operand must keep single-result
+	// (findOne) semantics and not be flattened into the enclosing comprehension.
+	module := `package test
+		import future.keywords.and
+		p := [1 | { input.arr[_] == 1 } and true]`
+
+	c := ast.NewCompiler()
+	c.Compile(map[string]*ast.Module{"test": ast.MustParseModuleWithOpts(module, logicalParserOptions())})
+	if c.Failed() {
+		t.Fatal(c.Errors)
+	}
+
+	res, err := NewQuery(ast.MustParseBody("data.test.p = x")).
+		WithCompiler(c).
+		WithInput(ast.MustParseTerm(`{"arr": [1, 1, 1]}`)).
+		Run(t.Context())
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(res) != 1 {
+		t.Fatalf("expected 1 result, got %d: %v", len(res), res)
+	}
+	exp := ast.MustParseTerm(`[1]`)
+	if exp.Value.Compare(res[0]["x"].Value) != 0 {
+		t.Errorf("expected %v, got %v", exp, res[0]["x"])
+	}
+}
+
+func BenchmarkLogicalAndImplicitVsExplicit(b *testing.B) {
+	module := `package p
+		import future.keywords.and
+
+		r1 if input.x and input.y and input.z and input.foo and input.bar and input.baz
+
+		r2 if {
+			input.x
+			input.y
+			input.z
+			input.foo
+			input.bar
+			input.baz
+		}`
+
+	c := ast.NewCompiler()
+	c.Compile(map[string]*ast.Module{"p.rego": ast.MustParseModuleWithOpts(module, logicalParserOptions())})
+	if c.Failed() {
+		b.Fatal(c.Errors)
+	}
+	input := ast.MustParseTerm(`{"x": true, "y": true, "z": true, "foo": true, "bar": true, "baz": true}`)
+
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{name: "implicit_and", query: "data.p.r2"},
+		{name: "explicit_and", query: "data.p.r1"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			body := ast.MustParseBody(tc.query)
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				res, err := NewQuery(body).WithCompiler(c).WithInput(input).Run(b.Context())
+				if err != nil || len(res) == 0 {
+					b.Fatalf("unexpected result: res=%v err=%v", res, err)
+				}
+			}
+		})
+	}
+}

@@ -1560,6 +1560,8 @@ func TestPrettyTraceLogical(t *testing.T) {
 func TestTraceLogicalAnd(t *testing.T) {
 	t.Parallel()
 
+	// Explicit operand bodies are not flattened by the compiler, so they
+	// exercise evalLogicalAnd's per-operand Enter/Exit/Fail trace events.
 	tests := []traceLogicalCase{
 		{
 			note:  "both succeed: enter+exit on each operand",
@@ -1567,7 +1569,7 @@ func TestTraceLogicalAnd(t *testing.T) {
 			module: `package test
 				import future.keywords.and
 				p if {
-					true and true
+					{ true } and { true }
 				}`,
 			exp: []string{
 				`Enter true {} (qid=2, pqid=1)`,
@@ -1582,13 +1584,13 @@ func TestTraceLogicalAnd(t *testing.T) {
 			module: `package test
 				import future.keywords.and
 				p if {
-					false and true
+					{ false } and { true }
 				}`,
 			exp: []string{
 				`Enter false {} (qid=2, pqid=1)`,
 				`Fail false {} (qid=2, pqid=1)`,
 				// Outer evalStep wrapper Fail at the rule-body qid — no paired Enter at qid=1.
-				`Fail false and true {} (qid=1, pqid=0)`,
+				`Fail { false } and { true } {} (qid=1, pqid=0)`,
 			},
 			unwanted: []string{
 				// RHS must not be entered when LHS already failed.
@@ -1596,7 +1598,7 @@ func TestTraceLogicalAnd(t *testing.T) {
 				`Eval true {} (qid=3, pqid=1)`,
 			},
 			// Wrapper emits Fail; the eval method must not duplicate it.
-			expFailCountFor: `false and true`,
+			expFailCountFor: `{ false } and { true }`,
 			expFailCount:    1,
 		},
 		{
@@ -1605,17 +1607,34 @@ func TestTraceLogicalAnd(t *testing.T) {
 			module: `package test
 				import future.keywords.and
 				p if {
-					true and false
+					{ true } and { false }
 				}`,
 			exp: []string{
 				`Enter true {} (qid=2, pqid=1)`,
 				`Exit true {} (qid=2, pqid=1)`,
 				`Enter false {} (qid=3, pqid=1)`,
 				`Fail false {} (qid=3, pqid=1)`,
-				`Fail true and false {} (qid=1, pqid=0)`,
+				`Fail { true } and { false } {} (qid=1, pqid=0)`,
 			},
-			expFailCountFor: `true and false`,
+			expFailCountFor: `{ true } and { false }`,
 			expFailCount:    1,
+		},
+		{
+			note:  "implicit no-op and is flattened into sequential eval in rule body",
+			query: "data.test.p = x",
+			module: `package test
+				import future.keywords.and
+				p if {
+					false and true
+				}`,
+			exp: []string{
+				`Eval false {} (qid=1, pqid=0)`,
+				`Fail false {} (qid=1, pqid=0)`,
+			},
+			unwanted: []string{
+				`Enter false {} (qid=2, pqid=1)`,
+				`Eval true {} (qid=1, pqid=0)`,
+			},
 		},
 	}
 

@@ -230,6 +230,7 @@ const (
 	StageCheckSafetyRuleHeads       StageID = "CheckSafetyRuleHeads"
 	StageCheckSafetyRuleBodies      StageID = "CheckSafetyRuleBodies"
 	StageRewriteEquals              StageID = "RewriteEquals"
+	StageRewriteLogicalAnd          StageID = "RewriteLogicalAnd"
 	StageRewriteDynamicTerms        StageID = "RewriteDynamicTerms"
 	StageRewriteTestRulesForTracing StageID = "RewriteTestRulesForTracing"
 	StageCheckRecursion             StageID = "CheckRecursion"
@@ -273,6 +274,7 @@ func AllStages() []StageID {
 		StageCheckSafetyRuleHeads,
 		StageCheckSafetyRuleBodies,
 		StageRewriteEquals,
+		StageRewriteLogicalAnd,
 		StageRewriteDynamicTerms,
 		StageRewriteTestRulesForTracing,
 		StageCheckRecursion,
@@ -492,6 +494,7 @@ func NewCompiler() *Compiler {
 		{StageCheckSafetyRuleHeads, "compile_stage_check_safety_rule_heads", c.checkSafetyRuleHeads},
 		{StageCheckSafetyRuleBodies, "compile_stage_check_safety_rule_bodies", c.checkSafetyRuleBodies},
 		{StageRewriteEquals, "compile_stage_rewrite_equals", c.rewriteEquals},
+		{StageRewriteLogicalAnd, "compile_stage_rewrite_logical_and", c.rewriteLogicalAnd},
 		{StageRewriteDynamicTerms, "compile_stage_rewrite_dynamic_terms", c.rewriteDynamicTerms},                       // stages before CheckTypes must not rewrite hoisted terms, see recordSubjectNoCopy
 		{StageRewriteTestRulesForTracing, "compile_stage_rewrite_test_rules_for_tracing", c.rewriteTestRuleEqualities}, // must run after RewriteDynamicTerms
 		{StageCheckRecursion, "compile_stage_check_recursion", c.checkRecursion},
@@ -3647,6 +3650,245 @@ func (c *Compiler) rewriteEquals() {
 	}
 }
 
+// rewriteLogicalAnd flattens `and` expressions that are semantically
+// equivalent to sequential expressions in the enclosing body.
+func (c *Compiler) rewriteLogicalAnd() {
+	for _, name := range c.sorted {
+		mod := c.Modules[name]
+		for _, rule := range mod.Rules {
+			WalkRules(rule, func(r *Rule) bool {
+				safe := ReservedVars.Copy()
+				if len(r.Head.Args) > 0 {
+					vis := varVisitorPool.Get()
+					vis.Clear().WithParams(VarVisitorParams{SkipWildcardVars: true}).WalkArgs(r.Head.Args)
+					safe.Update(vis.vars)
+					varVisitorPool.Put(vis)
+				}
+				r.Body = flattenLogicalAndBody(r.Body, safe, c.builtins, c.GetArity)
+				flattenLogicalAndInNode(r.Head.Key, safe, c.builtins, c.GetArity)
+				flattenLogicalAndInNode(r.Head.Value, safe, c.builtins, c.GetArity)
+				return false
+			})
+		}
+	}
+}
+
+func flattenLogicalAndInNode(node any, safe VarSet, builtins map[string]*Builtin, arity func(Ref) int) {
+	if node == nil {
+		return
+	}
+	if t, ok := node.(*Term); ok && t == nil {
+		return
+	}
+	NewGenericVisitor(func(x any) bool {
+		switch x := x.(type) {
+		case *ArrayComprehension:
+			compSafe := safe.Copy()
+			x.Body = flattenLogicalAndBody(x.Body, compSafe, builtins, arity)
+			flattenLogicalAndInNode(x.Term, compSafe, builtins, arity)
+			return true
+		case *SetComprehension:
+			compSafe := safe.Copy()
+			x.Body = flattenLogicalAndBody(x.Body, compSafe, builtins, arity)
+			flattenLogicalAndInNode(x.Term, compSafe, builtins, arity)
+			return true
+		case *ObjectComprehension:
+			compSafe := safe.Copy()
+			x.Body = flattenLogicalAndBody(x.Body, compSafe, builtins, arity)
+			flattenLogicalAndInNode(x.Key, compSafe, builtins, arity)
+			flattenLogicalAndInNode(x.Value, compSafe, builtins, arity)
+			return true
+		}
+		return false
+	}).Walk(node)
+}
+
+func flattenLogicalAndBody(body Body, safe VarSet, builtins map[string]*Builtin, arity func(Ref) int) Body {
+	if len(body) == 0 {
+		return body
+	}
+
+	vis := varVisitorPool.Get()
+	defer varVisitorPool.Put(vis)
+	output := NewVarSet()
+
+	var result Body
+	for i, expr := range body {
+		switch t := expr.Terms.(type) {
+		case *Every:
+			flattenLogicalAndInNode(t.Domain, safe, builtins, arity)
+			evSafe := safe.Copy()
+			evSafe.Update(t.KeyValueVars())
+			t.Body = flattenLogicalAndBody(t.Body, evSafe, builtins, arity)
+		case *Not:
+			t.Body = flattenLogicalAndBody(t.Body, safe.Copy(), builtins, arity)
+		case *LogicalOr:
+			t.Lhs = flattenLogicalAndBody(t.Lhs, safe.Copy(), builtins, arity)
+			t.Rhs = flattenLogicalAndBody(t.Rhs, safe.Copy(), builtins, arity)
+		case *LogicalAnd:
+			t.Lhs = flattenLogicalAndBody(t.Lhs, safe.Copy(), builtins, arity)
+			t.Rhs = flattenLogicalAndBody(t.Rhs, safe.Copy(), builtins, arity)
+		default:
+			switch ts := expr.Terms.(type) {
+			case *Term:
+				flattenLogicalAndInNode(ts, safe, builtins, arity)
+			case []*Term:
+				for _, t := range ts {
+					flattenLogicalAndInNode(t, safe, builtins, arity)
+				}
+			}
+		}
+		for _, w := range expr.With {
+			flattenLogicalAndInNode(w.Value, safe, builtins, arity)
+		}
+
+		if a, ok := expr.Terms.(*LogicalAnd); ok && canFlattenLogicalAnd(expr, a, safe, builtins, arity, vis) {
+			if result == nil {
+				result = make(Body, 0, len(body)+len(a.Lhs)+len(a.Rhs)-1)
+				for _, prev := range body[:i] {
+					result.Append(prev)
+				}
+			}
+			for _, e := range a.Lhs {
+				result.Append(e)
+			}
+			for _, e := range a.Rhs {
+				result.Append(e)
+			}
+		} else if result != nil {
+			result.Append(expr)
+		}
+
+		clear(output)
+		safe.Update(outputVarsForExpr(expr, arity, safe, output, vis))
+	}
+
+	if result != nil {
+		return result
+	}
+	return body
+}
+
+func canFlattenLogicalAnd(expr *Expr, a *LogicalAnd, safe VarSet, builtins map[string]*Builtin, arity func(Ref) int, vis *VarVisitor) bool {
+	if expr.Negated || len(expr.With) > 0 {
+		return false
+	}
+	if a.ExplicitLhs || a.ExplicitRhs {
+		return false
+	}
+	return isSingleResultClosedOperand(a.Lhs, safe, builtins, arity, vis) &&
+		isSingleResultClosedOperand(a.Rhs, safe, builtins, arity, vis)
+}
+
+func isSingleResultClosedOperand(body Body, safe VarSet, builtins map[string]*Builtin, arity func(Ref) int, vis *VarVisitor) bool {
+	params := VarVisitorParams{
+		SkipRefCallHead: true,
+		SkipClosures:    true,
+		SkipWithTarget:  true,
+	}
+	var localSafe VarSet
+	hasSafe := func(v Var) bool {
+		return safe.Contains(v) || (localSafe != nil && localSafe.Contains(v))
+	}
+	for _, e := range body {
+		if e.IsAssignment() {
+			return false
+		}
+		switch t := e.Terms.(type) {
+		case *SomeDecl:
+			return false
+		case *Not, *LogicalOr, *LogicalAnd:
+			for _, w := range e.With {
+				vis.Clear().WithParams(params).Walk(w.Value)
+				for v := range vis.vars {
+					if !hasSafe(v) {
+						return false
+					}
+				}
+			}
+		case *Every:
+			vis.Clear().WithParams(params).Walk(t.Domain)
+			for v := range vis.vars {
+				if !hasSafe(v) {
+					return false
+				}
+			}
+			for _, w := range e.With {
+				vis.Clear().WithParams(params).Walk(w.Value)
+				for v := range vis.vars {
+					if !hasSafe(v) {
+						return false
+					}
+				}
+			}
+		default:
+			if hasRelationBuiltinCall(e, builtins) {
+				return false
+			}
+			// Allow compiler-generated temporary output vars (e.g. from
+			// rewriteExprTerms hoisting a nested call like count(input.y) == 3)
+			// provided all inputs are already safe and the call is single-output.
+			var outVar Var
+			if e.IsCall() {
+				ops := e.Operands()
+				if n := arity(e.Operator()); n >= 0 && len(ops) == n+1 {
+					if v, ok := ops[n].Value.(Var); ok && v.IsGenerated() && !v.IsWildcard() {
+						outVar = v
+					}
+				}
+			}
+			vis.Clear().WithParams(params).Walk(e)
+			for v := range vis.vars {
+				if !hasSafe(v) && v != outVar {
+					return false
+				}
+			}
+			if outVar != "" {
+				if localSafe == nil {
+					localSafe = NewVarSet()
+				}
+				localSafe.Add(outVar)
+			}
+		}
+	}
+	return true
+}
+
+func hasRelationBuiltinCall(expr *Expr, builtins map[string]*Builtin) bool {
+	if expr.IsCall() {
+		if bi := builtins[expr.Operator().String()]; bi != nil && bi.Relation {
+			return true
+		}
+	}
+	found := false
+	vis := NewGenericVisitor(func(x any) bool {
+		switch x := x.(type) {
+		case *ArrayComprehension, *SetComprehension, *ObjectComprehension, *Every, *Not, *LogicalAnd, *LogicalOr:
+			return true
+		case Call:
+			if len(x) > 0 {
+				if bi := builtins[x[0].String()]; bi != nil && bi.Relation {
+					found = true
+					return true
+				}
+			}
+		}
+		return found
+	})
+	switch ts := expr.Terms.(type) {
+	case *Term:
+		vis.Walk(ts)
+	case []*Term:
+		for _, t := range ts {
+			vis.Walk(t)
+			if found {
+				return true
+			}
+		}
+	}
+	return found
+}
+
 func (c *Compiler) rewriteDynamicTerms() {
 	f := newEqualityFactory(c.localvargen)
 	for _, name := range c.sorted {
@@ -4476,6 +4718,7 @@ func (qc *queryCompiler) Compile(query Body) (Body, error) {
 		{StageRewriteWithValues, "query_compile_stage_rewrite_with_values", qc.rewriteWithModifiers},
 		{StageCheckUndefinedFuncs, "query_compile_stage_check_undefined_funcs", qc.checkUndefinedFuncs},
 		{StageCheckSafety, "query_compile_stage_check_safety", qc.checkSafety},
+		{StageRewriteLogicalAnd, "query_compile_stage_rewrite_logical_and", qc.rewriteLogicalAnd},
 		{StageRewriteDynamicTerms, "query_compile_stage_rewrite_dynamic_terms", qc.rewriteDynamicTerms}, // see recordSubjectNoCopy
 		{StageCheckTypes, "query_compile_stage_check_types", qc.checkTypes},
 		{StageCheckUnsafeBuiltins, "query_compile_stage_check_unsafe_builtins", qc.checkUnsafeBuiltins},
@@ -4559,6 +4802,10 @@ func (*queryCompiler) rewriteComprehensionTerms(_ *QueryContext, body Body) (Bod
 		return nil, err
 	}
 	return node.(Body), nil
+}
+
+func (qc *queryCompiler) rewriteLogicalAnd(_ *QueryContext, body Body) (Body, error) {
+	return flattenLogicalAndBody(body, ReservedVars.Copy(), qc.compiler.builtins, qc.compiler.GetArity), nil
 }
 
 func (qc *queryCompiler) rewriteDynamicTerms(_ *QueryContext, body Body) (Body, error) {
