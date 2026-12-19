@@ -3308,7 +3308,7 @@ is_pod(kind) if kind.kinds == "Pod"
 ```
 
 As a function can have multiple definitions, or an `else` or `default`, to handle different values, an error is only reported if none of them can succeed for the types of the arguments passed.
-Definitions that check the type of a value, like `is_object(kind)` or `type_name(kind) == "object"`, are left out for the types that can't pass the check, as they aren't meant to handle them.
+Definitions that check the type of a value, like `is_object(kind)`, `type_name(kind) == "object"` or `kind != null`, are left out for the types that can't pass the check, as they aren't meant to handle them.
 Only checks written directly in the body of a definition are recognized, so these are still checked against types they aren't meant to handle:
 
 - Checks inside a comprehension or `every`, like `[kind.kind | is_object(kind)]`
@@ -3316,6 +3316,16 @@ Only checks written directly in the body of a definition are recognized, so thes
 - Checks written in other ways, like `type_name(kind) in {"object", "array"}`, `is_object(kind) == true`, or `type_name(kind) == t`
 
 To avoid errors for those, write a definition for each type, or use `else`, with a check like `is_object(kind)` directly in its body.
+
+A negated expression is always true if what it negates can't succeed for the types of the arguments, so it isn't an error.
+This is how a definition handles a missing field, like `not kind.version` when `kind` has no `version`:
+
+```rego
+api_version(kind) := kind.version
+api_version(kind) := "v1" if not kind.version
+```
+
+Negated calls to functions are still checked, like `not is_pod(kind)`, as a function that can't succeed for its arguments is more likely a mistake than a check.
 
 ### Schema annotations
 

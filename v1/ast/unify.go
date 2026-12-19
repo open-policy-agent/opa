@@ -4,7 +4,31 @@
 
 package ast
 
-func isRefSafe(ref Ref, safe VarSet) bool {
+// safeVarsView is a read-only view of the vars in base or added, minus those
+// in excluded. It lets us layer vars over a safe set without copying it. The
+// zero values of added and excluded add and remove nothing.
+type safeVarsView struct {
+	base     VarSet
+	added    VarSet
+	excluded VarSet
+}
+
+// Contains reports whether v is in the view.
+func (s safeVarsView) Contains(v Var) bool {
+	return (s.base.Contains(v) || s.added.Contains(v)) && !s.excluded.Contains(v)
+}
+
+// containsAll reports whether every var in vs is in the view.
+func (s safeVarsView) containsAll(vs VarSet) bool {
+	for v := range vs {
+		if !s.Contains(v) {
+			return false
+		}
+	}
+	return true
+}
+
+func isRefSafe(ref Ref, safe safeVarsView) bool {
 	switch head := ref[0].Value.(type) {
 	case Var:
 		return safe.Contains(head)
@@ -13,16 +37,16 @@ func isRefSafe(ref Ref, safe VarSet) bool {
 	default:
 		vis := varVisitorPool.Get().WithParams(SafetyCheckVisitorParams)
 		vis.Walk(ref[0])
-		isSafe := vis.Vars().DiffCount(safe) == 0
+		isSafe := safe.containsAll(vis.Vars())
 		varVisitorPool.Put(vis)
 		return isSafe
 	}
 }
 
-func isCallSafe(call Call, safe VarSet) bool {
+func isCallSafe(call Call, safe safeVarsView) bool {
 	vis := varVisitorPool.Get().WithParams(SafetyCheckVisitorParams)
 	vis.Walk(call)
-	isSafe := vis.Vars().DiffCount(safe) == 0
+	isSafe := safe.containsAll(vis.Vars())
 	varVisitorPool.Put(vis)
 
 	return isSafe
@@ -32,6 +56,12 @@ func isCallSafe(call Call, safe VarSet) bool {
 // terms a and b is evaluated. The unifier assumes that variables in the VarSet safe are already
 // unified.
 func Unify(safe VarSet, a *Term, b *Term) VarSet {
+	return unifyView(safeVarsView{base: safe}, a, b)
+}
+
+// unifyView is like Unify, but assumes that the variables in the view safe are
+// already unified. We only read the view, so callers can keep using its sets.
+func unifyView(safe safeVarsView, a *Term, b *Term) VarSet {
 	u := &unifier{
 		safe:    safe,
 		unified: VarSet{},
@@ -42,7 +72,7 @@ func Unify(safe VarSet, a *Term, b *Term) VarSet {
 }
 
 type unifier struct {
-	safe    VarSet
+	safe    safeVarsView
 	unified VarSet
 	unknown map[Var]VarSet
 }
@@ -223,13 +253,17 @@ func (u *unifier) unifyAll(a Var, b Value) {
 			SkipClosures:   true,
 		})
 		vis.Walk(b)
-		unsafe := vis.Vars().Diff(u.safe).Diff(u.unified)
-		if len(unsafe) == 0 {
-			u.markSafe(a)
-		} else {
-			for v := range unsafe {
+		// Marking a var unknown doesn't make any var safe, so we can mark them
+		// as we find them.
+		allSafe := true
+		for v := range vis.Vars() {
+			if !u.isSafe(v) {
+				allSafe = false
 				u.markUnknown(a, v)
 			}
+		}
+		if allSafe {
+			u.markSafe(a)
 		}
 		varVisitorPool.Put(vis)
 	}

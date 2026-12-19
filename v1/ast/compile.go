@@ -370,10 +370,7 @@ func (qc *QueryContext) Copy() *QueryContext {
 	if cpy.Package != nil {
 		cpy.Package = qc.Package.Copy()
 	}
-	cpy.Imports = make([]*Import, len(qc.Imports))
-	for i := range qc.Imports {
-		cpy.Imports[i] = qc.Imports[i].Copy()
-	}
+	cpy.Imports = util.Map(qc.Imports, (*Import).Copy)
 	return &cpy
 }
 
@@ -2370,6 +2367,7 @@ func (c *Compiler) checkTypes() {
 		WithBuiltins(c.builtins).
 		WithRequiredCapabilities(c.Required).
 		WithVarRewriter(rewriteRefErrVars(c.localvargen.subjects, c.RewrittenVars)).
+		WithDedupedRefs(c.localvargen.dedupedRefs).
 		WithDependentsResolver(c.dependentRuleRefs).
 		WithDependenciesResolver(c.ruleDependencies).
 		WithReplacedRules(c.replacedRules).
@@ -2381,6 +2379,7 @@ func (c *Compiler) checkTypes() {
 		as = c.annotationSet
 	}
 	env, errs := checker.CheckTypes(env, sorted, as)
+	c.localvargen.dedupedRefs = nil
 	c.errRecoverable(errs...)
 	c.TypeEnv = env
 	c.checkLazyBuiltins()
@@ -2504,6 +2503,11 @@ func (c *Compiler) compile() {
 	plan := c.getOrBuildPlan()
 
 	defer c.sortErrors()
+	defer func() {
+		if c.localvargen != nil {
+			c.localvargen.dedupedRefs = nil
+		}
+	}()
 
 	if c.metrics != nil {
 		for _, s := range plan.stages {
@@ -4614,6 +4618,7 @@ type queryCompiler struct {
 	typeEnv               *TypeEnv
 	rewritten             map[Var]Var
 	refSubjects           map[Var]Value
+	dedupedRefs           map[*Expr][]Ref
 	after                 map[string][]QueryCompilerStageDefinition
 	unsafeBuiltins        map[string]struct{}
 	comprehensionIndices  map[*Term]*ComprehensionIndex
@@ -4724,6 +4729,9 @@ func (qc *queryCompiler) Compile(query Body) (Body, error) {
 	}
 
 	qctx := qc.qctx.Copy()
+	defer func() {
+		qc.dedupedRefs = nil
+	}()
 
 	for _, s := range stages {
 		var err error
@@ -4805,6 +4813,7 @@ func (qc *queryCompiler) rewriteDynamicTerms(_ *QueryContext, body Body) (Body, 
 	f := newEqualityFactory(gen)
 	body = rewriteDynamics(f, body)
 	qc.refSubjects = mergeRefSubjects(qc.refSubjects, gen.subjects)
+	qc.dedupedRefs = gen.dedupedRefs
 	return body, nil
 }
 
@@ -4882,8 +4891,11 @@ func (qc *queryCompiler) checkTypes(_ *QueryContext, body Body) (Body, error) {
 		WithSchemaSet(qc.compiler.schemaSet).
 		WithInputType(qc.compiler.inputType).
 		WithDependentsResolver(qc.compiler.dependentRuleRefs).
-		WithVarRewriter(rewriteRefErrVars(qc.refSubjects, qc.rewritten, qc.compiler.RewrittenVars))
+		WithVarRewriter(rewriteRefErrVars(qc.refSubjects, qc.rewritten, qc.compiler.RewrittenVars)).
+		WithDedupedRefs(qc.dedupedRefs)
 	qc.typeEnv, errs = checker.CheckBody(qc.compiler.TypeEnv, body)
+	checker.WithDedupedRefs(nil)
+	qc.dedupedRefs = nil
 	if len(errs) > 0 {
 		return nil, errs
 	}
@@ -7041,22 +7053,29 @@ func outputVarsForExprEq(expr *Expr, safe VarSet, output VarSet) VarSet {
 	// Clear the shared buffer before use. Callers of outputVarsForExpr reuse the
 	// same VarSet across candidate expressions in a single reorderBodyForSafety
 	// pass. Without this, leftover bindings from an earlier (not-yet-schedulable)
-	// call expression can leak into Unify() via the safe basis and incorrectly
-	// mark an equality as grounded. See issue #8302.
+	// call expression can leak into the unify basis (output is its added layer)
+	// and incorrectly mark an equality as grounded. See issue #8302.
 	clear(output)
 
 	output = outputVarsForTerms(expr, safe, output)
-	output.Update(safe)
+
+	// We unify against a view of safe plus output, so the cost doesn't grow
+	// with the size of safe.
+	basis := safeVarsView{base: safe, added: output}
 	if expr.fromAssignment {
-		// The LHS of `:=` is a pure output; excluding it from the safe basis
+		// The LHS of `:=` is a pure output. Excluding it from the safe basis
 		// stops the RHS being made safe by unifying backwards through the LHS.
-		// See issue #3546.
+		// See issue #3546. We delete the LHS vars from output and mask them in
+		// safe through the view.
+		lhs := VarSet{}
 		WalkVars(expr.Operand(0), func(v Var) bool {
+			lhs.Add(v)
 			delete(output, v)
 			return false
 		})
+		basis.excluded = lhs
 	}
-	output.Update(Unify(output, expr.Operand(0), expr.Operand(1)))
+	output.Update(unifyView(basis, expr.Operand(0), expr.Operand(1)))
 
 	diff := output.Diff(safe)
 
@@ -7085,16 +7104,12 @@ func outputVarsForExprCall(expr *Expr, arity int, safe VarSet, terms []*Term, vi
 	vis = ClearOrNewVarVisitor(vis).WithParams(params)
 	vis.WalkArgs(Args(terms[:numInputTerms]))
 
-	unsafe := vis.Vars()
-	for i := range output {
-		delete(unsafe, i)
-	}
-	for i := range safe {
-		delete(unsafe, i)
-	}
-
-	if len(unsafe) > 0 {
-		return VarSet{}
+	// We return no outputs unless every input var is safe or bound by a ref in
+	// expr.
+	for v := range vis.Vars() {
+		if !safe.Contains(v) && !output.Contains(v) {
+			return VarSet{}
+		}
 	}
 
 	vis = vis.Clear().WithParams(params)
@@ -7112,7 +7127,7 @@ func outputVarsForTerms(expr any, safe, output VarSet) VarSet {
 		case *SetComprehension, *ArrayComprehension, *ObjectComprehension, *TemplateString:
 			return true
 		case Ref:
-			if !isRefSafe(r, safe) {
+			if !isRefSafe(r, safeVarsView{base: safe}) {
 				return true
 			}
 			if !r.IsGround() {
@@ -7153,6 +7168,11 @@ type localVarGenerator struct {
 	// so errors can render the original expression (e.g. [1, 2][i] instead of
 	// __local0__[i], or p[input.x] instead of p[__local0__]). Populated lazily.
 	subjects map[Var]Value
+
+	// dedupedRefs maps an expression to ground refs whose hoisted binding was
+	// reused in RewriteDynamicTerms, so CheckTypes still checks each occurrence.
+	// Populated lazily and cleared after CheckTypes.
+	dedupedRefs map[*Expr][]Ref
 }
 
 // recordSubject records that local stands in for value. The value is copied, as
@@ -7180,6 +7200,13 @@ func (l *localVarGenerator) putSubject(local Var, value Value) {
 		l.subjects = map[Var]Value{}
 	}
 	l.subjects[local] = value
+}
+
+func (l *localVarGenerator) recordDedupedRef(expr *Expr, ref Ref) {
+	if l.dedupedRefs == nil {
+		l.dedupedRefs = map[*Expr][]Ref{}
+	}
+	l.dedupedRefs[expr] = append(l.dedupedRefs[expr], ref)
 }
 
 func newLocalVarGeneratorForModuleSet(sorted []string, modules map[string]*Module) *localVarGenerator {
@@ -7750,6 +7777,29 @@ func rewriteDynamicsShallow(original *Expr, f *equalityFactory, term *Term, resu
 	return result, term
 }
 
+type dynamicRefEntry struct {
+	hash  int
+	ref   Ref
+	local Var
+}
+
+type dynamicRefCache struct {
+	entries []dynamicRefEntry
+}
+
+func (c *dynamicRefCache) lookup(ref Ref, hash int) (Var, bool) {
+	for _, entry := range c.entries {
+		if entry.hash == hash && entry.ref.Equal(ref) {
+			return entry.local, true
+		}
+	}
+	return "", false
+}
+
+func (c *dynamicRefCache) add(ref Ref, hash int, local Var) {
+	c.entries = append(c.entries, dynamicRefEntry{hash: hash, ref: ref, local: local})
+}
+
 // rewriteDynamics will rewrite the body so that dynamic terms (i.e., refs and
 // comprehensions) are bound to vars earlier in the query. This translation
 // results in eager evaluation.
@@ -7762,49 +7812,51 @@ func rewriteDynamicsShallow(original *Expr, f *equalityFactory, term *Term, resu
 //
 // __local0__ = data.bar; foo(__local0__) = 1
 func rewriteDynamics(f *equalityFactory, body Body) Body {
+	var stackBuf [4]dynamicRefEntry
+	cache := &dynamicRefCache{entries: stackBuf[:0]}
 	result := make(Body, 0, len(body))
 	for _, expr := range body {
 		switch {
 		case expr.IsEquality():
-			result = rewriteDynamicsEqExpr(f, expr, result)
+			result = rewriteDynamicsEqExpr(f, cache, expr, result)
 		case expr.IsCall():
-			result = rewriteDynamicsCallExpr(f, expr, result)
+			result = rewriteDynamicsCallExpr(f, cache, expr, result)
 		case expr.IsEvery():
-			result = rewriteDynamicsEveryExpr(f, expr, result)
+			result = rewriteDynamicsEveryExpr(f, cache, expr, result)
 		case expr.IsNot():
 			result = rewriteDynamicsNotExpr(f, expr, result)
 		case expr.IsAnd(), expr.IsOr():
 			result = rewriteDynamicsLogicalExpr(f, expr, result)
 		default:
-			result = rewriteDynamicsTermExpr(f, expr, result)
+			result = rewriteDynamicsTermExpr(f, cache, expr, result)
 		}
 	}
 	return result
 }
 
-func rewriteDynamicsEqExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsEqExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	if !validEqAssignArgCount(expr) {
 		return appendToBody(result, expr)
 	}
 	terms := expr.Terms.([]*Term)
-	result, terms[1] = rewriteDynamicsInTerm(expr, f, terms[1], result)
-	result, terms[2] = rewriteDynamicsInTerm(expr, f, terms[2], result)
+	result, terms[1] = rewriteDynamicsInTerm(expr, f, cache, terms[1], result)
+	result, terms[2] = rewriteDynamicsInTerm(expr, f, cache, terms[2], result)
 	result.Append(expr)
 	return result
 }
 
-func rewriteDynamicsCallExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsCallExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	terms := expr.Terms.([]*Term)
 	for i := 1; i < len(terms); i++ {
-		result, terms[i] = rewriteDynamicsOne(expr, f, terms[i], result)
+		result, terms[i] = rewriteDynamicsOne(expr, f, cache, terms[i], result)
 	}
 	result.Append(expr)
 	return result
 }
 
-func rewriteDynamicsEveryExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsEveryExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	ev := expr.Terms.(*Every)
-	result, ev.Domain = rewriteDynamicsOne(expr, f, ev.Domain, result)
+	result, ev.Domain = rewriteDynamicsOne(expr, f, cache, ev.Domain, result)
 	ev.Body = rewriteDynamics(f, ev.Body)
 	result.Append(expr)
 	return result
@@ -7830,18 +7882,18 @@ func rewriteDynamicsLogicalExpr(f *equalityFactory, expr *Expr, result Body) Bod
 	return result
 }
 
-func rewriteDynamicsTermExpr(f *equalityFactory, expr *Expr, result Body) Body {
+func rewriteDynamicsTermExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	term := expr.Terms.(*Term)
-	result, expr.Terms = rewriteDynamicsInTerm(expr, f, term, result)
+	result, expr.Terms = rewriteDynamicsInTerm(expr, f, cache, term, result)
 	result.Append(expr)
 	return result
 }
 
-func rewriteDynamicsInTerm(original *Expr, f *equalityFactory, term *Term, result Body) (Body, *Term) {
+func rewriteDynamicsInTerm(original *Expr, f *equalityFactory, cache *dynamicRefCache, term *Term, result Body) (Body, *Term) {
 	switch v := term.Value.(type) {
 	case Ref:
 		for i := 1; i < len(v); i++ {
-			result, v[i] = rewriteDynamicsOne(original, f, v[i], result)
+			result, v[i] = rewriteDynamicsOne(original, f, cache, v[i], result)
 		}
 	case *ArrayComprehension:
 		v.Body = rewriteDynamics(f, v.Body)
@@ -7852,27 +7904,44 @@ func rewriteDynamicsInTerm(original *Expr, f *equalityFactory, term *Term, resul
 	case *Not:
 		v.Body = rewriteDynamics(f, v.Body)
 	default:
-		result, term = rewriteDynamicsOne(original, f, term, result)
+		result, term = rewriteDynamicsOne(original, f, cache, term, result)
 	}
 	return result, term
 }
 
-func rewriteDynamicsOne(original *Expr, f *equalityFactory, term *Term, result Body) (Body, *Term) {
+func rewriteDynamicsOne(original *Expr, f *equalityFactory, cache *dynamicRefCache, term *Term, result Body) (Body, *Term) {
 	switch v := term.Value.(type) {
 	case Ref:
 		for i := 1; i < len(v); i++ {
-			result, v[i] = rewriteDynamicsOne(original, f, v[i], result)
+			result, v[i] = rewriteDynamicsOne(original, f, cache, v[i], result)
+		}
+		canCache := len(original.With) == 0 && !original.Negated && len(v) > 0
+		var refHash int
+		if canCache {
+			head, ok := v[0].Value.(Var)
+			canCache = ok && isRootDocument(head) && v.IsGround()
+		}
+		if canCache {
+			refHash = v.Hash()
+			if local, ok := cache.lookup(v, refHash); ok {
+				f.gen.recordDedupedRef(original, v)
+				return result, VarTerm(string(local)).SetLocation(term.Location)
+			}
 		}
 		generated := f.Generate(term)
 		generated.With = original.With
 		result.Append(generated)
 		connectGeneratedExprs(original, generated)
-		f.gen.recordSubjectNoCopy(generated.Operand(0).Value.(Var), term)
+		local := generated.Operand(0).Value.(Var)
+		f.gen.recordSubjectNoCopy(local, term)
+		if canCache {
+			cache.add(v, refHash, local)
+		}
 		return result, result[len(result)-1].Operand(0)
 	case *Array:
 		for i := range v.Len() {
 			var t *Term
-			result, t = rewriteDynamicsOne(original, f, v.Elem(i), result)
+			result, t = rewriteDynamicsOne(original, f, cache, v.Elem(i), result)
 			v.set(i, t)
 		}
 		return result, term
@@ -7880,8 +7949,8 @@ func rewriteDynamicsOne(original *Expr, f *equalityFactory, term *Term, result B
 		pairs := make([][2]*Term, v.Len())
 		for j, elem := range v.sortedKeys() {
 			var key, value *Term
-			result, key = rewriteDynamicsOne(original, f, elem.key, result)
-			result, value = rewriteDynamicsOne(original, f, elem.value, result)
+			result, key = rewriteDynamicsOne(original, f, cache, elem.key, result)
+			result, value = rewriteDynamicsOne(original, f, cache, elem.value, result)
 			pairs[j] = [2]*Term{key, value}
 		}
 		return result, ObjectTerm(pairs...).SetLocation(term.Location)
@@ -7889,7 +7958,7 @@ func rewriteDynamicsOne(original *Expr, f *equalityFactory, term *Term, result B
 		terms := make([]*Term, 0, v.Len())
 		for _, term := range v.Slice() {
 			var rw *Term
-			result, rw = rewriteDynamicsOne(original, f, term, result)
+			result, rw = rewriteDynamicsOne(original, f, cache, term, result)
 			terms = append(terms, rw)
 		}
 		return result, SetTerm(terms...).SetLocation(term.Location)

@@ -145,15 +145,6 @@ func (i *baseDocEqIndex) ruleAt(id int32) (*Rule, error) {
 	return i.rules[id], nil
 }
 
-// headAt returns the head of the rule or else branch with the given id, without
-// reading a lazy index's rule.
-func (i *baseDocEqIndex) headAt(id int32) *Head {
-	if i.lazy != nil {
-		return i.lazy.heads[i.lazy.headOf[id]]
-	}
-	return i.rules[id].Head
-}
-
 // mayEarlyExit reports whether a caller could stop at the first of these rules
 // that holds. Build asks it of every rule, which is what gather can know before it
 // has candidates; Lookup asks resultMayEarlyExit of the candidates, which is finer.
@@ -509,7 +500,7 @@ func (i *baseDocEqIndex) AllRules(ValueResolver) (*IndexResult, error) {
 		return nil, err
 	}
 
-	result.EarlyExit = !tr.multiple
+	result.EarlyExit = resultMayEarlyExit(result)
 
 	return result, nil
 }
