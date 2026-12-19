@@ -203,6 +203,10 @@ func New(config []byte, keys map[string]*keys.Config, opts ...func(*Client)) (Cl
 
 	parsedConfig.keys = keys
 
+	if err := validateRestSigningKeys(parsedConfig); err != nil {
+		return Client{}, err
+	}
+
 	client := Client{
 		config: parsedConfig,
 		cache:  &clientCache{},
