@@ -426,6 +426,37 @@ func (ap *oauth2ClientCredentialsAuthPlugin) SignWithKeyVault(ctx context.Contex
 	return []byte(input + "." + signature), nil
 }
 
+// isUnsupportedMLDSASigningAlg reports whether alg is an ML-DSA parameter
+// set. ML-DSA keys are accepted by the keys configuration for bundle signing,
+// but the REST client's JWTs are signed with jwx, which does not support
+// ML-DSA.
+func isUnsupportedMLDSASigningAlg(alg string) bool {
+	switch alg {
+	case "ML-DSA-44", "ML-DSA-65", "ML-DSA-87":
+		return true
+	}
+	return false
+}
+
+// validateRestSigningKeys rejects REST configurations that would use an
+// ML-DSA signing key. The REST client cannot sign with ML-DSA, so failing here
+// reports the limitation when the configuration is loaded instead of on the
+// first request.
+func validateRestSigningKeys(c Config) error {
+	oauth2 := c.Credentials.OAuth2
+	if oauth2 == nil || oauth2.SigningKeyID == "" {
+		return nil
+	}
+	key, ok := c.keys[oauth2.SigningKeyID]
+	if !ok {
+		return nil
+	}
+	if isUnsupportedMLDSASigningAlg(key.Algorithm) {
+		return fmt.Errorf("%s signing keys are only supported for bundle signing", key.Algorithm)
+	}
+	return nil
+}
+
 func (ap *oauth2ClientCredentialsAuthPlugin) parseSigningKey(c Config) (err error) {
 	if ap.SigningKeyID == "" {
 		return errors.New("signing_key required for jwt_bearer grant type")
@@ -438,6 +469,10 @@ func (ap *oauth2ClientCredentialsAuthPlugin) parseSigningKey(c Config) (err erro
 		ap.signingKey = val
 	} else {
 		return errors.New("signing_key refers to non-existent key")
+	}
+
+	if isUnsupportedMLDSASigningAlg(ap.signingKey.Algorithm) {
+		return fmt.Errorf("%s signing keys are only supported for bundle signing", ap.signingKey.Algorithm)
 	}
 
 	alg, ok := jwa.LookupSignatureAlgorithm(ap.signingKey.Algorithm)
