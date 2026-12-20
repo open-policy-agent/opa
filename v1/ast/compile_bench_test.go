@@ -191,27 +191,56 @@ func BenchmarkCheckSafetyRuleBodiesClosures(b *testing.B) {
 	for _, tc := range tests {
 		for _, n := range tc.sizes {
 			b.Run(fmt.Sprintf("%s/%d", tc.note, n), func(b *testing.B) {
-				base := MustParseModule("package bench\n\n" + tc.mod(n))
-
-				for b.Loop() {
-					// We only time the safety check. The stages before it
-					// rewrite the module in place, so every iteration needs its
-					// own copy.
-					b.StopTimer()
-					c := NewCompiler()
-					c.Modules = map[string]*Module{"mod.rego": base.Copy()}
-					compileStages(c, StageCheckSafetyRuleHeads)
-					if c.Failed() {
-						b.Fatal(c.Errors)
-					}
-					b.StartTimer()
-
-					c.checkSafetyRuleBodies()
-					if c.Failed() {
-						b.Fatal(c.Errors)
-					}
-				}
+				benchCheckSafetyRuleBodies(b, MustParseModule("package bench\n\n"+tc.mod(n)))
 			})
+		}
+	}
+}
+
+// BenchmarkCheckSafetyRuleBodiesChains times only the body safety check, on
+// long chains where each expression binds a new var from the previous one.
+func BenchmarkCheckSafetyRuleBodiesChains(b *testing.B) {
+	tests := []struct {
+		note string
+		expr string // format for expression i, given i-1 and i
+	}{
+		{note: "eq", expr: "\tx%[2]d = x%[1]d\n"},
+		{note: "call", expr: "\tplus(x%[1]d, 1, x%[2]d)\n"},
+	}
+
+	for _, tc := range tests {
+		for _, n := range []int{500, 1000, 2000} {
+			b.Run(fmt.Sprintf("%s/%d", tc.note, n), func(b *testing.B) {
+				var sb strings.Builder
+				sb.WriteString("package bench\n\np if {\n\tx0 = input.v\n")
+				for i := 1; i < n; i++ {
+					fmt.Fprintf(&sb, tc.expr, i-1, i)
+				}
+				sb.WriteString("}")
+				benchCheckSafetyRuleBodies(b, MustParseModule(sb.String()))
+			})
+		}
+	}
+}
+
+// benchCheckSafetyRuleBodies times only the body safety check on base.
+func benchCheckSafetyRuleBodies(b *testing.B, base *Module) {
+	b.Helper()
+	for b.Loop() {
+		// We only time the safety check. The stages before it rewrite the
+		// module in place, so every iteration needs its own copy.
+		b.StopTimer()
+		c := NewCompiler()
+		c.Modules = map[string]*Module{"mod.rego": base.Copy()}
+		compileStages(c, StageCheckSafetyRuleHeads)
+		if c.Failed() {
+			b.Fatal(c.Errors)
+		}
+		b.StartTimer()
+
+		c.checkSafetyRuleBodies()
+		if c.Failed() {
+			b.Fatal(c.Errors)
 		}
 	}
 }
@@ -290,6 +319,40 @@ func BenchmarkCompileRuleLayers(b *testing.B) {
 				b.StartTimer()
 
 				c := NewCompiler()
+				if c.Compile(map[string]*Module{"a.rego": mod}); c.Failed() {
+					b.Fatal(c.Errors)
+				}
+			}
+		})
+	}
+}
+
+// Rules typed with a schema for a path in data, like Regal's LSP rules. At 1000 rules:
+//
+//	81406003 ns/op // type of data computed for each rule
+//	10279679 ns/op // nodes along the path copied instead
+func BenchmarkCompileDataSchemaAnnotations(b *testing.B) {
+	for _, n := range []int{100, 1000} {
+		var sb strings.Builder
+		sb.WriteString(`# METADATA
+# scope: subpackages
+# schemas:
+#   - data.config: {"type": "object", "properties": {"enabled": {"type": "boolean"}}}
+package bench
+
+`)
+		for i := range n {
+			fmt.Fprintf(&sb, "r%d if data.config.enabled\n", i)
+		}
+		base := MustParseModuleWithOpts(sb.String(), ParserOptions{ProcessAnnotation: true})
+
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			for b.Loop() {
+				b.StopTimer()
+				mod := base.Copy()
+				b.StartTimer()
+
+				c := NewCompiler().WithUseTypeCheckAnnotations(true)
 				if c.Compile(map[string]*Module{"a.rego": mod}); c.Failed() {
 					b.Fatal(c.Errors)
 				}

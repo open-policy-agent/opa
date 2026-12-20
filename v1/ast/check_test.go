@@ -2569,6 +2569,197 @@ p { input = "foo" }`}},
 	}
 }
 
+func TestCheckAnnotationSchemaPaths(t *testing.T) {
+	const clientSchema = `{"type": "object", "properties": {"name": {"type": "string"}}}`
+
+	tests := []struct {
+		note   string
+		module string
+		other  string
+		errs   []string
+	}{
+		{
+			note: "annotated path",
+			module: `package p
+
+# METADATA
+# schemas:
+#   - data.client: ` + clientSchema + `
+q if data.client.nme`,
+			errs: []string{"policy.rego:6: rego_type_error: undefined ref: data.client.nme"},
+		},
+		{
+			note: "path next to annotated path",
+			module: `package p
+
+x := true
+
+# METADATA
+# schemas:
+#   - data.client: ` + clientSchema + `
+q if { x; data.server.nme }`,
+		},
+		{
+			note: "rule next to annotated path",
+			module: `package p
+
+x := "a"
+
+# METADATA
+# schemas:
+#   - data.client: ` + clientSchema + `
+q if { y := data.p.x + 1 }`,
+			errs: []string{"policy.rego:8: rego_type_error: plus: invalid argument(s)"},
+		},
+		{
+			note: "document containing annotated path",
+			module: `package a
+
+# METADATA
+# schemas:
+#   - data.p.client: ` + clientSchema + `
+q if { y := data.p; z := y.x + 1; data.p.client.nme }`,
+			other: `package p
+
+x := "a"`,
+			errs: []string{
+				"policy.rego:6: rego_type_error: plus: invalid argument(s)",
+				"policy.rego:6: rego_type_error: undefined ref: data.p.client.nme",
+			},
+		},
+		{
+			note: "path into rule",
+			module: `package p
+
+r := {"a": 1}
+
+# METADATA
+# schemas:
+#   - data.p.r.b: {"type": "string"}
+q if { y := data.p.r.b + 1; z := data.p.r.a + 1 }`,
+			errs: []string{"policy.rego:8: rego_type_error: plus: invalid argument(s)"},
+		},
+		{
+			note: "rule replaced by annotated path",
+			module: `package p
+
+r := {"a": 1}
+
+# METADATA
+# schemas:
+#   - data.p.r: ` + clientSchema + `
+q if data.p.r.a`,
+			errs: []string{"policy.rego:8: rego_type_error: undefined ref: data.p.r.a"},
+		},
+		{
+			note: "path into earlier annotated path",
+			module: `package p
+
+x := true
+
+# METADATA
+# schemas:
+#   - data.client: ` + clientSchema + `
+#   - data.client.name: {"type": "number"}
+q if { x; y := data.client.name + 1; data.client.nme }`,
+			errs: []string{"policy.rego:9: rego_type_error: undefined ref: data.client.nme"},
+		},
+		{
+			note: "earlier annotated path replaced",
+			module: `package p
+
+# METADATA
+# schemas:
+#   - data.client.id: {"type": "number"}
+#   - data.client: ` + clientSchema + `
+q if data.client.id`,
+			errs: []string{"policy.rego:7: rego_type_error: undefined ref: data.client.id"},
+		},
+		{
+			note: "earlier annotated path replaced by open object",
+			module: `package p
+
+x := true
+
+# METADATA
+# schemas:
+#   - data.client.id: {"type": "number"}
+#   - data.client: {"type": "object"}
+q if { x; upper(data.client.id) }`,
+		},
+		{
+			note: "path with var",
+			module: `package p
+
+x := true
+
+# METADATA
+# schemas:
+#   - data.foo[y]: ` + clientSchema + `
+q if { x; data.foo.a.nme }`,
+			errs: []string{"policy.rego:8: rego_type_error: error getting key from value: var requires evaluation"},
+		},
+		{
+			note: "path into input without schema",
+			module: `package p
+
+# METADATA
+# schemas:
+#   - input.params: ` + clientSchema + `
+q if { input.params.nme }
+
+# METADATA
+# schemas:
+#   - input.params: ` + clientSchema + `
+r if { some k; input[k]; y := k + 1 }`,
+			errs: []string{"policy.rego:6: rego_type_error: undefined ref: input.params.nme"},
+		},
+		{
+			note: "subpackages scope",
+			module: `# METADATA
+# scope: subpackages
+# schemas:
+#   - data.client: ` + clientSchema + `
+package p
+
+x := "a"
+
+q if { data.client.nme }
+
+r if { y := x + 1 }`,
+			errs: []string{
+				"policy.rego:9: rego_type_error: undefined ref: data.client.nme",
+				"policy.rego:11: rego_type_error: plus: invalid argument(s)",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			module, err := ParseModuleWithOpts("policy.rego", tc.module, ParserOptions{ProcessAnnotation: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			modules := map[string]*Module{"policy.rego": module}
+			if tc.other != "" {
+				modules["other.rego"] = MustParseModule(tc.other)
+			}
+
+			c := NewCompiler().WithUseTypeCheckAnnotations(true)
+			c.Compile(modules)
+
+			var errs []string
+			for _, err := range c.Errors {
+				errs = append(errs, strings.SplitN(err.Error(), "\n", 2)[0])
+			}
+			if !slices.Equal(errs, tc.errs) {
+				t.Fatalf("expected errors:\n\n%s\n\ngot:\n\n%s", strings.Join(tc.errs, "\n"), c.Errors)
+			}
+		})
+	}
+}
+
 func TestCheckAnnotationInference(t *testing.T) {
 
 	tests := []struct {
@@ -4134,6 +4325,69 @@ f(foo) if foo.baz`},
 			errs:   []string{callF, undefinedBaz},
 		},
 		{
+			note: "negated ref to missing field",
+			modules: []string{`package p
+				c := f({"bar": "x"})
+				d := f(null)
+
+				f(foo) := foo.baz
+				f(foo) := "none" if not foo.baz`},
+		},
+		{
+			note: "negated comparison that can't succeed",
+			modules: []string{`package p
+				c if f({"bar": 1})
+
+				f(foo) if not foo.bar == "x"`},
+		},
+		{
+			note: "negated block with missing field",
+			modules: []string{`package p
+				import future.keywords.not
+				c if f({"bar": "x"})
+
+				f(foo) if { not { foo.baz }; not { foo.bar; foo.qux } }`},
+		},
+		{
+			note: "negated ref to missing field beside failing expression",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if { not foo.qux; foo.baz }`},
+			errs: []string{callF, undefinedBaz},
+		},
+		{
+			note: "negated call with missing field",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if not g(foo.baz)
+				g(x) if x`},
+			errs: []string{callF, undefinedBaz},
+		},
+		{
+			note: "negated call with missing field in not block",
+			modules: []string{`package p
+				import future.keywords.not
+				c if f({"bar": "x"})
+
+				f(foo) if not g(foo.baz)
+				g(x) if x`},
+		},
+		{
+			note: "negated call that can't succeed",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if not g(foo)
+				g(foo) if foo.baz`},
+			errs: []string{
+				callF,
+				"\tmod0.rego:4: rego_type_error: data.p.g: invalid argument(s)",
+				"\t\tmod0.rego:5: rego_type_error: undefined ref: foo.baz",
+			},
+		},
+		{
 			note: "calls passing the same type",
 			modules: []string{`package p
 				c if f(input.foo)
@@ -4278,6 +4532,22 @@ f(foo) if foo.baz`},
 				f(foo) if { type_name(foo) == "object"; foo.baz }`},
 			schema: fooSchema,
 			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "null comparison rejecting argument",
+			modules: []string{`package p
+				c if not f(null)
+
+				f(x) if { x != null; x.bar == "a" }
+				f(x) if { null != x; x.bar == "a" }`},
+		},
+		{
+			note: "null comparison passed by argument",
+			modules: []string{`package p
+				c if f({"bar": "x"})
+
+				f(foo) if { foo != null; foo.baz }`},
+			errs: []string{callF, undefinedBaz},
 		},
 		{
 			note: "argument unused by function",

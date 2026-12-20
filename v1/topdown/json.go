@@ -385,7 +385,13 @@ func builtinJSONPointerEscape(_ BuiltinContext, operands []*ast.Term, iter func(
 		return err
 	}
 
-	return iter(ast.StringTerm(jsonPointerEscaper.Replace(string(s))))
+	pointer := string(s)
+
+	if !strings.ContainsAny(pointer, "~/") {
+		return iter(operands[0])
+	}
+
+	return iter(ast.InternedTerm(jsonPointerEscaper.Replace(pointer)))
 }
 
 func init() {

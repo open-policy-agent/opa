@@ -5,6 +5,68 @@ project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
+
+`caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,
+and so were `http.send` responses cached with `caching_mode: "deserialized"`, so the cache could grow past the
+limit. Each entry now counts its key, which for `http.send` is the request object, plus its value. Deserialized
+responses count their body, status and headers.
+
+`caching.inter_query_builtin_cache.forced_eviction_threshold_percentage` also had no effect: every value from
+1 to 100 behaved like 100. Eviction now starts at the configured percentage of `max_size_bytes`.
+
+A cache that stayed within `max_size_bytes` before may now evict entries sooner. Raise `max_size_bytes` if that
+lowers your cache hit rate.
+
+Authored by @sspaink, reported by @ashutosh-narkar
+
+### Behavior change: GET and DELETE request bodies are discarded before handlers run
+
+The authorizer does not expose request bodies on those methods to authorization policies. The compile filters
+API (`GET /v1/compile/<path>`) therefore no longer reads them, and they are discarded for every route instead
+of handler by handler, so a future handler cannot act on data the policies cannot see. Use POST if you need to
+send a request body.
+
+REST clients see no change beyond the compile filters API; handlers registered via extra routes that read GET
+or DELETE bodies directly now see an empty body.
+
+The compile filters API reading GET request bodies was reported by @DicksonWu654.
+
+### A new rule index
+
+The rule index no longer walks a trie of all rules. It follows, per way a rule can hold, whether the input satisfies
+its conditions, one indexed reference at a time, most selective first. Lookups no longer depend on the order the
+trie happened to give its levels, and a reference the remaining rules don't test isn't looked up at all.
+
+This matters most for large rule sets in which many rules list several values for a field, or test a few shared
+fields and one of their own: in benchmarks of 1000 such rules, lookups take 75-99% less time, and indexing them
+uses up to 95% less memory. Every reference a rule constrains is now indexed: a rule testing two references with
+`strings.any_prefix_match` or `strings.any_suffix_match` used to be indexed on only one of them.
+
+Building the index is faster too where many rules test references of their own, or only that a reference is
+defined: 10,000 such rules build in 4-5 ms instead of 280-413 ms. Lookups that test one or two references are up to
+10 ns slower.
+
+See [How a lookup works](https://www.openpolicyagent.org/docs/policy-performance#how-a-lookup-works).
+
+Authored by @srenatus
+
+### Compiled rule sets in bundles
+
+When a bundle's manifest sets `"compiled": true` (experimental), `opa build` adds the bundle's large rule sets to it,
+compiled, in a file `compiled_rules.bin`. When the bundle plugin activates the bundle, OPA keeps these rules out of memory: it
+builds their rule index from the file, and reads a rule from it only when an index lookup returns that rule. For
+bundles of many rules, that takes most of the memory the compiled policies hold, and most of the time
+activation takes, off OPA; queries over rules the rule index can narrow are about as fast as before. OPA uses the
+file only if it was built by the same or an older OPA version, and compiles the policies as usual otherwise. See
+[Compiled Rule Sets](https://www.openpolicyagent.org/docs/management-bundles#compiled-rule-sets).
+
+Authored by @srenatus
+
+## 1.23.3
+
+This is a patch release fixing a number of security vulnerabilities in OPA.
+
 ### Security Fix: A backslash in a value could make the rule index skip a `glob.match` rule ([GHSA-5g9p-48c5-fv9h](https://github.com/open-policy-agent/opa/security/advisories/GHSA-5g9p-48c5-fv9h))
 
 The rule index split values passed to `glob.match` as if a backslash escaped the next character, but `glob.match`
@@ -142,15 +204,15 @@ Authored by @johanfylling, reported by @korosuke587.
 
 ### Security Fix: Partial evaluation and optimized builds drop authored defined-checks of variables when only used in negation ([GHSA-9fg8-2894-vcxm](https://github.com/open-policy-agent/opa/security/advisories/GHSA-9fg8-2894-vcxm))
 
-Optimized and partially evaluated policies could allow queries that the original policy rejected: when a variable is 
-bound to a value that may be missing and is then only used in a negated expression (`not`), the optimized policy no 
+Optimized and partially evaluated policies could allow queries that the original policy rejected: when a variable is
+bound to a value that may be missing and is then only used in a negated expression (`not`), the optimized policy no
 longer requires the value to be defined.
 
-The affected shape is a variable bound to an unknown value (for `opa build -O 2`, a value from `input` or from `data` 
-outside the bundle roots) with `:=` or `=`, which is then used only inside `not`. This includes a function whose body 
-negates its argument, as successful function invocation is effectively a presence check on all arguments. When the value 
-is missing, the semantics of the authored and the optimized policy diverge: the authored policy requires the value to be 
-defined, the optimized policy does not. Evaluating the policy without optimization is not affected, and OPA itself is not 
+The affected shape is a variable bound to an unknown value (for `opa build -O 2`, a value from `input` or from `data`
+outside the bundle roots) with `:=` or `=`, which is then used only inside `not`. This includes a function whose body
+negates its argument, as successful function invocation is effectively a presence check on all arguments. When the value
+is missing, the semantics of the authored and the optimized policy diverge: the authored policy requires the value to be
+defined, the optimized policy does not. Evaluating the policy without optimization is not affected, and OPA itself is not
 compromised: the wrong decision is returned to the application relying on it (the CVSS v4 subsequent system).
 
 For example, given this policy:
@@ -181,71 +243,21 @@ allow if {
 }
 ```
 
-The binding `role := input.user.role` was removed and `input.user.role` plugged into the negation, which has no 
-requirement of its own for the value to exist. With input `{}`, the authored policy gives `undefined`, the optimized 
+The binding `role := input.user.role` was removed and `input.user.role` plugged into the negation, which has no
+requirement of its own for the value to exist. With input `{}`, the authored policy gives `undefined`, the optimized
 policy from an affected release gives `true`, and from a fixed release again gives `undefined`.
 
 For more details, see the [Security Advisory](https://github.com/open-policy-agent/opa/security/advisories/GHSA-9fg8-2894-vcxm).
 
 Authored by @johanfylling, reported by @alech, @wnoelll, and @Commando-X
 
-### Behavior change: the inter-query cache size includes keys and deserialized values ([#5385](https://github.com/open-policy-agent/opa/issues/5385))
+### Miscellaneous
 
-`caching.inter_query_builtin_cache.max_size_bytes` only counted serialized values. Cache keys were left out,
-and so were `http.send` responses cached with `caching_mode: "deserialized"`, so the cache could grow past the
-limit. Each entry now counts its key, which for `http.send` is the request object, plus its value. Deserialized
-responses count their body, status and headers.
-
-`caching.inter_query_builtin_cache.forced_eviction_threshold_percentage` also had no effect: every value from
-1 to 100 behaved like 100. Eviction now starts at the configured percentage of `max_size_bytes`.
-
-A cache that stayed within `max_size_bytes` before may now evict entries sooner. Raise `max_size_bytes` if that
-lowers your cache hit rate.
-
-Authored by @sspaink, reported by @ashutosh-narkar
-
-### Behavior change: GET and DELETE request bodies are discarded before handlers run
-
-The authorizer does not expose request bodies on those methods to authorization policies. The compile filters
-API (`GET /v1/compile/<path>`) therefore no longer reads them, and they are discarded for every route instead
-of handler by handler, so a future handler cannot act on data the policies cannot see. Use POST if you need to
-send a request body.
-
-REST clients see no change beyond the compile filters API; handlers registered via extra routes that read GET
-or DELETE bodies directly now see an empty body.
-
-The compile filters API reading GET request bodies was reported by @DicksonWu654.
-
-### A new rule index
-
-The rule index no longer walks a trie of all rules. It follows, per way a rule can hold, whether the input satisfies
-its conditions, one indexed reference at a time, most selective first. Lookups no longer depend on the order the
-trie happened to give its levels, and a reference the remaining rules don't test isn't looked up at all.
-
-This matters most for large rule sets in which many rules list several values for a field, or test a few shared
-fields and one of their own: in benchmarks of 1000 such rules, lookups take 75-99% less time, and indexing them
-uses up to 95% less memory. Every reference a rule constrains is now indexed: a rule testing two references with
-`strings.any_prefix_match` or `strings.any_suffix_match` used to be indexed on only one of them.
-
-Building the index is faster too where many rules test references of their own, or only that a reference is
-defined: 10,000 such rules build in 4-5 ms instead of 280-413 ms. Lookups that test one or two references are up to
-10 ns slower.
-
-See [How a lookup works](https://www.openpolicyagent.org/docs/policy-performance#how-a-lookup-works).
-
-Authored by @srenatus
-
-### Compiled rule sets in bundles
-
-When a bundle's manifest sets `"compiled": true` (experimental), `opa build` adds the bundle's large rule sets to it,
-compiled, in a file `compiled_rules.bin`. When the bundle plugin activates the bundle, OPA keeps these rules out of memory: it
-builds their rule index from the file, and reads a rule from it only when an index lookup returns that rule. For
-bundles of many rules, that takes most of the memory the compiled policies hold, and most of the time
-activation takes, off OPA; queries over rules the rule index can narrow are about as fast as before. OPA uses the
-file only if it was built by the same or an older OPA version, and compiles the policies as usual otherwise. See
-[Compiled Rule Sets](https://www.openpolicyagent.org/docs/management-bundles#compiled-rule-sets).
-
-Authored by @srenatus
+- Dependency updates; notably:
+  - deps: Bump golang.org/x/net to v0.64.0 ([`e55cd12`](https://github.com/open-policy-agent/opa/commit/e55cd124694dcd9eca3dfc0ad7d9d4b5b7bbedaa))
+- ast: Keep colliding keys when replacing a value in an object ([#9742](https://github.com/open-policy-agent/opa/pull/9742)) authored by @sspaink
+- topdown: Copy the values copy propagation substitutes for vars ([#9730](https://github.com/open-policy-agent/opa/pull/9730))
+- topdown: Keep the with modifiers of an every over a known domain in PE ([#9784](https://github.com/open-policy-agent/opa/pull/9784)) authored by @srenatus
 
 ## 1.23.2
 
