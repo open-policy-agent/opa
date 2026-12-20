@@ -695,7 +695,7 @@ func affectedByWith(val ast.Value, targets []ast.Ref, compiler *ast.Compiler) bo
 					return true
 				}
 			} else if x.Equal(ast.DefaultRootDocument.Value) {
-				if anyRefOverlaps(ast.DefaultRootRef, targets) || (compiler != nil && len(compiler.GetRulesDynamic(ast.DefaultRootRef)) > 0) {
+				if anyRefOverlaps(ast.DefaultRootRef, targets) || (compiler != nil && len(compiler.GetRulesDynamicWithOpts(ast.DefaultRootRef, ast.RulesOptions{})) > 0) {
 					affected = true
 					return true
 				}
@@ -707,7 +707,7 @@ func affectedByWith(val ast.Value, targets []ast.Ref, compiler *ast.Compiler) bo
 			}
 			// A data ref that may evaluate a virtual rule can depend on any
 			// active `with` override (input, data, or mocked function).
-			if x.HasPrefix(ast.DefaultRootRef) && compiler != nil && len(compiler.GetRulesDynamic(x)) > 0 {
+			if x.HasPrefix(ast.DefaultRootRef) && compiler != nil && len(compiler.GetRulesDynamicWithOpts(x, ast.RulesOptions{})) > 0 {
 				affected = true
 				return true
 			}
