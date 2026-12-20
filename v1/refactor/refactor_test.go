@@ -395,3 +395,111 @@ allow if {
 		t.Fatal("Expected error but got nil")
 	}
 }
+
+func TestMoveOverlappingPrefixMappings(t *testing.T) {
+	mappings := map[string]string{
+		"data.foo":     "data.new_foo",
+		"data.foo.bar": "data.new_bar",
+	}
+
+	expected1 := ast.MustParseModule(`package new_bar
+import rego.v1
+
+p = 1`)
+	expected2 := ast.MustParseModule(`package new_foo.qux
+import rego.v1
+
+q if {
+	data.new_bar.p == 1
+}`)
+	expected3 := ast.MustParseModule(`package a
+import rego.v1
+
+r if {
+	data.new_foo.qux.q
+}`)
+
+	for i := range 50 {
+		modules := map[string]*ast.Module{
+			"policy1.rego": ast.MustParseModule(`package foo.bar
+import rego.v1
+
+p = 1`),
+			"policy2.rego": ast.MustParseModule(`package foo.qux
+import rego.v1
+
+q if { data.foo.bar.p == 1 }`),
+			"policy3.rego": ast.MustParseModule(`package a
+import rego.v1
+
+r if { data.foo.qux.q }`),
+		}
+
+		result, err := New().Move(MoveQuery{
+			Modules:       modules,
+			SrcDstMapping: mappings,
+		})
+		if err != nil {
+			t.Fatalf("iteration %d: unexpected error: %v", i, err)
+		}
+
+		if !expected1.Equal(result.Result["policy1.rego"]) {
+			t.Fatalf("iteration %d: expected policy1:\n%v\n\ngot:\n%v", i, expected1, result.Result["policy1.rego"])
+		}
+		if !expected2.Equal(result.Result["policy2.rego"]) {
+			t.Fatalf("iteration %d: expected policy2:\n%v\n\ngot:\n%v", i, expected2, result.Result["policy2.rego"])
+		}
+		if !expected3.Equal(result.Result["policy3.rego"]) {
+			t.Fatalf("iteration %d: expected policy3:\n%v\n\ngot:\n%v", i, expected3, result.Result["policy3.rego"])
+		}
+	}
+}
+
+func TestMoveOverlappingPrefixTooShort(t *testing.T) {
+	mappings := map[string]string{
+		"data.foo":     "data.new_foo",
+		"data.foo.bar": "data.new_bar",
+	}
+
+	tests := []struct {
+		name   string
+		policy string
+		errMsg string
+	}{
+		{
+			name: "exact_parent",
+			policy: `package a
+
+p = data.foo`,
+			errMsg: "cannot rewrite `data.foo`: constant prefix `data.foo` of `data.foo` is too short",
+		},
+		{
+			name: "dynamic_key",
+			policy: `package a
+
+p = data.foo[x]`,
+			errMsg: "cannot rewrite `data.foo[x]`: constant prefix `data.foo` of `data.foo[x]` is too short",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			for i := range 50 {
+				modules := map[string]*ast.Module{
+					"policy.rego": ast.MustParseModule(tc.policy),
+				}
+
+				_, err := New().Move(MoveQuery{
+					Modules:       modules,
+					SrcDstMapping: mappings,
+				})
+				if err == nil {
+					t.Fatalf("iteration %d: expected error containing %q, got nil", i, tc.errMsg)
+				}
+				if !strings.Contains(err.Error(), tc.errMsg) {
+					t.Fatalf("iteration %d: expected error containing %q, got %q", i, tc.errMsg, err.Error())
+				}
+			}
+		})
+	}
+}

@@ -6,7 +6,10 @@
 package refactor
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/open-policy-agent/opa/v1/ast"
 )
@@ -67,25 +70,44 @@ func (mqr *MoveQueryResult) validate() error {
 	return nil
 }
 
+type refMapping struct {
+	rawSrc string
+	src    ast.Ref
+	dst    ast.Ref
+}
+
 // Move rewrites Rego code by updating package paths and other references in q's modules as per
 // the mapping specified in q.
 func (*Refactor) Move(q MoveQuery) (*MoveQueryResult, error) {
+	mappings := make([]refMapping, 0, len(q.SrcDstMapping))
+	for k, v := range q.SrcDstMapping {
+		src, err := ast.ParseRef(k)
+		if err != nil {
+			return nil, Error{Message: err.Error()}
+		}
+		dst, err := ast.ParseRef(v)
+		if err != nil {
+			return nil, Error{Message: err.Error()}
+		}
+		mappings = append(mappings, refMapping{rawSrc: k, src: src, dst: dst})
+	}
+	slices.SortFunc(mappings, func(a, b refMapping) int {
+		if c := cmp.Compare(len(b.src), len(a.src)); c != 0 {
+			return c
+		}
+		if c := a.src.Compare(b.src); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.rawSrc, b.rawSrc)
+	})
 
-	for _, module := range q.Modules {
+	for _, name := range slices.Sorted(maps.Keys(q.Modules)) {
+		module := q.Modules[name]
 		t := ast.NewGenericTransformer(func(x any) (any, error) {
 			if s, ok := x.(ast.Ref); ok {
-				for k, v := range q.SrcDstMapping {
-					other, err := ast.ParseRef(k)
-					if err != nil {
-						return nil, err
-					}
-
-					if s.HasPrefix(other) {
-						newRef, err := ast.ParseRef(v)
-						if err != nil {
-							return nil, err
-						}
-						return newRef.Concat(s[len(other):]), nil
+				for _, m := range mappings {
+					if s.HasPrefix(m.src) {
+						return m.dst.Concat(s[len(m.src):]), nil
 					}
 
 					// check if a reference in the policy is a prefix of a source reference
@@ -94,7 +116,7 @@ func (*Refactor) Move(q MoveQuery) (*MoveQueryResult, error) {
 					// In this scenario, we can relocate data.foo.bar but everything under data.foo
 					// (e.g., data.foo.baz, data.foo.qux, etc.) can't be relocated
 					r := s.ConstantPrefix()
-					if len(r) != 0 && other.HasPrefix(r) {
+					if len(r) != 0 && m.src.HasPrefix(r) {
 						msg := fmt.Sprintf("cannot rewrite `%v`: constant prefix `%v` of `%v` is too short", s, r, s)
 						x := Error{Message: msg, Location: s[len(s)-1].Loc()}
 						return nil, x
