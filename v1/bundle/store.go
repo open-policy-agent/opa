@@ -1332,13 +1332,18 @@ func applyPatches(ctx context.Context, store storage.Store, txn storage.Transact
 		case "upsert":
 			op = storage.AddOp
 
-			exists, err := storage.Exists(ctx, store, txn, path[:len(path)-1])
-			if err != nil {
-				return err
-			}
-			if !exists {
-				if err := storage.MakeDir(ctx, store, txn, path[:len(path)-1]); err != nil {
+			// A root path ("/", "", "///", or a missing path) has no parent
+			// directory to look up or create; the write replaces the root document.
+			if len(path) > 0 {
+				parent := path[:len(path)-1]
+				exists, err := storage.Exists(ctx, store, txn, parent)
+				if err != nil {
 					return err
+				}
+				if !exists {
+					if err := storage.MakeDir(ctx, store, txn, parent); err != nil {
+						return err
+					}
 				}
 			}
 		case "remove":
