@@ -2697,22 +2697,12 @@ func (e *evalFunc) evalValue(iter unifyIterator, argCount int, findOne bool) err
 	var prev *ast.Term
 
 	return withSuppressEarlyExit(func() error {
-		// NOTE(anders): weird trick to eliminate bounds check when setting
-		// the last element of e.args. Since we do this repeatedly this seems
-		// like a micro-optimization worth doing. The value copy is likely needed
-		// because the compiler otherwise can't prove e.args isn't modified outside
-		// of this function.
-		args, lastIdx := e.args, uint(len(e.args)-1)
-		if lastIdx >= uint(len(args)) {
-			return nil
-		}
-
 		var outerEe *deferredEarlyExitError
 		for _, rule := range e.ir.Rules {
 			copy(e.args, rule.Head.Args)
 			numHeadArgs := len(rule.Head.Args)
 			if numArgs == numHeadArgs+1 {
-				args[lastIdx] = rule.Head.Value
+				e.args[numArgs-1] = rule.Head.Value
 			}
 
 			next, err := e.evalOneRule(iter, rule, prev, findOne)
@@ -2729,7 +2719,7 @@ func (e *evalFunc) evalValue(iter unifyIterator, argCount int, findOne bool) err
 				for _, erule := range e.ir.Else[rule] {
 					copy(e.args, erule.Head.Args)
 					if numArgs == numHeadArgs+1 {
-						args[lastIdx] = erule.Head.Value
+						e.args[numArgs-1] = erule.Head.Value
 					}
 
 					next, err = e.evalOneRule(iter, erule, prev, findOne)
@@ -2755,7 +2745,7 @@ func (e *evalFunc) evalValue(iter unifyIterator, argCount int, findOne bool) err
 		if e.ir.Default != nil && prev == nil {
 			copy(e.args, e.ir.Default.Head.Args)
 			if numArgs == len(e.ir.Default.Head.Args)+1 {
-				args[lastIdx] = e.ir.Default.Head.Value
+				e.args[numArgs-1] = e.ir.Default.Head.Value
 			}
 
 			_, err := e.evalOneRule(iter, e.ir.Default, prev, findOne)
