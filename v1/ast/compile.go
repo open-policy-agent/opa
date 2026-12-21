@@ -7526,11 +7526,20 @@ type dynamicRefEntry struct {
 }
 
 type dynamicRefCache struct {
-	entries []dynamicRefEntry
+	// Keep small bodies on the stack. Appending to a slice backed by
+	// inline would cause the backing array to escape.
+	inline   [4]dynamicRefEntry
+	n        int
+	overflow []dynamicRefEntry
 }
 
 func (c *dynamicRefCache) lookup(ref Ref, hash int) (Var, bool) {
-	for _, entry := range c.entries {
+	for _, entry := range c.inline[:c.n] {
+		if entry.hash == hash && entry.ref.Equal(ref) {
+			return entry.local, true
+		}
+	}
+	for _, entry := range c.overflow {
 		if entry.hash == hash && entry.ref.Equal(ref) {
 			return entry.local, true
 		}
@@ -7539,7 +7548,13 @@ func (c *dynamicRefCache) lookup(ref Ref, hash int) (Var, bool) {
 }
 
 func (c *dynamicRefCache) add(ref Ref, hash int, local Var) {
-	c.entries = append(c.entries, dynamicRefEntry{hash: hash, ref: ref, local: local})
+	entry := dynamicRefEntry{hash: hash, ref: ref, local: local}
+	if c.n < len(c.inline) {
+		c.inline[c.n] = entry
+		c.n++
+		return
+	}
+	c.overflow = append(c.overflow, entry)
 }
 
 // rewriteDynamics will rewrite the body so that dynamic terms (i.e., refs and
@@ -7554,8 +7569,7 @@ func (c *dynamicRefCache) add(ref Ref, hash int, local Var) {
 //
 // __local0__ = data.bar; foo(__local0__) = 1
 func rewriteDynamics(f *equalityFactory, body Body) Body {
-	var stackBuf [4]dynamicRefEntry
-	cache := &dynamicRefCache{entries: stackBuf[:0]}
+	cache := &dynamicRefCache{}
 	result := make(Body, 0, len(body))
 	for _, expr := range body {
 		switch {
@@ -7590,6 +7604,9 @@ func rewriteDynamicsEqExpr(f *equalityFactory, cache *dynamicRefCache, expr *Exp
 func rewriteDynamicsCallExpr(f *equalityFactory, cache *dynamicRefCache, expr *Expr, result Body) Body {
 	terms := expr.Terms.([]*Term)
 	for i := 1; i < len(terms); i++ {
+		if isRewriteLeaf(terms[i]) {
+			continue
+		}
 		result, terms[i] = rewriteDynamicsOne(expr, f, cache, terms[i], result)
 	}
 	result.Append(expr)
@@ -7651,10 +7668,22 @@ func rewriteDynamicsInTerm(original *Expr, f *equalityFactory, cache *dynamicRef
 	return result, term
 }
 
+// Variables and scalars need neither recursive rewriting nor a write back.
+func isRewriteLeaf(term *Term) bool {
+	switch term.Value.(type) {
+	case Var, String, Number, Boolean, Null:
+		return true
+	}
+	return false
+}
+
 func rewriteDynamicsOne(original *Expr, f *equalityFactory, cache *dynamicRefCache, term *Term, result Body) (Body, *Term) {
 	switch v := term.Value.(type) {
 	case Ref:
 		for i := 1; i < len(v); i++ {
+			if isRewriteLeaf(v[i]) {
+				continue
+			}
 			result, v[i] = rewriteDynamicsOne(original, f, cache, v[i], result)
 		}
 		canCache := len(original.With) == 0 && !original.Negated && len(v) > 0

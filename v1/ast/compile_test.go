@@ -8664,6 +8664,18 @@ func TestCompilerRewriteDynamicTerms(t *testing.T) {
 			`__local1__ = []; every __local0__, _ in __local1__ { __local2__ = data.test.str; [__local2__] }`},
 		{`repeated_ref if { input.x > 0; input.x < 10; input.x != 5 }`,
 			`__local0__ = input.x; gt(__local0__, 0); lt(__local0__, 10); neq(__local0__, 5)`},
+		{`repeated_ref_overflow if {
+			input.a > 0; input.b > 0; input.c > 0; input.d > 0; input.e > 0; input.f > 0
+			input.d < 10; input.e < 10; input.f < 10
+		}`, `
+			__local0__ = input.a; gt(__local0__, 0)
+			__local1__ = input.b; gt(__local1__, 0)
+			__local2__ = input.c; gt(__local2__, 0)
+			__local3__ = input.d; gt(__local3__, 0)
+			__local4__ = input.e; gt(__local4__, 0)
+			__local5__ = input.f; gt(__local5__, 0)
+			lt(__local3__, 10); lt(__local4__, 10); lt(__local5__, 10)
+		`},
 		{`repeated_ref_with if { input.x > 0; input.x < 10 with input as {"x": 1} }`,
 			`__local0__ = input.x; gt(__local0__, 0); __local1__ = input.x with input as {"x": 1}; lt(__local1__, 10) with input as {"x": 1}`},
 		{`repeated_ref_with_first if { input.x > 0 with input as {"x": 1}; input.x < 10 }`,
