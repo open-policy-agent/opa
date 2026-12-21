@@ -3946,6 +3946,99 @@ func TestDeltaBundleActivate(t *testing.T) {
 	}
 }
 
+func TestDeltaBundleUpsertRoot(t *testing.T) {
+	for _, tc := range []struct {
+		note  string
+		patch PatchOperation
+	}{
+		{"root slash", PatchOperation{Op: "upsert", Path: "/", Value: map[string]any{"new": 2}}},
+		{"empty path", PatchOperation{Op: "upsert", Path: "", Value: map[string]any{"new": 2}}},
+		{"only slashes", PatchOperation{Op: "upsert", Path: "///", Value: map[string]any{"new": 2}}},
+		{"missing path", PatchOperation{Op: "upsert", Value: map[string]any{"new": 2}}},
+	} {
+		t.Run(tc.note, func(t *testing.T) {
+			store := inmem.New()
+			roots := &[]string{""}
+
+			mustActivate(t, store, &ActivateOpts{Bundles: map[string]*Bundle{"b": {
+				Manifest: Manifest{Revision: "r1", Roots: roots},
+				Data:     map[string]any{"old": 1},
+			}}})
+			mustActivate(t, store, &ActivateOpts{Bundles: map[string]*Bundle{"b": {
+				Manifest: Manifest{Revision: "r2", Roots: roots},
+				Patch:    Patch{Data: []PatchOperation{tc.patch}},
+			}}})
+
+			txn := storage.NewTransactionOrDie(t.Context(), store)
+			defer store.Abort(t.Context(), txn)
+
+			assertEqual(t, false, `{
+				"new": 2,
+				"system": {"bundles": {"b": {"etag": "", "manifest": {"revision": "r2", "roots": [""]}}}}
+			}`, mustRead(t, store, txn, storage.RootPath))
+		})
+	}
+}
+
+// A root upsert whose value is not an object must fail with a storage error
+// instead of panicking, and must leave the previously activated data in place.
+func TestDeltaBundleUpsertRootNonObject(t *testing.T) {
+	store := inmem.New()
+	roots := &[]string{""}
+
+	mustActivate(t, store, &ActivateOpts{Bundles: map[string]*Bundle{"b": {
+		Manifest: Manifest{Revision: "r1", Roots: roots},
+		Data:     map[string]any{"old": 1},
+	}}})
+
+	txn := storage.NewTransactionOrDie(t.Context(), store, storage.WriteParams)
+	err := Activate(&ActivateOpts{
+		Ctx:      t.Context(),
+		Store:    store,
+		Txn:      txn,
+		Compiler: ast.NewCompiler(),
+		Metrics:  metrics.NoOp(),
+		Bundles: map[string]*Bundle{"b": {
+			Manifest: Manifest{Revision: "r2", Roots: roots},
+			Patch:    Patch{Data: []PatchOperation{{Op: "upsert", Path: "/", Value: "x"}}},
+		}},
+	})
+	if err == nil {
+		t.Fatal("expected error but got nil")
+	}
+	if !strings.Contains(err.Error(), "root must be object") {
+		t.Fatalf("expected 'root must be object' error, got: %v", err)
+	}
+	store.Abort(t.Context(), txn)
+
+	assertEqual(t, false, `{
+		"old": 1,
+		"system": {"bundles": {"b": {"etag": "", "manifest": {"revision": "r1", "roots": [""]}}}}
+	}`, mustRead(t, store, nil, storage.RootPath))
+}
+
+// An upsert below the root whose parent directories do not exist yet must
+// still create them.
+func TestDeltaBundleUpsertCreatesParentDirs(t *testing.T) {
+	store := inmem.New()
+	roots := &[]string{""}
+
+	mustActivate(t, store, &ActivateOpts{Bundles: map[string]*Bundle{"b": {
+		Manifest: Manifest{Revision: "r1", Roots: roots},
+		Data:     map[string]any{"old": 1},
+	}}})
+	mustActivate(t, store, &ActivateOpts{Bundles: map[string]*Bundle{"b": {
+		Manifest: Manifest{Revision: "r2", Roots: roots},
+		Patch:    Patch{Data: []PatchOperation{{Op: "upsert", Path: "/p/q/r", Value: 5}}},
+	}}})
+
+	assertEqual(t, false, `{
+		"old": 1,
+		"p": {"q": {"r": 5}},
+		"system": {"bundles": {"b": {"etag": "", "manifest": {"revision": "r2", "roots": [""]}}}}
+	}`, mustRead(t, store, nil, storage.RootPath))
+}
+
 func TestDeltaBundleBadManifest(t *testing.T) {
 	mockStore := mock.New()
 
