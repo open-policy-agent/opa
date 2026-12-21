@@ -1,0 +1,139 @@
+---
+cases:
+  - note: "negation/missing base key: literal key"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	not data.teams.t0.oncall
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+    want_result:
+      - x: true
+  - note: "negation/missing base key: literal key, key present"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	not data.teams.t1.oncall
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+    want_result: []
+  - note: "negation/missing base key: local var key"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	k := "t0"
+        	not data.teams[k].oncall
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+    want_result:
+      - x: true
+  - note: "negation/missing base key: input key"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	not data.teams[input.team].oncall
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+    input:
+      team: t0
+    want_result:
+      - x: true
+  - note: "negation/missing base key: key from some in"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p contains r.id if {
+        	some r in data.resources
+        	not data.teams[r.team].oncall
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+      resources:
+        - id: r0
+          team: t0
+        - id: r1
+          team: t1
+    want_result:
+      - x: [r0]
+  - note: "negation/missing base key: input key replaced with with"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	not data.teams[input.team].oncall with input.team as "t0"
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+    input:
+      team: t1
+    want_result:
+      - x: true
+  - note: "negation/missing base key: parent replaced with with"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	not data.teams.t1.oncall with data.teams.t1 as {}
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+    want_result:
+      - x: true
+  - note: "negation/missing base key: lookup under with without not is undefined"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	data.teams.t0.oncall with input.team as "t1"
+        }
+    data:
+      teams:
+        t0: {}
+        t1:
+          oncall: x
+    want_result: []

@@ -1,0 +1,133 @@
+---
+cases:
+  - note: "comparisonexpr/same type order: arrays compare their first differing element"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [[1] < [2], [2] < [1]]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: an array is less than one it is a prefix of"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [[1] < [1, 2], [1, 2] < [1]]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: arrays compare elements before length"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [[1, 9] < [2], [2] < [1, 9]]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: objects with the same key compare their values"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{"n": 9} < {"n": 10}, {"n": 10} < {"n": 9}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: objects compare keys before values"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [
+        	{"a": 1} < {"b": 0},
+        	{"b": 0} < {"a": 1},
+        	{"m": 99} < {"n": 10},
+        	{"n": 10} < {"m": 99},
+        ]
+    want_result:
+      - x: [true, false, true, false]
+  - note: "comparisonexpr/same type order: objects compare their keys in sorted order"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{"z": 0, "a": 1} < {"b": 0}, {"b": 0} < {"z": 0, "a": 1}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: an object is less than one that extends it"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{"a": 1} < {"a": 1, "b": 2}, {"a": 1, "b": 2} < {"a": 1}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: nested objects compare their values"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{"a": {"x": 2}} < {"a": {"x": 10}}, {"a": {"x": 10}} < {"a": {"x": 2}}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: sets compare their smallest elements before size"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{1, 2, 3} < {5}, {5} < {1, 2, 3}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: a set is less than a superset with larger elements"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{1, 2} < {1, 2, 3}, {1, 2, 3} < {1, 2}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: sets compare their sorted elements pairwise"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{2, 9} < {3, 4}, {3, 4} < {2, 9}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: sets of strings compare their sorted elements pairwise"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := [{"a", "c"} < {"b"}, {"b"} < {"a", "c"}]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/same type order: sort orders arrays, objects and sets within each type"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := sort([{"b": 0}, [1, 2], {5}, {"a": 1}, [2], {1, 2, 3}, {"a": 1, "b": 2}, [1]])
+    want_result:
+      - x:
+          - [1]
+          - [1, 2]
+          - [2]
+          - a: 1
+          - a: 1
+            b: 2
+          - b: 0
+          - [1, 2, 3]
+          - [5]
