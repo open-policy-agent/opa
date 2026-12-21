@@ -11,7 +11,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
-	"maps"
+	"math/bits"
 	"net/url"
 	"regexp"
 	"slices"
@@ -21,6 +21,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
+	"github.com/open-policy-agent/opa/v1/ast/internal/keyword"
 	"github.com/open-policy-agent/opa/v1/ast/internal/scanner"
 	"github.com/open-policy-agent/opa/v1/ast/internal/tokens"
 	astJSON "github.com/open-policy-agent/opa/v1/ast/json"
@@ -169,12 +170,10 @@ func (po *ParserOptions) EffectiveRegoVersion() RegoVersion {
 
 // NewParser creates and initializes a Parser.
 func NewParser() *Parser {
-	p := &Parser{
+	return &Parser{
 		s:                 &state{},
-		po:                ParserOptions{},
 		maxRecursionDepth: DefaultMaxParsingRecursionDepth,
 	}
-	return p
 }
 
 // WithMaxRecursionDepth sets the maximum recursion depth for the parser.
@@ -287,27 +286,9 @@ func (p *Parser) parsedTermCachePush(t *Term, s0 *state) {
 func (p *Parser) futureParser() *Parser {
 	q := *p
 	q.s = p.save()
-	q.s.s = p.s.s.WithKeywords(allFutureKeywords)
+	q.s.s = p.s.s.WithKeywords(keyword.FutureBits)
 	q.cache = parsedTermCache{}
 	return &q
-}
-
-// presentParser returns a shallow copy of `p` with an empty
-// cache, and a scanner that knows none of the future keywords.
-// It is used to successfully parse keyword imports, like
-//
-//	import future.keywords.in
-//
-// even when the parser has already been informed about the
-// future keyword "in". This parser won't error out because
-// "in" is an identifier.
-func (p *Parser) presentParser() (*Parser, map[string]tokens.Token) {
-	var cpy map[string]tokens.Token
-	q := *p
-	q.s = p.save()
-	q.s.s, cpy = p.s.s.WithoutKeywords(allFutureKeywords)
-	q.cache = parsedTermCache{}
-	return &q, cpy
 }
 
 // Parse will read the Rego source and parse statements and
@@ -318,7 +299,7 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 		p.po.Capabilities = CapabilitiesForThisVersion(CapabilitiesRegoVersion(p.po.RegoVersion))
 	}
 
-	allowedFutureKeywords := map[string]tokens.Token{}
+	var allowedFutureKeywords keyword.Bits
 
 	if v := p.po.EffectiveRegoVersion(); v == RegoV1 || v == RegoV2 {
 		feature := FeatureRegoV1
@@ -326,84 +307,80 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 			feature = FeatureRegoV2
 		}
 		if !p.po.Capabilities.ContainsFeature(feature) {
-			return nil, nil, Errors{
-				&Error{Code: ParseErr, Message: fmt.Sprintf("illegal capabilities: %s feature required for parsing %s Rego", feature, v)},
-			}
+			return nil, nil, Errors{&Error{
+				Code:    ParseErr,
+				Message: fmt.Sprintf("illegal capabilities: %s feature required for parsing %s Rego", feature, v),
+			}}
 		}
 
 		// rego-v1 includes all v0 future keywords in the default language definition
-		maps.Copy(allowedFutureKeywords, futureKeywordsV0)
+		allowedFutureKeywords |= keyword.FutureV0Bits
 		if v == RegoV2 {
 			// rego-v2 also includes all v1 future keywords
-			maps.Copy(allowedFutureKeywords, futureKeywordsV1)
+			allowedFutureKeywords |= keyword.FutureV1Bits
 		}
 
 		for _, kw := range p.po.Capabilities.FutureKeywords {
-			if tok, ok := futureKeywordsV1[kw]; ok {
-				allowedFutureKeywords[kw] = tok
-			} else {
+			if kwName := keyword.Named(kw); keyword.FutureV1Bits.Has(kwName) {
+				allowedFutureKeywords |= kwName
+			} else if !keyword.FutureV0Bits.Has(kwName) {
 				// For sake of error reporting, we still need to check that keywords in capabilities are known in v0
-				if _, ok := futureKeywordsV0[kw]; !ok {
-					return nil, nil, Errors{
-						&Error{Code: ParseErr, Message: "illegal capabilities: unknown keyword: " + kw},
-					}
+				return nil, nil, Errors{
+					&Error{Code: ParseErr, Message: "illegal capabilities: unknown keyword: " + kw},
 				}
 			}
 		}
 
 		// Check that explicitly requested future keywords are known.
 		for _, kw := range p.po.FutureKeywords {
-			if _, ok := allowedFutureKeywords[kw]; !ok {
+			if kwName := keyword.Named(kw); !allowedFutureKeywords.Has(kwName) {
 				return nil, nil, Errors{&Error{Code: ParseErr, Message: "unknown future keyword: " + kw}}
 			}
 		}
 	} else {
 		for _, kw := range p.po.Capabilities.FutureKeywords {
-			var ok bool
-			allowedFutureKeywords[kw], ok = allFutureKeywords[kw]
-			if !ok {
+			if kwName := keyword.Named(kw); keyword.FutureBits.Has(kwName) {
+				allowedFutureKeywords |= kwName
+			} else {
 				return nil, nil, Errors{&Error{Code: ParseErr, Message: "illegal capabilities: unknown keyword: " + kw}}
 			}
 		}
 
 		if p.po.Capabilities.ContainsFeature(FeatureRegoV1) {
 			// rego-v1 includes all v0 future keywords in the default language definition
-			maps.Copy(allowedFutureKeywords, futureKeywordsV0)
+			allowedFutureKeywords |= keyword.FutureV0Bits
 		}
 	}
 
-	var selected map[string]tokens.Token
+	var selected keyword.Bits
 	if p.po.AllFutureKeywords {
-		selected = make(map[string]tokens.Token, len(allowedFutureKeywords))
-		maps.Copy(selected, allowedFutureKeywords)
+		selected = allowedFutureKeywords
 	} else {
 		if p.po.EffectiveRegoVersion() == RegoV1 {
-			selected = make(map[string]tokens.Token, len(futureKeywordsV0)+len(p.po.FutureKeywords))
-			for kw := range futureKeywordsV0 {
-				tok, ok := allowedFutureKeywords[kw]
-				if !ok {
-					return nil, nil, Errors{&Error{Code: ParseErr, Message: "unknown future keyword: " + kw}}
+			for keyword := range keyword.FutureV0Bits.Values() {
+				if !allowedFutureKeywords.Has(keyword) {
+					return nil, nil, Errors{&Error{
+						Code:    ParseErr,
+						Message: "unknown future keyword: " + keyword.String(),
+					}}
 				}
-				selected[kw] = tok
+				selected |= keyword
 			}
 		} else if p.po.EffectiveRegoVersion() == RegoV2 {
 			// For now, v2 contains all known future keywords
-			selected = map[string]tokens.Token{}
-			maps.Copy(selected, allFutureKeywords)
-		} else {
-			selected = make(map[string]tokens.Token, len(p.po.FutureKeywords))
+			selected = allowedFutureKeywords
 		}
 
 		for _, kw := range p.po.FutureKeywords {
-			tok, ok := allowedFutureKeywords[kw]
-			if !ok {
+			keyword := keyword.Named(kw)
+			if !allowedFutureKeywords.Has(keyword) {
 				return nil, nil, Errors{&Error{Code: ParseErr, Message: "unknown future keyword: " + kw}}
 			}
-			selected[kw] = tok
+			selected |= keyword
 		}
 	}
 
-	if _, ok := selected["not"]; ok {
+	if selected.Has(keyword.Not) {
 		p.notBodies = true
 	}
 
@@ -412,9 +389,7 @@ func (p *Parser) Parse() ([]Statement, []*Comment, Errors) {
 		return nil, nil, Errors{&Error{Code: ParseErr, Message: err.Error()}}
 	}
 
-	for name, token := range selected {
-		p.s.s.AddKeyword(name, token)
-	}
+	p.s.s.AddKeywords(selected)
 
 	// read the first token to initialize the parser
 	p.scan()
@@ -687,8 +662,9 @@ func (p *Parser) parseImport() *Import {
 		return nil
 	}
 
-	q, prev := p.presentParser()
-	term := q.parseTerm()
+	prevKeywords := p.s.s.DropKeywords(keyword.FutureBits)
+
+	term := p.parseTerm()
 	if term != nil {
 		switch v := term.Value.(type) {
 		case Var:
@@ -703,9 +679,8 @@ func (p *Parser) parseImport() *Import {
 			imp.Path = term
 		}
 	}
-	// keep advanced parser state, reset known keywords
-	p.s = q.s
-	p.s.s = q.s.s.WithKeywords(prev)
+	// reset known keywords
+	p.s.s.AddKeywords(prevKeywords)
 
 	if imp.Path == nil {
 		p.error(p.s.Loc(), "expected path")
@@ -769,14 +744,14 @@ func (p *Parser) parseImport() *Import {
 		name := string(t.Value.(Var))
 		if IsKeywordInRegoVersion(name, p.po.EffectiveRegoVersion()) {
 			p.hint("import a different path or use an alias")
-			p.errorf(t.Location, "unexpected import path, must not end with a keyword, got: %s", name)
+			p.error(t.Location, "unexpected import path, must not end with a keyword, got: "+name)
 		}
 	} else if !FutureRootDocument.Equal(r[0]) {
 		t := r[len(r)-1]
 		name := string(t.Value.(String))
 		if IsKeywordInRegoVersion(name, p.po.EffectiveRegoVersion()) {
 			p.hint("import a different path or use an alias")
-			p.errorf(t.Location, "unexpected import path, must not end with a keyword, got: %s", name)
+			p.error(t.Location, "unexpected import path, must not end with a keyword, got: "+name)
 		}
 	}
 
@@ -851,8 +826,8 @@ func (p *Parser) reclassifyKeyword() {
 		return
 	}
 
-	if tok, ok := allFutureKeywords[p.s.lit]; ok && p.s.s.IsKeyword(p.s.lit) {
-		p.s.tok = tok
+	if kw := keyword.Named(p.s.lit); keyword.FutureBits.Has(kw) && p.s.s.HasKeyword(kw) {
+		p.s.tok = tokens.FromKeyword(kw)
 	}
 }
 
@@ -1445,7 +1420,7 @@ func (p *Parser) isAllowedRefKeyword(t tokens.Token) bool {
 
 func (p *Parser) isAllowedRefKeywordStr(s string) bool {
 	if p.po.Capabilities.ContainsFeatureAt(FeatureKeywordsInRefs, p.po.EffectiveRegoVersion()) {
-		return IsKeywordInRegoVersion(s, p.po.EffectiveRegoVersion()) || p.s.s.IsKeyword(s)
+		return IsKeywordInRegoVersion(s, p.po.EffectiveRegoVersion()) || p.s.s.HasKeyword(keyword.Named(s))
 	}
 
 	return false
@@ -1479,7 +1454,7 @@ func (p *Parser) parseLiteralExpr(negated bool, notLoc *Location) *Expr {
 			}
 		}
 
-		if p.isFutureKeyword("every") {
+		if IsFutureKeywordForRegoVersion("every", p.po.RegoVersion) {
 			// If we find a plain `every` identifier, attempt to parse an every expression,
 			// add hint if it succeeds.
 			if term, ok := expr.Terms.(*Term); ok && Var("every").Equal(term.Value) {
@@ -1660,9 +1635,7 @@ func (p *Parser) errWithOnOperand(loc *Location, kw string) {
 	p.hint(fmt.Sprintf(
 		"Wrap the operand in `(...)` or `{...}` to scope, or move `with` after the `%s` expression to apply it to the whole expression",
 		kw))
-	p.errorf(loc,
-		"`with` modifier is not allowed on operand of `%s`",
-		kw)
+	p.errorf(loc, "`with` modifier is not allowed on operand of `%s`", kw)
 }
 
 func (p *Parser) foldLogicalTail(body Body, explicit bool, loc *Location) *Expr {
@@ -1716,7 +1689,7 @@ func (p *Parser) parseSome() *Expr {
 
 	p.restore(s)
 
-	if p.isFutureKeyword("in") {
+	if IsFutureKeywordForRegoVersion("in", p.po.RegoVersion) {
 		s = p.save() // new copy for later
 		var hint bool
 		p.scan()
@@ -1825,7 +1798,7 @@ func (p *Parser) takeBraceBody() Body {
 // logicalKeywordsActive reports whether the scanner currently treats `and` or
 // `or` as keywords.
 func (p *Parser) logicalKeywordsActive() bool {
-	return p.s.s.IsKeyword("and") || p.s.s.IsKeyword("or")
+	return p.s.s.HasKeyword(keyword.And) || p.s.s.HasKeyword(keyword.Or)
 }
 
 // parseLogicalOrChain folds a left-associative chain of `or` operators on top
@@ -3489,7 +3462,8 @@ func writeHints(msg *strings.Builder, hints []string) {
 
 func (p *Parser) error(loc *location.Location, reason string) {
 	if p.s.templateStringFailed {
-		p.s.hints = nil
+		clear(p.s.hints)
+		p.s.hints = p.s.hints[:0]
 		return
 	}
 
@@ -3506,12 +3480,14 @@ func (p *Parser) error(loc *location.Location, reason string) {
 		Location: loc,
 		Details:  newParserErrorDetail(p.s.s.Bytes(), loc.Offset),
 	})
-	p.s.hints = nil
+	clear(p.s.hints)
+	p.s.hints = p.s.hints[:0]
 }
 
 func (p *Parser) errorf(loc *location.Location, f string, a ...any) {
 	if p.s.templateStringFailed {
-		p.s.hints = nil
+		clear(p.s.hints)
+		p.s.hints = p.s.hints[:0]
 		return
 	}
 
@@ -3528,7 +3504,8 @@ func (p *Parser) errorf(loc *location.Location, f string, a ...any) {
 		Location: loc,
 		Details:  newParserErrorDetail(p.s.s.Bytes(), loc.Offset),
 	})
-	p.s.hints = nil
+	clear(p.s.hints)
+	p.s.hints = p.s.hints[:0]
 }
 
 func (p *Parser) hint(s string) {
@@ -3537,22 +3514,29 @@ func (p *Parser) hint(s string) {
 
 func (p *Parser) illegal(note string, a ...any) {
 	if p.s.tok == tokens.Illegal {
-		p.errorf(p.s.Loc(), "illegal token")
+		p.error(p.s.Loc(), "illegal token")
 		return
 	}
 
-	tok := p.s.tok.String()
+	var buf []byte
+	buf = append(append(buf, "unexpected "...), p.s.tok.String()...)
 
-	tokType := "token"
 	if tokens.IsKeyword(p.s.tok) || isFutureKeywordToken(p.s.tok) {
-		tokType = "keyword"
+		buf = append(buf, " keyword"...)
+	} else {
+		buf = append(buf, " token"...)
 	}
 
 	if len(note) > 0 {
-		p.errorf(p.s.Loc(), "unexpected %s %s: %s", tok, tokType, fmt.Sprintf(note, a...))
-	} else {
-		p.errorf(p.s.Loc(), "unexpected %s %s", tok, tokType)
+		buf = append(buf, ':', ' ')
+		if len(a) > 0 {
+			buf = fmt.Appendf(buf, note, a...)
+		} else {
+			buf = append(buf, note...)
+		}
 	}
+
+	p.error(p.s.Loc(), util.ByteSliceToString(buf))
 }
 
 func (p *Parser) illegalToken() {
@@ -4116,39 +4100,15 @@ func convertYAMLMapKeyTypes(x any, path []string) (any, error) {
 	}
 }
 
-// futureKeywords is the source of truth for future keywords that will
-// eventually become standard keywords inside of Rego.
-var futureKeywords = map[string]tokens.Token{}
-
-// futureKeywordsV0 is the source of truth for future keywords that were
-// not yet a standard part of Rego in v0, and required importing.
-var futureKeywordsV0 = map[string]tokens.Token{
-	"in":       tokens.In,
-	"every":    tokens.Every,
-	"contains": tokens.Contains,
-	"if":       tokens.If,
-}
-
-// futureKeywordsV1 is the source of truth for future keywords in v1
-var futureKeywordsV1 = map[string]tokens.Token{
-	"not": tokens.Not,
-	"and": tokens.LogicalAnd,
-	"or":  tokens.LogicalOr,
-}
-
-var futureKeywordsV2 = map[string]tokens.Token{}
-
-var allFutureKeywords map[string]tokens.Token
-
 // futureKeywordsForBaseline returns the future keywords a module parsed at baseline v can import.
-func futureKeywordsForBaseline(v RegoVersion) map[string]tokens.Token {
+func futureKeywordsForBaseline(v RegoVersion) keyword.Bits {
 	switch v {
 	case RegoV1:
-		return futureKeywordsV1
+		return keyword.FutureV1Bits
 	case RegoV2:
-		return futureKeywordsV2
+		return 0
 	default:
-		return allFutureKeywords
+		return keyword.FutureBits
 	}
 }
 
@@ -4156,7 +4116,7 @@ func futureKeywordsForBaseline(v RegoVersion) map[string]tokens.Token {
 // intentionally hidden from the default capabilities advertisement.
 // They are only activated when a policy imports them AND the active
 // capabilities explicitly list them. There are currently none.
-var experimentalFutureKeywords = map[string]struct{}{}
+var experimentalFutureKeywords keyword.Bits
 
 var allFutureKeywordTokens map[tokens.Token]struct{}
 
@@ -4170,64 +4130,52 @@ func IsFutureKeyword(s string) bool {
 }
 
 func IsFutureKeywordForRegoVersion(s string, v RegoVersion) bool {
-	var yes bool
-
 	switch v {
 	case RegoV0, RegoV0CompatV1:
-		_, yes = futureKeywordsV0[s]
+		return keyword.FutureV0Bits.Has(keyword.Named(s))
 	case RegoV1:
-		_, yes = futureKeywordsV1[s]
-	case RegoV2:
-		// v2 currently has no future keywords
-		return false
+		return keyword.FutureV1Bits.Has(keyword.Named(s))
+	default:
+		return false // v2 currently has no future keywords
 	}
-
-	return yes
 }
 
-// isFutureKeyword answers if keyword is from the "future" with the parser options set.
-func (p *Parser) isFutureKeyword(s string) bool {
-	return IsFutureKeywordForRegoVersion(s, p.po.RegoVersion)
-}
-
-func (p *Parser) futureImport(imp *Import, allowedFutureKeywords map[string]tokens.Token) {
+func (p *Parser) futureImport(imp *Import, allowedFutureKeywords keyword.Bits) {
 	path := imp.Path.Value.(Ref)
 
 	if len(path) == 1 || !path[1].Equal(InternedTerm("keywords")) {
-		p.errorf(imp.Path.Location, "invalid import, must be `future.keywords`")
+		p.error(imp.Path.Location, "invalid import, must be `future.keywords`")
 		return
 	}
 
 	if imp.Alias != "" {
-		p.errorf(imp.AliasLocation, "`future` imports cannot be aliased")
+		p.error(imp.AliasLocation, "`future` imports cannot be aliased")
 		return
 	}
 
-	kwds := util.Keys(allowedFutureKeywords)
+	kwds := allowedFutureKeywords
 
 	switch len(path) {
 	case 2: // all keywords imported, nothing to do
 	case 3: // one keyword imported
 		kw, ok := path[2].Value.(String)
 		if !ok {
-			p.errorf(imp.Path.Location, "invalid import, must be `future.keywords.x`, e.g. `import future.keywords.in`")
+			p.error(imp.Path.Location, "invalid import, must be `future.keywords.x`, e.g. `import future.keywords.in`")
 			return
 		}
-		keyword := string(kw)
-		if _, ok = allowedFutureKeywords[keyword]; !ok {
-			p.errorf(imp.Path.Location, "unexpected keyword, must be one of %v", util.Sorted(kwds))
+		kwBit := keyword.Named(kw)
+		if !allowedFutureKeywords.Has(kwBit) {
+			p.errorf(imp.Path.Location, "unexpected keyword, must be one of %v", allowedFutureKeywords.Names())
 			return
 		}
 
-		kwds = []string{keyword} // overwrite
+		kwds = kwBit // overwrite
 	}
 
-	for _, kw := range kwds {
-		if kw == "not" {
-			p.notBodies = true
-		}
-		p.s.s.AddKeyword(kw, allowedFutureKeywords[kw])
+	if kwds.Has(keyword.Not) {
+		p.notBodies = true
 	}
+	p.s.s.AddKeywords(kwds)
 }
 
 func (p *Parser) regoImport(imp *Import) {
@@ -4248,7 +4196,7 @@ func (p *Parser) regoV1Import(imp *Import) {
 	}
 
 	if imp.Alias != "" {
-		p.errorf(imp.AliasLocation, "`rego` imports cannot be aliased")
+		p.error(imp.AliasLocation, "`rego` imports cannot be aliased")
 		return
 	}
 
@@ -4257,7 +4205,7 @@ func (p *Parser) regoV1Import(imp *Import) {
 		return
 	}
 
-	p.addKeywords(futureKeywordsV0)
+	p.s.s.AddKeywords(keyword.FutureV0Bits)
 }
 
 func (p *Parser) regoV2Import(imp *Import) {
@@ -4267,7 +4215,7 @@ func (p *Parser) regoV2Import(imp *Import) {
 	}
 
 	if imp.Alias != "" {
-		p.errorf(imp.AliasLocation, "`rego` imports cannot be aliased")
+		p.error(imp.AliasLocation, "`rego` imports cannot be aliased")
 		return
 	}
 
@@ -4276,26 +4224,14 @@ func (p *Parser) regoV2Import(imp *Import) {
 		return
 	}
 
-	p.addKeywords(futureKeywordsV0)
-	p.addKeywords(futureKeywordsV1)
+	p.s.s.AddKeywords(keyword.FutureBits)
 	p.notBodies = true
 }
 
-func (p *Parser) addKeywords(keywords map[string]tokens.Token) {
-	for kw, tok := range keywords {
-		p.s.s.AddKeyword(kw, tok)
-	}
-}
-
 func init() {
-	allFutureKeywords = map[string]tokens.Token{}
-	maps.Copy(allFutureKeywords, futureKeywords)
-	maps.Copy(allFutureKeywords, futureKeywordsV1)
-	maps.Copy(allFutureKeywords, futureKeywordsV0)
-
-	allFutureKeywordTokens = make(map[tokens.Token]struct{}, len(allFutureKeywords))
-	for _, tok := range allFutureKeywords {
-		allFutureKeywordTokens[tok] = struct{}{}
+	allFutureKeywordTokens = make(map[tokens.Token]struct{}, bits.OnesCount32(uint32(keyword.FutureBits)))
+	for kw := range keyword.FutureBits.Values() {
+		allFutureKeywordTokens[tokens.FromKeyword(kw)] = struct{}{}
 	}
 }
 

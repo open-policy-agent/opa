@@ -17,7 +17,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/semver"
 	"github.com/open-policy-agent/opa/internal/wasm/sdk/opa/capabilities"
-	"github.com/open-policy-agent/opa/v1/ast/internal/tokens"
+	"github.com/open-policy-agent/opa/v1/ast/internal/keyword"
 	caps "github.com/open-policy-agent/opa/v1/capabilities"
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -177,24 +177,24 @@ func CapabilitiesForThisVersion(opts ...CapabilitiesOption) *Capabilities {
 
 	switch co.regoVersion {
 	case RegoV0, RegoV0CompatV1:
-		f.FutureKeywords = co.filterFutureKeywords(allFutureKeywords)
+		f.FutureKeywords = co.filterFutureKeywords(keyword.FutureBits)
 		f.Features = util.Sorted(slices.Clone(v0v1compatFeatures))
 	case RegoV2:
-		f.FutureKeywords = co.filterFutureKeywords(futureKeywordsV2)
+		f.FutureKeywords = co.filterFutureKeywords(keyword.FutureV2Bits)
 		f.Features = util.Sorted(slices.Clone(v2Features))
 	default:
-		f.FutureKeywords = co.filterFutureKeywords(futureKeywordsV1)
+		f.FutureKeywords = co.filterFutureKeywords(keyword.FutureV1Bits)
 		f.Features = util.Sorted(slices.Clone(Features))
 	}
 
 	return f
 }
 
-func (co *CapabilitiesOptions) filterFutureKeywords(src map[string]tokens.Token) []string {
-	if co.experimentalKeywords {
-		return util.KeysSorted(src)
+func (co *CapabilitiesOptions) filterFutureKeywords(src keyword.Bits) []string {
+	if !co.experimentalKeywords {
+		src &= ^experimentalFutureKeywords
 	}
-	return slices.DeleteFunc(util.KeysSorted(src), isExperimental)
+	return src.Names()
 }
 
 // LoadCapabilitiesJSON loads a JSON serialized capabilities structure from the reader r.
@@ -328,9 +328,4 @@ func cmpBuiltinName(a, b *Builtin) int {
 
 func removeJsonSuffix(ent fs.DirEntry) string {
 	return strings.Replace(ent.Name(), ".json", "", 1)
-}
-
-func isExperimental(kw string) bool {
-	_, experimental := experimentalFutureKeywords[kw]
-	return experimental
 }
