@@ -103,6 +103,10 @@ func (*Refactor) Move(q MoveQuery) (*MoveQueryResult, error) {
 
 	for _, name := range slices.Sorted(maps.Keys(q.Modules)) {
 		module := q.Modules[name]
+		pkgPath, err := movePackage(module, mappings)
+		if err != nil {
+			return nil, err
+		}
 		t := ast.NewGenericTransformer(func(x any) (any, error) {
 			if s, ok := x.(ast.Ref); ok {
 				for _, m := range mappings {
@@ -125,15 +129,20 @@ func (*Refactor) Move(q MoveQuery) (*MoveQueryResult, error) {
 			}
 			return x, nil
 		})
-		_, err := ast.Transform(t, module)
-		if err != nil {
-			switch err.(type) {
-			case Error:
-				return nil, err
-			default:
-				return nil, Error{Message: err.Error()}
+		// The package path is not transformed with the rest of the module: it
+		// says where the rules live rather than reading a document, so the
+		// prefix check above does not apply to it. movePackage handles it.
+		for _, x := range moduleBody(module) {
+			if _, err := ast.Transform(t, x); err != nil {
+				switch err.(type) {
+				case Error:
+					return nil, err
+				default:
+					return nil, Error{Message: err.Error()}
+				}
 			}
 		}
+		module.Package.Path = pkgPath
 	}
 
 	result := &MoveQueryResult{Result: q.Modules}
@@ -144,4 +153,42 @@ func (*Refactor) Move(q MoveQuery) (*MoveQueryResult, error) {
 		}
 	}
 	return result, nil
+}
+
+// movePackage returns the package path of module after the move. A package
+// that is a strict prefix of a source can stay where it is, unless one of its
+// rules defines a document that overlaps the source: moving the source would
+// leave that rule behind.
+func movePackage(module *ast.Module, mappings []refMapping) (ast.Ref, error) {
+	path := module.Package.Path
+	for _, m := range mappings {
+		if path.HasPrefix(m.src) {
+			return m.dst.Concat(path[len(m.src):]), nil
+		}
+		if !m.src.HasPrefix(path) {
+			continue
+		}
+		for _, rule := range module.Rules {
+			ref := path.Extend(rule.Head.Ref())
+			if ref.HasPrefix(m.src) || m.src.HasPrefix(ref.ConstantPrefix()) {
+				msg := fmt.Sprintf("cannot rewrite `%v`: rule `%v` defines documents under `%v`", ref, rule.Head.Ref(), m.src)
+				return nil, Error{Message: msg, Location: rule.Location}
+			}
+		}
+	}
+	return path, nil
+}
+
+func moduleBody(module *ast.Module) []any {
+	body := make([]any, 0, len(module.Imports)+len(module.Rules)+len(module.Annotations))
+	for _, imp := range module.Imports {
+		body = append(body, imp)
+	}
+	for _, rule := range module.Rules {
+		body = append(body, rule)
+	}
+	for _, a := range module.Annotations {
+		body = append(body, a)
+	}
+	return body
 }
