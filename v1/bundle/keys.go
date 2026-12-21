@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
+	"github.com/open-policy-agent/opa/internal/mldsasig"
 	"github.com/open-policy-agent/opa/v1/keys"
 
 	"github.com/open-policy-agent/opa/v1/util"
@@ -137,8 +138,10 @@ func (s *SigningConfig) WithPlugin(plugin string) *SigningConfig {
 func (s *SigningConfig) GetPrivateKey() (any, error) {
 	var keyData string
 
+	// jwx does not know the ML-DSA algorithms. Their keys are PEM-encoded,
+	// like the RSA and ECDSA keys below.
 	alg, ok := jwa.LookupSignatureAlgorithm(s.Algorithm)
-	if !ok {
+	if !ok && !mldsasig.IsAlgorithm(s.Algorithm) {
 		return nil, fmt.Errorf("unknown signature algorithm: %s", s.Algorithm)
 	}
 
