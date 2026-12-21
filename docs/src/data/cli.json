@@ -318,7 +318,7 @@
       },
       {
         "default": "",
-        "description": "set the secret (HMAC) or path of the PEM file containing the private key (RSA and ECDSA)",
+        "description": "set the secret (HMAC) or path of the PEM file containing the private key (RSA, ECDSA, or ML-DSA)",
         "name": "--signing-key",
         "shorthand": "",
         "type": "string"
@@ -353,7 +353,7 @@
       },
       {
         "default": "",
-        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA and ECDSA)",
+        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA, ECDSA, or ML-DSA)",
         "name": "--verification-key",
         "shorthand": "",
         "type": "string"
@@ -1357,7 +1357,7 @@
       },
       {
         "default": "",
-        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA and ECDSA)",
+        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA, ECDSA, or ML-DSA)",
         "name": "--verification-key",
         "shorthand": "",
         "type": "string"
@@ -1670,7 +1670,7 @@
       },
       {
         "default": "",
-        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA and ECDSA)",
+        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA, ECDSA, or ML-DSA)",
         "name": "--verification-key",
         "shorthand": "",
         "type": "string"
@@ -2011,7 +2011,7 @@
       },
       {
         "default": "",
-        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA and ECDSA)",
+        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA, ECDSA, or ML-DSA)",
         "name": "--verification-key",
         "shorthand": "",
         "type": "string"
@@ -2079,7 +2079,7 @@
       },
       {
         "default": "",
-        "description": "set the secret (HMAC) or path of the PEM file containing the private key (RSA and ECDSA)",
+        "description": "set the secret (HMAC) or path of the PEM file containing the private key (RSA, ECDSA, or ML-DSA)",
         "name": "--signing-key",
         "shorthand": "",
         "type": "string"
