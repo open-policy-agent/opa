@@ -750,6 +750,8 @@ func (r *Reader) Read() (Bundle, error) {
 	if err != nil {
 		return empty, err
 	}
+	// Descriptors left unread by an early return may hold open files.
+	defer closeDescriptors(descriptors)
 
 	bundle.lazyLoadingMode = r.lazyLoadingMode
 	bundle.sizeLimitBytes = r.sizeLimitBytes
@@ -2002,10 +2004,19 @@ func IsYAMLDataFile(name string) bool {
 	return base == yamlDataFile || base == ymlDataFile
 }
 
-func preProcessBundle(loader DirectoryLoader, skipVerify bool, sizeLimitBytes int64, checkRootFile func(*Descriptor, string) error) (*Bundle, []*Descriptor, error) {
+func preProcessBundle(loader DirectoryLoader, skipVerify bool, sizeLimitBytes int64, checkRootFile func(*Descriptor, string) error) (_ *Bundle, _ []*Descriptor, err error) {
 	bundle := &Bundle{}
 	descriptors := []*Descriptor{}
 	signaturesFilePath := ""
+
+	// Loaders like the fs.FS one open files in NextFile, so every descriptor
+	// is closed on error, including signatures files not in descriptors.
+	var opened []*Descriptor
+	defer func() {
+		if err != nil {
+			closeDescriptors(opened)
+		}
+	}()
 
 	for {
 		f, err := loader.NextFile()
@@ -2015,12 +2026,14 @@ func preProcessBundle(loader DirectoryLoader, skipVerify bool, sizeLimitBytes in
 			}
 			return bundle, nil, fmt.Errorf("bundle read failed: %w", err)
 		}
+		opened = append(opened, f)
 
 		if IsSignaturesFile(f.Path()) {
 			// Under skip-verify, signatures files are dropped.
 			// Legacy mode still warns for nested signatures files via checkRootFile.
 			if skipVerify {
 				_ = checkRootFile(f, signaturesFilename)
+				_ = f.Close()
 				continue
 			}
 			if err := checkRootFile(f, signaturesFilename); err != nil {
@@ -2091,6 +2104,12 @@ func (r *Reader) isManifest(path, name string) bool {
 	return filepath.Base(path) == name
 }
 
+func closeDescriptors(ds []*Descriptor) {
+	for _, d := range ds {
+		_ = d.Close()
+	}
+}
+
 func readFile(f *Descriptor, sizeLimitBytes int64) (bytes.Buffer, error) {
 	// Case for pre-loaded byte buffers, like those from the tarballLoader.
 	if bb, ok := f.reader.(*bytes.Buffer); ok {
@@ -2106,6 +2125,8 @@ func readFile(f *Descriptor, sizeLimitBytes int64) (bytes.Buffer, error) {
 
 	// Case for *lazyFile readers:
 	if lf, ok := f.reader.(*lazyFile); ok {
+		defer f.Close() // always close, even on error
+
 		var buf bytes.Buffer
 		if lf.file == nil {
 			var err error
@@ -2124,7 +2145,6 @@ func readFile(f *Descriptor, sizeLimitBytes int64) (bytes.Buffer, error) {
 		if err != nil {
 			return buf, err
 		}
-		_ = lf.file.Close() // always close, even on error
 
 		// Note(philipc): Replace the lazyFile reader in the *Descriptor with a
 		// pointer to the wrapping bytes.Buffer, so that we don't re-read the

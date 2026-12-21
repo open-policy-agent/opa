@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -22,6 +23,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/file/archive"
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/loader/filter"
 	"github.com/open-policy-agent/opa/v1/util/test"
 )
 
@@ -3838,4 +3840,123 @@ func TestGenerateSignatureWasmModuleNamesFollowWriter(t *testing.T) {
 			t.Fatalf("expected signed bundle to verify, got %v", err)
 		}
 	})
+}
+
+type closeCounter struct{ n *int }
+
+func (c closeCounter) Close() error {
+	*c.n++
+	return nil
+}
+
+type closeTrackingLoader struct {
+	files  [][2]string
+	idx    int
+	closes []*int
+}
+
+func (l *closeTrackingLoader) NextFile() (*Descriptor, error) {
+	if l.idx >= len(l.files) {
+		return nil, io.EOF
+	}
+	f := l.files[l.idx]
+	l.idx++
+	n := new(int)
+	l.closes = append(l.closes, n)
+	return NewDescriptor(f[0], f[0], strings.NewReader(f[1])).WithCloser(closeCounter{n}), nil
+}
+
+func (l *closeTrackingLoader) WithFilter(filter.LoaderFilter) DirectoryLoader { return l }
+func (l *closeTrackingLoader) WithPathFormat(PathFormat) DirectoryLoader      { return l }
+func (l *closeTrackingLoader) WithSizeLimitBytes(int64) DirectoryLoader       { return l }
+func (l *closeTrackingLoader) WithFollowSymlinks(bool) DirectoryLoader        { return l }
+
+func TestReadClosesAllDescriptors(t *testing.T) {
+	tests := []struct {
+		note       string
+		files      [][2]string
+		skipVerify bool
+		wantErr    string
+	}{
+		{
+			note:  "success",
+			files: [][2]string{{"/data.json", `{}`}, {"/p.rego", "package p"}},
+		},
+		{
+			note:    "file over size limit",
+			files:   [][2]string{{"/data.json", `"longer than the limit"`}, {"/p.rego", "package p"}, {"/q.rego", "package q"}},
+			wantErr: "exceeds configured size_limit_bytes",
+		},
+		{
+			note:       "signatures file skipped",
+			files:      [][2]string{{"/.signatures.json", `{}`}, {"/p.rego", "package p"}},
+			skipVerify: true,
+		},
+		{
+			note:    "signatures file not at root",
+			files:   [][2]string{{"/p.rego", "package p"}, {"/x/.signatures.json", `{}`}},
+			wantErr: "must be at the bundle root",
+		},
+		{
+			note:    "patch decode error",
+			files:   [][2]string{{"/p.rego", "package p"}, {"/patch.json", `[`}},
+			wantErr: "bundle load failed on patch decode",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			l := &closeTrackingLoader{files: tc.files}
+			_, err := NewCustomReader(l).WithSizeLimitBytes(16).WithSkipBundleVerification(tc.skipVerify).Read()
+			if tc.wantErr == "" && err != nil {
+				t.Fatal(err)
+			}
+			if tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)) {
+				t.Fatalf("expected error containing %q, got: %v", tc.wantErr, err)
+			}
+			for i, n := range l.closes {
+				if *n != 1 {
+					t.Errorf("descriptor %s closed %d times, expected once", tc.files[i][0], *n)
+				}
+			}
+		})
+	}
+}
+
+func TestReadFileClosesLazyFile(t *testing.T) {
+	dir := t.TempDir()
+	small := filepath.Join(dir, "small.json")
+	large := filepath.Join(dir, "large.json")
+	if err := os.WriteFile(small, []byte(`{}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(large, make([]byte, 64), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		note    string
+		path    string
+		wantErr bool
+	}{
+		{note: "success", path: small},
+		{note: "over size limit", path: large, wantErr: true},
+		{note: "read error", path: dir}, // reading a directory fails on unix, not on windows
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			lf := newLazyFile(tc.path)
+			_, err := readFile(NewDescriptor(tc.path, tc.path, lf).WithCloser(lf), 32)
+			if tc.wantErr && err == nil {
+				t.Fatal("expected error")
+			}
+			if lf.file == nil {
+				t.Fatal("expected file to have been opened")
+			}
+			if err := lf.file.Close(); !errors.Is(err, os.ErrClosed) {
+				t.Fatalf("expected file to be closed, Close returned: %v", err)
+			}
+		})
+	}
 }
