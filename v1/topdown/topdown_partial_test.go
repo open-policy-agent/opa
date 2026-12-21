@@ -1829,6 +1829,24 @@ func partialEvalTestCases() []partialEvalTestCase {
 			},
 		},
 		{
+			note:  "save: function: zero args",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+				f() := input.x
+				p if f()`},
+			wantQueries: []string{`input.x`},
+		},
+		{
+			note:  "save: function: zero args negated",
+			query: "data.test.p = true",
+			modules: []string{`
+				package test
+				f() := input.x
+				p if not f()`},
+			wantQueries: []string{`not input.x`},
+		},
+		{
 			note:  "save: with but no unknowns",
 			query: "data.test.p = {1,2}",
 			modules: []string{
