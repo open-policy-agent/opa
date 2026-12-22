@@ -752,11 +752,7 @@ func (r *Runner) shouldRun(rule *ast.Rule, testRegex *regexp.Regexp) bool {
 		return false
 	}
 
-	var ref ast.Ref
-
 	for _, term := range ruleRef {
-		ref = ref.Append(term)
-
 		var n string
 		switch v := term.Value.(type) {
 		case ast.Var:
