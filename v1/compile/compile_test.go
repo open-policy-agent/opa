@@ -28,6 +28,7 @@ import (
 	"github.com/open-policy-agent/opa/v1/ir"
 	"github.com/open-policy-agent/opa/v1/loader"
 	"github.com/open-policy-agent/opa/v1/rego"
+	"github.com/open-policy-agent/opa/v1/topdown"
 	"github.com/open-policy-agent/opa/v1/util"
 	"github.com/open-policy-agent/opa/v1/util/test"
 )
@@ -5340,6 +5341,310 @@ func TestCompilerBuildCompiledRules(t *testing.T) {
 				}
 				if logged := strings.Contains(dbg.String(), "compiled rules: compiling data.authz.allow (10 rules)"); logged != tc.enabled {
 					t.Errorf("expected the rule set to be logged: %v, got %q", tc.enabled, dbg.String())
+				}
+			})
+		})
+	}
+}
+
+func TestCompilerOptimizationL2PreservesRuleConflicts(t *testing.T) {
+	tests := []struct {
+		note          string
+		policy        string
+		data          string
+		entrypoint    string
+		query         string
+		conflictInput map[string]any
+		okInput       map[string]any
+		okExpected    any
+	}{
+		{
+			note: "partial object rules: data grant + input deny",
+			policy: `package authz
+default allow := false
+flags[k] := true if { some k in data.allow_keys }
+flags[k] := false if { some k in input.deny_keys }
+allow if { flags.read == true }`,
+			data:          `{"allow_keys": ["read", "list"]}`,
+			entrypoint:    "authz/allow",
+			query:         "data.authz.allow",
+			conflictInput: map[string]any{"deny_keys": []any{"read"}},
+			okInput:       map[string]any{"deny_keys": []any{"write"}},
+			okExpected:    true,
+		},
+		{
+			note: "partial object rules: input-only grant + revoke",
+			policy: `package authz
+default allow := false
+perms[k] := true if { some k in input.grants }
+perms[k] := false if { some k in input.revokes }
+allow if { perms.read == true }`,
+			entrypoint:    "authz/allow",
+			query:         "data.authz.allow",
+			conflictInput: map[string]any{"grants": []any{"read"}, "revokes": []any{"read"}},
+			okInput:       map[string]any{"grants": []any{"read"}, "revokes": []any{"write"}},
+			okExpected:    true,
+		},
+		{
+			note: "complete rules: conflicting string definitions",
+			policy: `package authz
+default allow := false
+role := "admin" if { input.a }
+role := "guest" if { input.b }
+allow if { role == "admin" }`,
+			entrypoint:    "authz/allow",
+			query:         "data.authz.allow",
+			conflictInput: map[string]any{"a": true, "b": true},
+			okInput:       map[string]any{"a": true, "b": false},
+			okExpected:    true,
+		},
+		{
+			note: "mixed ref-head and dynamic partial object rules",
+			policy: `package authz
+default allow := false
+flags.read := true if { input.a }
+flags[k] := false if { some k in input.deny_keys }
+allow if { flags.read == true }`,
+			entrypoint:    "authz/allow",
+			query:         "data.authz.allow",
+			conflictInput: map[string]any{"a": true, "deny_keys": []any{"read"}},
+			okInput:       map[string]any{"a": true, "deny_keys": []any{"write"}},
+			okExpected:    true,
+		},
+		{
+			note: "complete rules: else branch disagrees with sibling rule",
+			policy: `package authz
+default allow := false
+role := "admin" if { input.a } else := "guest" if { input.b }
+role := "admin" if { input.c }
+allow if { role == "admin" }`,
+			entrypoint:    "authz/allow",
+			query:         "data.authz.allow",
+			conflictInput: map[string]any{"a": false, "b": true, "c": true},
+			okInput:       map[string]any{"a": true, "b": false, "c": true},
+			okExpected:    true,
+		},
+		{
+			note: "single complete rule iterating over input via some-in",
+			policy: `package authz
+default allow := false
+role := v if { some v in input.roles }
+allow if { role == "admin" }`,
+			entrypoint:    "authz/allow",
+			query:         "data.authz.allow",
+			conflictInput: map[string]any{"roles": []any{"admin", "guest"}},
+			okInput:       map[string]any{"roles": []any{"admin"}},
+			okExpected:    true,
+		},
+		{
+			note: "single complete rule iterating over input via wildcard",
+			policy: `package authz
+default allow := false
+role := input.roles[_]
+allow if { role == "admin" }`,
+			entrypoint:    "authz/allow",
+			query:         "data.authz.allow",
+			conflictInput: map[string]any{"roles": []any{"admin", "guest"}},
+			okInput:       map[string]any{"roles": []any{"admin"}},
+			okExpected:    true,
+		},
+		{
+			note: "single partial object rule iterating over input",
+			policy: `package authz
+default allow := false
+flags[item.k] := item.v if { some item in input.items }
+allow if { flags.read == true }`,
+			entrypoint: "authz/allow",
+			query:      "data.authz.allow",
+			conflictInput: map[string]any{
+				"items": []any{
+					map[string]any{"k": "read", "v": true},
+					map[string]any{"k": "read", "v": false},
+				},
+			},
+			okInput: map[string]any{
+				"items": []any{
+					map[string]any{"k": "read", "v": true},
+				},
+			},
+			okExpected: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			files := map[string]string{
+				"authz.rego": tc.policy,
+			}
+			if tc.data != "" {
+				files["data.json"] = tc.data
+			}
+
+			test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+				var buf bytes.Buffer
+				compiler := New().
+					WithRegoVersion(ast.RegoV1).
+					WithFS(fsys).
+					WithPaths(root).
+					WithOptimizationLevel(2).
+					WithEntrypoints(tc.entrypoint).
+					WithOutput(&buf)
+
+				if err := compiler.Build(t.Context()); err != nil {
+					t.Fatalf("unexpected build error: %v", err)
+				}
+
+				b, err := bundle.NewReader(&buf).Read()
+				if err != nil {
+					t.Fatalf("unexpected bundle read error: %v", err)
+				}
+
+				// Conflicting input must raise eval_conflict_error, matching -O=0/-O=1.
+				_, err = rego.New(
+					rego.Query(tc.query),
+					rego.ParsedBundle("optimized", &b),
+					rego.Input(tc.conflictInput),
+				).Eval(t.Context())
+				if err == nil {
+					t.Fatalf("expected conflict error on input %v, got nil (optimized modules: %v)", tc.conflictInput, b.Modules)
+				}
+				topErr, ok := errors.AsType[*topdown.Error](err)
+				if !ok || topErr.Code != topdown.ConflictErr {
+					t.Fatalf("expected topdown %q error, got: %v", topdown.ConflictErr, err)
+				}
+
+				// Non-conflicting input must still evaluate to the expected value.
+				rs, err := rego.New(
+					rego.Query(tc.query),
+					rego.ParsedBundle("optimized", &b),
+					rego.Input(tc.okInput),
+				).Eval(t.Context())
+				if err != nil {
+					t.Fatalf("unexpected eval error on non-conflicting input %v: %v", tc.okInput, err)
+				}
+				if len(rs) != 1 || len(rs[0].Expressions) != 1 || rs[0].Expressions[0].Value != tc.okExpected {
+					t.Fatalf("expected %v, got %v", tc.okExpected, rs)
+				}
+			})
+		})
+	}
+}
+
+func TestCompilerOptimizationL2InlinesNonConflictingRules(t *testing.T) {
+	tests := []struct {
+		note          string
+		policy        string
+		data          string
+		inlinedRule   string
+		input         map[string]any
+		expectedValue any
+	}{
+		{
+			note: "multi-rule boolean rules agree on true",
+			policy: `package authz
+default allow := false
+ok if { input.a }
+ok if { input.b }
+allow if { ok }`,
+			inlinedRule:   "ok",
+			input:         map[string]any{"a": false, "b": true},
+			expectedValue: true,
+		},
+		{
+			note: "disjoint ground-key partial object rules",
+			policy: `package authz
+default allow := false
+headers["x-a"] := "1" if { input.a }
+headers["x-b"] := "2" if { input.b }
+allow if { headers["x-a"] == "1" }`,
+			inlinedRule:   "headers",
+			input:         map[string]any{"a": true, "b": true},
+			expectedValue: true,
+		},
+		{
+			note: "partial set rules never conflict",
+			policy: `package authz
+default allow := false
+roles contains "admin" if { input.a }
+roles contains "guest" if { input.b }
+allow if { "admin" in roles }`,
+			inlinedRule:   "roles",
+			input:         map[string]any{"a": true, "b": true},
+			expectedValue: true,
+		},
+		{
+			note: "single-rule lookup without iteration",
+			policy: `package authz
+default allow := false
+user := data.users[input.id]
+allow if { user == "alice" }`,
+			data:          `{"users": {"u1": "alice", "u2": "bob"}}`,
+			inlinedRule:   "user",
+			input:         map[string]any{"id": "u1"},
+			expectedValue: true,
+		},
+		{
+			note: "single-rule array comprehension produces a single deterministic value",
+			policy: `package authz
+default allow := false
+names := [x | some x in input.items]
+allow if { count(names) > 0 }`,
+			inlinedRule:   "names",
+			input:         map[string]any{"items": []any{"a", "b"}},
+			expectedValue: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			files := map[string]string{
+				"authz.rego": tc.policy,
+			}
+			if tc.data != "" {
+				files["data.json"] = tc.data
+			}
+
+			test.WithTestFS(files, true, func(root string, fsys fs.FS) {
+				var buf bytes.Buffer
+				compiler := New().
+					WithRegoVersion(ast.RegoV1).
+					WithFS(fsys).
+					WithPaths(root).
+					WithOptimizationLevel(2).
+					WithEntrypoints("authz/allow").
+					WithOutput(&buf)
+
+				if err := compiler.Build(t.Context()); err != nil {
+					t.Fatalf("unexpected build error: %v", err)
+				}
+
+				// The optimized module for the entrypoint should have inlined tc.inlinedRule
+				// rather than generating a support rule for it.
+				for _, mf := range compiler.bundle.Modules {
+					if !strings.HasPrefix(mf.URL, "/optimized/") {
+						continue
+					}
+					for _, rule := range mf.Parsed.Rules {
+						if rule.Head.Ref().String() == tc.inlinedRule {
+							t.Fatalf("expected rule %q to remain inlined under -O=2, but found support rule in %s:\n%v", tc.inlinedRule, mf.URL, mf.Parsed)
+						}
+					}
+				}
+
+				b, err := bundle.NewReader(&buf).Read()
+				if err != nil {
+					t.Fatalf("unexpected bundle read error: %v", err)
+				}
+				rs, err := rego.New(
+					rego.Query("data.authz.allow"),
+					rego.ParsedBundle("optimized", &b),
+					rego.Input(tc.input),
+				).Eval(t.Context())
+				if err != nil {
+					t.Fatalf("unexpected eval error: %v", err)
+				}
+				if len(rs) != 1 || len(rs[0].Expressions) != 1 || rs[0].Expressions[0].Value != tc.expectedValue {
+					t.Fatalf("expected %v, got %v", tc.expectedValue, rs)
 				}
 			})
 		})

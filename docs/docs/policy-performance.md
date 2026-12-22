@@ -1214,6 +1214,14 @@ into call sites. In addition, more aggressive inlining is applied within rules. 
 [copy propagation](https://en.wikipedia.org/wiki/Copy_propagation) and inlining of certain negated
 statements that would otherwise generate support rules.
 
+Rulesets whose definitions or iterations depend on unknowns and can produce conflicting values
+(such as complete or partial-object rules with differing values) are kept as support rules rather
+than inlined so runtime conflict detection (`eval_conflict_error`) matches `-O=0` and `-O=1`.
+
+> **Note on direct partial evaluation (`opa eval --partial` and the Compile API)**: Partial
+> evaluation evaluates each rule definition independently and does not check for runtime conflicts
+> across rule definitions unless inlining is disabled for those rules.
+
 ## Storage Optimization
 
 ### In-Memory Store Read Optimization
