@@ -84,7 +84,6 @@ workflows:
     '.github/workflows/update-implementations.yaml':
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
-        - 'peter-evans/create-pull-request@v8.1.3'
 dependencies:
     'actions/cache@v6.1.0':
         ref: 'v6.1.0'
