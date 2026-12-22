@@ -518,7 +518,7 @@ func readInputCompileFiltersV1(comp *ast.Compiler, request CompileFiltersRequest
 	var query ast.Body
 	var err error
 	if urlPath != "" {
-		v, err := stringPathToDataRef(urlPath)
+		v, err := decodedPathToDataRef(urlPath)
 		if err != nil {
 			return nil, nil, types.NewErrorV1(types.CodeInvalidParameter, "invalid path: %v", err)
 		}
@@ -562,7 +562,7 @@ func readInputCompileFiltersV1(comp *ast.Compiler, request CompileFiltersRequest
 		maskPath := request.Options.MaskRule
 		if !strings.HasPrefix(request.Options.MaskRule, "data.") {
 			// If the mask_rule is not a data ref try adding package prefix from URL path.
-			dataFiltersRuleRef, _ := stringPathToDataRef(urlPath)
+			dataFiltersRuleRef, _ := decodedPathToDataRef(urlPath)
 			maskPath = dataFiltersRuleRef[:len(dataFiltersRuleRef)-1].String() + "." + request.Options.MaskRule
 		}
 		maskRuleRef, err = ast.ParseRef(maskPath)

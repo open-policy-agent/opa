@@ -3056,7 +3056,21 @@ func stringPathToDataRef(s string) (ast.Ref, error) {
 	return append(result, r...), nil
 }
 
+func decodedPathToDataRef(s string) (ast.Ref, error) {
+	r, err := pathToRef(s, false)
+	if err != nil {
+		return nil, err
+	}
+	result := make(ast.Ref, 1, 1+len(r))
+	result[0] = ast.DefaultRootDocument
+	return append(result, r...), nil
+}
+
 func stringPathToRef(s string) (ast.Ref, error) {
+	return pathToRef(s, true)
+}
+
+func pathToRef(s string, unescape bool) (ast.Ref, error) {
 	r := ast.Ref{}
 
 	if len(s) == 0 {
@@ -3068,8 +3082,10 @@ func stringPathToRef(s string) (ast.Ref, error) {
 			continue
 		}
 
-		if y, err := url.PathUnescape(x); err == nil {
-			x = y
+		if unescape {
+			if y, err := url.PathUnescape(x); err == nil {
+				x = y
+			}
 		}
 
 		if strings.Contains(x, "\"") {
