@@ -4322,7 +4322,13 @@ f(foo) if foo.baz`},
 
 				f(foo) if foo.baz`},
 			schema: fooSchema,
-			errs:   []string{callF, undefinedBaz},
+		},
+		{
+			note: "negated call with object missing field",
+			modules: []string{`package p
+				test_missing_field if not f({"bar": "x"})
+
+				f(foo) if foo.baz[_] == "ok"`},
 		},
 		{
 			note: "negated ref to missing field",
@@ -4381,11 +4387,6 @@ f(foo) if foo.baz`},
 
 				f(foo) if not g(foo)
 				g(foo) if foo.baz`},
-			errs: []string{
-				callF,
-				"\tmod0.rego:4: rego_type_error: data.p.g: invalid argument(s)",
-				"\t\tmod0.rego:5: rego_type_error: undefined ref: foo.baz",
-			},
 		},
 		{
 			note: "calls passing the same type",

@@ -3325,7 +3325,8 @@ api_version(kind) := kind.version
 api_version(kind) := "v1" if not kind.version
 ```
 
-Negated calls to functions are still checked, like `not is_pod(kind)`, as a function that can't succeed for its arguments is more likely a mistake than a check.
+Negated calls to functions aren't checked for the same reason, so a test like `not is_pod({"version": "v1"})` compiles.
+This also means `not is_pod(input.request.kind)` isn't reported, so a function that's only called with `not` needs a test that calls it without `not` for its body to be checked.
 
 ### Schema annotations
 
