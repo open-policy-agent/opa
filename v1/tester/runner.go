@@ -766,8 +766,10 @@ func (r *Runner) shouldRun(rule *ast.Rule, testRegex *regexp.Regexp) bool {
 		}
 
 		if strings.HasPrefix(n, TestPrefix) || strings.HasPrefix(n, SkipTestPrefix) {
-			// Even with the prefix it needs to pass the regex (if applicable)
-			fullName := rule.Module.Package.Path.Extend(ref).String()
+			// Even with the prefix it needs to pass the regex (if applicable).
+			// Match against the full ground ref so ref-named tests can be filtered
+			// by the segments following the test name.
+			fullName := rule.Module.Package.Path.Extend(ruleRef).String()
 			if testRegex != nil && !testRegex.MatchString(fullName) {
 				return false
 			}
@@ -784,6 +786,7 @@ func (r *Runner) shouldRun(rule *ast.Rule, testRegex *regexp.Regexp) bool {
 // are added can't introduce duplicates again.
 func rewriteDuplicateTestNames(compiler *ast.Compiler) *ast.Error {
 	count := map[string]int{}
+	seen := map[string][]ast.Ref{}
 	for _, mod := range compiler.Modules {
 		for _, rule := range mod.Rules {
 			name, ref := ruleName(rule.Head)
@@ -791,17 +794,26 @@ func rewriteDuplicateTestNames(compiler *ast.Compiler) *ast.Error {
 				continue
 			}
 
-			key := mod.Package.Path.Extend(ref).String()
-			if k, ok := count[key]; ok {
-				dynamicSuffix := rule.Head.Ref()[len(ref):]
-				newName := fmt.Sprintf("%s#%02d", name, k)
-				if len(ref) == 1 {
-					ref[0] = ast.VarTerm(newName)
-				} else {
-					ref[len(ref)-1] = ast.StringTerm(newName)
+			// Group by the test name segment, but only rename rules whose full
+			// ground ref conflicts with an earlier one: distinct ref-named tests
+			// sharing a prefix, such as `test_x.a` and `test_x.b`, are separate tests.
+			prefix := testNamePrefix(ref, name)
+			key := mod.Package.Path.Extend(prefix).String()
+			for _, prev := range seen[key] {
+				if testRefsConflict(prev, ref) {
+					dynamicSuffix := rule.Head.Ref()[len(prefix):]
+					newPrefix := prefix.Copy()
+					newName := fmt.Sprintf("%s#%02d", name, count[key])
+					if len(newPrefix) == 1 {
+						newPrefix[0] = ast.VarTerm(newName)
+					} else {
+						newPrefix[len(newPrefix)-1] = ast.StringTerm(newName)
+					}
+					rule.Head.SetRef(append(newPrefix, dynamicSuffix...))
+					break
 				}
-				rule.Head.SetRef(append(ref, dynamicSuffix...))
 			}
+			seen[key] = append(seen[key], ref.Copy())
 			count[key]++
 		}
 	}
@@ -870,11 +882,18 @@ func injectTestCaseFunc(compiler *ast.Compiler) *ast.Error {
 
 			// Construct test-case name
 			ref := rule.Head.Ref()
-			if len(ref) <= len(rRef) {
+			// Test-case terms start after the test name. Parameterized ref-named tests
+			// are evaluated at their full ground ref, so for those only the dynamic
+			// suffix is recorded and the ground segments in between are left out.
+			start := len(testNamePrefix(rRef, rName))
+			if rule.Head.DocKind() != ast.CompleteDoc {
+				start = len(rRef)
+			}
+			if len(ref) <= start {
 				// We only inject the test-case function if there is a rule ref "tail" behind the rule name
 				continue
 			}
-			argsRef := ref[len(rRef):]
+			argsRef := ref[start:]
 			args := ast.NewArray(argsRef...)
 
 			//
@@ -1027,17 +1046,20 @@ func moveExpr(body ast.Body, from int, to int) (ast.Body, bool) {
 
 // ruleName is a helper to be used when checking if a function
 // (a) is a test, or
-// (b) needs to be skipped
-// -- it'll resolve `p.q.r` to `r`. For representing results, we'll
-// use rule.Head.Ref()
+// (b) needs to be skipped.
+//
+// It returns the first ref segment whose name starts with TestPrefix or
+// SkipTestPrefix, along with the ground prefix of the rule ref. The returned
+// ref therefore includes any ground segments that follow the test name, so
+// that ref-named tests such as `test_strings.case.lower_a` are identified by
+// their full path (see issue #9724). If no segment is a test name, the name of
+// the last ground segment and the whole ground prefix are returned.
 func ruleName(h *ast.Head) (string, ast.Ref) {
 	var n string
 
 	rgp := h.Ref().GroundPrefix()
-	i := 0
-
-	for i = range rgp {
-		switch v := rgp[i].Value.(type) {
+	for _, term := range rgp {
+		switch v := term.Value.(type) {
 		case ast.Var:
 			n = string(v)
 		case ast.String:
@@ -1050,7 +1072,39 @@ func ruleName(h *ast.Head) (string, ast.Ref) {
 		}
 	}
 
-	return n, rgp[:i+1]
+	return n, rgp
+}
+
+// testNamePrefix returns the prefix of the ground ref up to and including the
+// segment named name, as returned by ruleName. For tests whose name is not a
+// ref, this is the whole ground ref.
+func testNamePrefix(rgp ast.Ref, name string) ast.Ref {
+	for i, term := range rgp {
+		var n string
+		switch v := term.Value.(type) {
+		case ast.Var:
+			n = string(v)
+		case ast.String:
+			n = string(v)
+		}
+		if n == name {
+			return rgp[:i+1]
+		}
+	}
+	return rgp
+}
+
+// testRefsConflict reports whether two test rule refs in the same package
+// cannot both be defined, i.e. they are equal or one is a prefix of the other.
+// Refs that diverge at some segment, such as `test_x.a` and `test_x.b`, can
+// coexist in the same document.
+func testRefsConflict(a, b ast.Ref) bool {
+	for i := range min(len(a), len(b)) {
+		if !a[i].Equal(b[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *Runner) runTest(ctx context.Context, txn storage.Transaction, mod *ast.Module, rule *ast.Rule) (*Result, bool) {
