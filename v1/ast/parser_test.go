@@ -7755,6 +7755,35 @@ else = {
 	"k2": 2
 }
 	`), curElse.Head.Value.Location)
+
+	t.Run("inline else if", func(t *testing.T) {
+		module := MustParseModule(`package test
+
+p := 1 if {
+	input.x
+} else := 2 if input.y in {
+	"a",
+	"b",
+}`)
+
+		expr := module.Rules[0].Else.Body[0]
+		if expr.Location.Row != 5 || expr.Location.Col != 16 {
+			t.Fatalf("expected expression at 5:16, got %d:%d", expr.Location.Row, expr.Location.Col)
+		}
+		assertLocationText(t, "input.y in {\n\t\"a\",\n\t\"b\",\n}", expr.Location)
+
+		set, ok := expr.Operand(1).Value.(Set)
+		if !ok {
+			t.Fatalf("expected set operand, got %v", expr.Operand(1))
+		}
+		rows := map[string]int{}
+		set.Foreach(func(term *Term) {
+			rows[term.String()] = term.Location.Row
+		})
+		if rows[`"a"`] != 6 || rows[`"b"`] != 7 {
+			t.Fatalf("expected set elements on rows 6 and 7, got %v", rows)
+		}
+	})
 }
 
 func TestNestedCallText(t *testing.T) {
