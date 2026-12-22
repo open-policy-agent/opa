@@ -161,7 +161,7 @@ https://www.openpolicyagent.org/docs/latest/management-bundles/#signature-format
 	// bundle signing config
 	addSigningKeyFlag(signCommand.Flags(), &cmdParams.key)
 	addClaimsFileFlag(signCommand.Flags(), &cmdParams.claimsFile)
-	addSigningAlgFlag(signCommand.Flags(), &cmdParams.algorithm, defaultTokenSigningAlg)
+	addSigningAlgFlag(signCommand.Flags(), &cmdParams.algorithm)
 	addSigningPluginFlag(signCommand.Flags(), &cmdParams.plugin)
 
 	signCommand.Flags().StringVarP(&cmdParams.outputFilePath, "output-file-path", "o", ".", "set the location for the .signatures.json file")

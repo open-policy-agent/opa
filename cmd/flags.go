@@ -99,8 +99,8 @@ func addIgnoreFlag(fs *pflag.FlagSet, ignoreNames *[]string) {
 	fs.StringSliceVarP(ignoreNames, "ignore", "", []string{}, "set file and directory names to ignore during loading (e.g., '.*' excludes hidden files)")
 }
 
-func addSigningAlgFlag(fs *pflag.FlagSet, alg *string, value string) {
-	fs.StringVarP(alg, "signing-alg", "", value, "name of the signing algorithm")
+func addSigningAlgFlag(fs *pflag.FlagSet, alg *string) {
+	fs.StringVarP(alg, "signing-alg", "", defaultTokenSigningAlg, "name of the signing algorithm")
 }
 
 func addClaimsFileFlag(fs *pflag.FlagSet, file *string) {
