@@ -579,7 +579,7 @@
   },
   {
     "children": [],
-    "example": "\n\nTo evaluate a simple query:\n\n    $ opa eval 'x := 1; y := 2; x \u003c y'\n\nTo evaluate a query against JSON data:\n\n    $ opa eval --data data.json 'name := data.names[_]'\n\nTo evaluate a query against JSON data supplied with a file:// URL:\n\n    $ opa eval --data file:///path/to/file.json 'data'\n\n\nFile \u0026 Bundle Loading\n---------------------\n\nThe --bundle flag will load data files and Rego files contained\nin the bundle specified by the path. It can be either a\ncompressed tar archive bundle file or a directory tree.\n\n    $ opa eval --bundle /some/path 'data'\n\nWhere /some/path contains:\n\n    foo/\n      |\n      +-- bar/\n      |     |\n      |     +-- data.json\n      |\n      +-- baz.rego\n      |\n      +-- manifest.yaml\n\nThe JSON file 'foo/bar/data.json' would be loaded and rooted under\n'data.foo.bar' and the 'foo/baz.rego' would be loaded and rooted under the\npackage path contained inside the file. Only data files named data.json or\ndata.yaml will be loaded. In the example above the manifest.yaml would be\nignored.\n\nSee https://www.openpolicyagent.org/docs/latest/management-bundles/ for more details\non bundle directory structures.\n\nThe --data flag can be used to recursively load ALL *.rego, *.json, and\n*.yaml files under the specified directory.\n\nThe -O flag controls the optimization level. By default, optimization is disabled (-O=0).\nWhen optimization is enabled the 'eval' command generates a bundle from the files provided\nwith either the --bundle or --data flag. This bundle is semantically equivalent to the input\nfiles however the structure of the files in the bundle may have been changed by rewriting, inlining,\npruning, etc. This resulting optimized bundle is used to evaluate the query. If optimization is\nenabled at least one entrypoint must be supplied, either via the -e option, or via entrypoint\nmetadata annotations.\n\nOutput Formats\n--------------\n\nSet the output format with the --format flag.\n\n    --format=json      : output raw query results as JSON\n    --format=values    : output line separated JSON arrays containing expression values\n    --format=bindings  : output line separated JSON objects containing variable bindings\n    --format=pretty    : output query results in a human-readable format\n    --format=source    : output partial evaluation results in a source format\n    --format=raw       : output the values from query results in a scripting friendly format\n    --format=discard   : output the result field as \"discarded\" when non-nil\n\nSchema\n------\n\nThe -s/--schema flag provides one or more JSON Schemas used to validate references to the input or data documents.\nLoads a single JSON file, applying it to the input document; or all the schema files under the specified directory.\n\n    $ opa eval --data policy.rego --input input.json --schema schema.json\n    $ opa eval --data policy.rego --input input.json --schema schemas/\n\nCapabilities\n------------\n\nWhen passing a capabilities definition file via --capabilities, one can restrict which\nhosts remote schema definitions can be retrieved from. For example, a capabilities.json\ncontaining\n\n    {\n        \"builtins\": [ ... ],\n        \"allow_net\": [ \"kubernetesjsonschema.dev\" ]\n    }\n\nwould disallow fetching remote schemas from any host but \"kubernetesjsonschema.dev\".\nSetting allow_net to an empty array would prohibit fetching any remote schemas.\n\nNot providing a capabilities file, or providing a file without an allow_net key, will\npermit fetching remote schemas from any host.\n\nNote that the metaschemas http://json-schema.org/draft-04/schema, http://json-schema.org/draft-06/schema,\nand http://json-schema.org/draft-07/schema, are always available, even without network\naccess.\n",
+    "example": "\n\nTo evaluate a simple query:\n\n    $ opa eval 'x := 1; y := 2; x \u003c y'\n\nTo evaluate a query against JSON data:\n\n    $ opa eval --data data.json 'name := data.names[_]'\n\nTo evaluate a query against JSON data supplied with a file:// URL:\n\n    $ opa eval --data file:///path/to/file.json 'data'\n\n\nFile \u0026 Bundle Loading\n---------------------\n\nThe --bundle flag will load data files and Rego files contained\nin the bundle specified by the path. It can be either a\ncompressed tar archive bundle file or a directory tree.\n\n    $ opa eval --bundle /some/path 'data'\n\nWhere /some/path contains:\n\n    foo/\n      |\n      +-- bar/\n      |     |\n      |     +-- data.json\n      |\n      +-- baz.rego\n      |\n      +-- manifest.yaml\n\nThe JSON file 'foo/bar/data.json' would be loaded and rooted under\n'data.foo.bar' and the 'foo/baz.rego' would be loaded and rooted under the\npackage path contained inside the file. Only data files named data.json or\ndata.yaml will be loaded. In the example above the manifest.yaml would be\nignored.\n\nSee https://www.openpolicyagent.org/docs/latest/management-bundles/ for more details\non bundle directory structures.\n\nBy default, 'eval' does not verify bundle signatures. Give --verification-key to\nverify every bundle loaded with --bundle, as 'opa run' does: a bundle that is\nunsigned, or whose signature does not verify, fails to load. --verification-key-id,\n--signing-alg, --scope and --exclude-files-verify work as they do for 'opa run'.\n\n    $ opa eval --bundle bundle.tar.gz --verification-key public.pem --signing-alg ES256 'data'\n\nThe --data flag can be used to recursively load ALL *.rego, *.json, and\n*.yaml files under the specified directory.\n\nThe -O flag controls the optimization level. By default, optimization is disabled (-O=0).\nWhen optimization is enabled the 'eval' command generates a bundle from the files provided\nwith either the --bundle or --data flag. This bundle is semantically equivalent to the input\nfiles however the structure of the files in the bundle may have been changed by rewriting, inlining,\npruning, etc. This resulting optimized bundle is used to evaluate the query. If optimization is\nenabled at least one entrypoint must be supplied, either via the -e option, or via entrypoint\nmetadata annotations.\n\nOutput Formats\n--------------\n\nSet the output format with the --format flag.\n\n    --format=json      : output raw query results as JSON\n    --format=values    : output line separated JSON arrays containing expression values\n    --format=bindings  : output line separated JSON objects containing variable bindings\n    --format=pretty    : output query results in a human-readable format\n    --format=source    : output partial evaluation results in a source format\n    --format=raw       : output the values from query results in a scripting friendly format\n    --format=discard   : output the result field as \"discarded\" when non-nil\n\nSchema\n------\n\nThe -s/--schema flag provides one or more JSON Schemas used to validate references to the input or data documents.\nLoads a single JSON file, applying it to the input document; or all the schema files under the specified directory.\n\n    $ opa eval --data policy.rego --input input.json --schema schema.json\n    $ opa eval --data policy.rego --input input.json --schema schemas/\n\nCapabilities\n------------\n\nWhen passing a capabilities definition file via --capabilities, one can restrict which\nhosts remote schema definitions can be retrieved from. For example, a capabilities.json\ncontaining\n\n    {\n        \"builtins\": [ ... ],\n        \"allow_net\": [ \"kubernetesjsonschema.dev\" ]\n    }\n\nwould disallow fetching remote schemas from any host but \"kubernetesjsonschema.dev\".\nSetting allow_net to an empty array would prohibit fetching any remote schemas.\n\nNot providing a capabilities file, or providing a file without an allow_net key, will\npermit fetching remote schemas from any host.\n\nNote that the metaschemas http://json-schema.org/draft-04/schema, http://json-schema.org/draft-06/schema,\nand http://json-schema.org/draft-07/schema, are always available, even without network\naccess.\n",
     "flags": [
       {
         "default": "",
@@ -657,6 +657,13 @@
         "name": "--entrypoint",
         "shorthand": "-e",
         "type": "string"
+      },
+      {
+        "default": "[]",
+        "description": "set file names to exclude during bundle verification",
+        "name": "--exclude-files-verify",
+        "shorthand": "",
+        "type": "stringSlice"
       },
       {
         "default": "off",
@@ -792,6 +799,13 @@
         "type": "string"
       },
       {
+        "default": "",
+        "description": "scope to use for bundle signature verification",
+        "name": "--scope",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
         "default": "false",
         "description": "disable inlining of rules that depend on unknowns",
         "name": "--shallow-inlining",
@@ -804,6 +818,13 @@
         "name": "--show-builtin-errors",
         "shorthand": "",
         "type": "bool"
+      },
+      {
+        "default": "RS256",
+        "description": "name of the signing algorithm",
+        "name": "--signing-alg",
+        "shorthand": "",
+        "type": "string"
       },
       {
         "default": "false",
@@ -874,6 +895,20 @@
         "name": "--var-values",
         "shorthand": "",
         "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "set the secret (HMAC) or path of the PEM file containing the public key (RSA, ECDSA, or ML-DSA)",
+        "name": "--verification-key",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "default",
+        "description": "name assigned to the verification key used for bundle verification",
+        "name": "--verification-key-id",
+        "shorthand": "",
+        "type": "string"
       }
     ],
     "id": "eval",
