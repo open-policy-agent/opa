@@ -1,0 +1,100 @@
+---
+cases:
+  - note: jwtdecodeverify/malformed-four-sections
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode_verify("a.b.c.d", {"secret": "s3cret"}, [x, y, z])
+        }
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
+  - note: jwtdecodeverify/malformed-no-separators
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode_verify("not-a-token", {"secret": "s3cret"}, [x, y, z])
+        }
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
+  - note: jwtdecodeverify/malformed-empty
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode_verify("", {"secret": "s3cret"}, [x, y, z])
+        }
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
+  - note: jwtdecodeverify/malformed-two-sections
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode_verify("a.b", {"secret": "s3cret"}, [x, y, z])
+        }
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
+  - note: jwtdecodeverify/malformed-header-not-base64
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode_verify("a.b.c", {"secret": "s3cret"}, [x, y, z])
+        }
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
+  - note: jwtdecodeverify/malformed-signed-payload-not-json
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode_verify("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.bm90IGpzb24.WJwFRsSXYxNySoRp8c3g77cLLEMdn7zIaxmlU19vhKk", {"secret": "s3cret"}, [x, y, z])
+        }
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
+  - note: jwtdecodeverify/malformed-signed-payload-not-base64
+    query: data.generated.p = x
+    modules:
+      - |
+        package generated
+
+        p := [x, y, z] if {
+        	io.jwt.decode_verify("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.!!!.F3O3nwj3fDCT2dXG0HJnNmUP16laWnzZYlLYd-rr-cw", {"secret": "s3cret"}, [x, y, z])
+        }
+    want_result:
+      - x:
+          - false
+          - {}
+          - {}
