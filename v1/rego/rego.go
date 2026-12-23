@@ -1912,7 +1912,7 @@ func (r *Rego) PrepareForEval(ctx context.Context, opts ...PrepareOption) (Prepa
 
 		if r.hasWasmModule() {
 			_ = txnClose(ctx, err) // Ignore error
-			return PreparedEvalQuery{}, errors.New("wasm target not supported")
+			return PreparedEvalQuery{}, errors.New("rego.Target(\"wasm\") compiles modules to wasm and cannot also be used with a bundle that already contains a precompiled wasm module; remove rego.Target(\"wasm\") to evaluate the bundle's existing wasm module via its wasm resolver instead")
 		}
 
 		var modules []*ast.Module
