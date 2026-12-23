@@ -950,6 +950,13 @@ func (p *Planner) planWith(e *ast.Expr, iter planiter) error {
 			for j := 1; j < len(target); j++ {
 				if s, ok := target[j].Value.(ast.String); ok {
 					paths[i][j-1] = p.getStringConst(string(s))
+				} else if _, ok := target[j].Value.(ast.Number); ok {
+					// Array index `with` targets (e.g. `with input.users[0] as ...`) are
+					// accepted by topdown but not yet supported by the planner (used for
+					// both `-t wasm` and `-t plan` builds): the upsert codegen below only
+					// knows how to walk/shallow-copy object keys, not array elements.
+					// See https://github.com/open-policy-agent/opa/issues/9768.
+					return errors.New("with target composed of array indexes is not supported for wasm/plan builds")
 				} else {
 					return errors.New("invalid with target")
 				}
