@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -2778,6 +2779,17 @@ func (p *Parser) parseNumber() *Term {
 		}
 	}
 
+	if prefix == "" && !strings.ContainsFunc(p.s.lit, notDigit) {
+		loc.Text = p.s.Text(loc.Offset, p.s.tokEnd)
+		if len(p.s.lit) < 4 {
+			if term := InternedIntNumberTermFromString(p.s.lit); term != nil {
+				return &Term{Value: term.Value, Location: loc}
+			}
+		}
+
+		return NumberTerm(json.Number(p.s.lit)).SetLocation(loc)
+	}
+
 	// Ensure that the number is valid
 	s := prefix + p.s.lit
 	switch err := validateNumber(s); err {
@@ -2792,15 +2804,13 @@ func (p *Parser) parseNumber() *Term {
 
 	loc.Text = p.s.Text(loc.Offset, p.s.tokEnd)
 
-	if prefix == "" && len(s) < 4 {
-		if term := InternedIntNumberTermFromString(s); term != nil {
-			return &Term{Value: term.Value, Location: loc}
-		}
-	}
-
 	// Note: Use the original string, do *not* round trip from
 	// the big.Float as it can cause precision loss.
 	return NumberTerm(json.Number(s)).SetLocation(loc)
+}
+
+func notDigit(r rune) bool {
+	return !unicode.IsDigit(r)
 }
 
 func (p *Parser) parseString() *Term {
@@ -2943,7 +2953,7 @@ func (p *Parser) parseTemplateStringParts(multiLine bool) *Term {
 		var nonOptional bool
 		if term, ok := expr.Terms.(*Term); ok && numCommentsAfter == numCommentsBefore {
 			switch term.Value.(type) {
-			case String, Number, Boolean, Null:
+			case String, Numeric, Boolean, Null:
 				nonOptional = true
 				parts = append(parts, term)
 			}

@@ -1384,9 +1384,9 @@ func (e *eval) biunify(a, b *ast.Term, b1, b2 *bindings, iter unifyIterator) err
 		case ast.Var, ast.Ref:
 			return e.biunifyValues(a, b, b1, b2, iter)
 		}
-	case ast.Number:
+	case ast.Numeric:
 		switch b.Value.(type) {
-		case ast.Number:
+		case ast.Numeric:
 			if a.Equal(b) {
 				return iter()
 			}
@@ -2221,10 +2221,10 @@ func (e *evalResolver) Resolve(ref ast.Ref) (ast.Value, error) {
 	// that number. The callsite-local arguments are passed in e.args,
 	// indexed by argument index.
 	if ref[0].Equal(ast.FunctionArgRootDocument) {
-		v, ok := ref[1].Value.(ast.Number)
+		v, ok := ref[1].Value.(ast.Int64er)
 		if ok {
-			i, ok := v.Int()
-			if ok && i >= 0 && i < len(e.args) {
+			i, ok := v.Int64()
+			if ok && i >= 0 && int(i) < len(e.args) {
 				e.e.instr.stopTimer(evalOpResolve)
 				plugged := e.e.bindings.PlugNamespaced(e.args[i], e.e.caller.bindings)
 				return plugged.Value, nil
@@ -3274,12 +3274,12 @@ func docHasKey(doc ast.Value, key *ast.Term) bool {
 	case ast.Object:
 		return doc.Get(key) != nil
 	case *ast.Array:
-		i, ok := key.Value.(ast.Number)
+		i, ok := key.Value.(ast.Int64er)
 		if !ok {
 			return false
 		}
-		idx, ok := i.Int()
-		return ok && idx >= 0 && idx < doc.Len()
+		idx, ok := i.Int64()
+		return ok && idx >= 0 && int(idx) < doc.Len()
 	case ast.Set:
 		return doc.Contains(key)
 	}

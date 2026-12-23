@@ -164,8 +164,8 @@ func (n *normalizer) call(e *ast.Expr, ctx ast.Body) ([]*ast.Expr, bool) {
 		if !fieldRef(a.Value) {
 			break
 		}
-		num, ok := b.Value.(ast.Number)
-		if i, isInt := num.Int(); !ok || !isInt || i != 0 {
+		num, ok := b.Value.(ast.Int64er)
+		if i, isInt := num.Int64(); !ok || !isInt || i != 0 {
 			n.fail(e.Loc(), "only `count(f) == 0` is supported, a filter cannot count values: %v", e)
 			return nil, true
 		}

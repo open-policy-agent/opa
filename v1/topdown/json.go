@@ -62,7 +62,7 @@ func jsonRemove(a *ast.Term, b *ast.Term) (*ast.Term, error) {
 	}
 
 	switch aValue := a.Value.(type) {
-	case ast.String, ast.Number, ast.Boolean, ast.Null:
+	case ast.String, ast.Numeric, ast.Boolean, ast.Null:
 		return a, nil
 	case ast.Object:
 		ki := ast.BorrowKeysIterator(aValue)

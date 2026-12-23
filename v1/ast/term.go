@@ -51,7 +51,7 @@ func NewLocation(text []byte, file string, row int, col int) *Location {
 // Value declares the common interface for all Term values. Every kind of Term value
 // in the language is represented as a type that implements this interface:
 //
-// - Null, Boolean, Number, String
+// - Null, Boolean, Numeric, String
 // - Object, Array, Set
 // - Variables, References
 // - Array, Set, and Object Comprehensions
@@ -197,8 +197,8 @@ func valueToInterface(v Value, resolver Resolver, opt JSONOpt) (any, error) {
 		return nil, nil
 	case Boolean:
 		return bool(v), nil
-	case Number:
-		return json.Number(v), nil
+	case Numeric:
+		return json.Number(v.String()), nil
 	case String:
 		return string(v), nil
 	case *Array:
@@ -360,7 +360,7 @@ func (term *Term) Copy() *Term {
 // type are returned as-is.
 func CopyValue(v Value) Value {
 	switch v := v.(type) {
-	case Null, Boolean, Number, String, Var:
+	case Null, Boolean, Numeric, String, Var:
 		// Scalars are immutable, no copy needed.
 		return v
 	case Ref:
@@ -455,7 +455,7 @@ func ToTerm[T Value](v T) *Term {
 // derive that a reference to a constant value is also constant, we currently don't.
 func IsConstant(v Value) bool {
 	switch v.(type) {
-	case Null, Boolean, Number, String:
+	case Null, Boolean, Numeric, String:
 		return true
 	case Var, Ref, *ArrayComprehension, *ObjectComprehension, *SetComprehension, Call:
 		return false
@@ -526,7 +526,7 @@ func ContainsClosures(v any) bool {
 // IsScalar returns true if the AST value is a scalar.
 func IsScalar(v Value) bool {
 	switch v.(type) {
-	case String, Number, Boolean, Null:
+	case String, Numeric, Boolean, Null:
 		return true
 	}
 	return false
@@ -539,7 +539,7 @@ func StorageKey(v Value) (string, bool) {
 	switch k := v.(type) {
 	case String:
 		return string(k), true
-	case Number:
+	case Numeric:
 		return k.String(), true
 	}
 	return "", false
@@ -776,8 +776,11 @@ func FloatNumberTerm(f float64) *Term {
 
 // Equal returns true if the other Value is a Number and is equal.
 func (num Number) Equal(other Value) bool {
-	if other, ok := other.(Number); ok {
+	switch other := other.(type) {
+	case Number:
 		return NumberCompare(num, other) == 0
+	case Numeric:
+		return numberNumericCompare(num, other) == 0
 	}
 	return false
 }
@@ -785,8 +788,11 @@ func (num Number) Equal(other Value) bool {
 // Compare compares num to other, return <0, 0, or >0 if it is less than, equal to,
 // or greater than other.
 func (num Number) Compare(other Value) int {
-	if otherNum, yes := other.(Number); yes {
-		return NumberCompare(num, otherNum)
+	switch other := other.(type) {
+	case Number:
+		return NumberCompare(num, other)
+	case Numeric:
+		return numberNumericCompare(num, other)
 	}
 	return valueTypeCompare(num, other)
 }
@@ -814,18 +820,17 @@ func (num Number) Hash() int {
 
 // Int returns the int representation of num if possible.
 func (num Number) Int() (int, bool) {
-	i64, ok := num.Int64()
-	return int(i64), ok
+	return util.Atoi(num)
 }
 
 // Int64 returns the int64 representation of num if possible.
 func (num Number) Int64() (int64, bool) {
-	return util.Atoi64(string(num))
+	return util.Atoi64(num)
 }
 
 // Float64 returns the float64 representation of num if possible.
 func (num Number) Float64() (float64, bool) {
-	f, err := json.Number(num).Float64()
+	f, err := strconv.ParseFloat(string(num), 64)
 	if err != nil {
 		return 0, false
 	}
@@ -1580,16 +1585,16 @@ func (arr *Array) Find(path Ref) (Value, error) {
 	if len(path) == 0 {
 		return arr, nil
 	}
-	num, ok := path[0].Value.(Number)
+	num, ok := path[0].Value.(Int64er)
 	if !ok {
 		return nil, errFindNotFound
 	}
-	i, ok := num.Int()
-	if !ok || i < 0 || i >= arr.Len() {
+	i, ok := num.Int64()
+	if !ok || i < 0 || int(i) >= arr.Len() {
 		return nil, errFindNotFound
 	}
 
-	term := arr.Elem(i)
+	term := arr.Elem(int(i))
 	// Using Find on scalar values costs an allocation (type -> Value conversion)
 	// and since we already have the Value here, we can avoid that.
 	if len(path) == 1 && IsScalar(term.Value) {
@@ -1601,12 +1606,12 @@ func (arr *Array) Find(path Ref) (Value, error) {
 
 // Get returns the element at pos or nil if not possible.
 func (arr *Array) Get(pos *Term) *Term {
-	num, ok := pos.Value.(Number)
+	num, ok := pos.Value.(Int64er)
 	if !ok {
 		return nil
 	}
 
-	if i, ok := num.Int(); ok && i >= 0 && i < len(arr.elems) {
+	if i, ok := num.Int64(); ok && i >= 0 && int(i) < len(arr.elems) {
 		return arr.elems[i]
 	}
 
@@ -2530,10 +2535,8 @@ func KeyHashEqual(x, y Value) bool {
 	switch x := x.(type) {
 	case Null, Boolean, String, Var:
 		return x == y
-	case Number:
-		if y, ok := y.(Number); ok {
-			return x.Equal(y)
-		}
+	case Numeric:
+		return x.Equal(y)
 	}
 
 	return x.Compare(y) == 0
@@ -2827,7 +2830,7 @@ func filterObject(o Value, filter Value) (Value, error) {
 	}
 
 	switch v := o.(type) {
-	case String, Number, Boolean, Null:
+	case String, Numeric, Boolean, Null:
 		return o, nil
 	case *Array:
 		values := make([]*Term, 0, v.Len())

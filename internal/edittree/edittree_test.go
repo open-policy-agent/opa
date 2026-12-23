@@ -532,7 +532,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "add", "path": "/a", "value": "example"}`,
 			},
 			source:   `"a"`,
-			expError: errors.New(`expected composite type, found value: "a" (type: ast.String)`),
+			expError: errors.New(`expected composite type, found value: "a" (type: string)`),
 		},
 		{
 			note: "nested add on primitive number",
@@ -540,7 +540,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "add", "path": "/1", "value": "example"}`,
 			},
 			source:   `2`,
-			expError: errors.New(`expected composite type, found value: 2 (type: ast.Number)`),
+			expError: errors.New(`expected composite type, found value: 2 (type: number)`),
 		},
 		{
 			note: "nested remove on primitive string",
@@ -548,7 +548,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "remove", "path": "/a"}`,
 			},
 			source:   `"a"`,
-			expError: errors.New(`expected composite type, found value: "a" (type: ast.String)`),
+			expError: errors.New(`expected composite type, found value: "a" (type: string)`),
 		},
 		{
 			note: "nested remove on primitive number",
@@ -556,7 +556,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "remove", "path": "/1"}`,
 			},
 			source:   `2`,
-			expError: errors.New(`expected composite type, found value: 2 (type: ast.Number)`),
+			expError: errors.New(`expected composite type, found value: 2 (type: number)`),
 		},
 		{
 			note: "nested remove on nested primitive number",
@@ -564,7 +564,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "remove", "path": "/a/2/b", "value": 3}`,
 			},
 			source:   `{"a": 2}`,
-			expError: errors.New(`expected composite type for path "2", found value: 2 (type: ast.Number)`),
+			expError: errors.New(`expected composite type for path "2", found value: 2 (type: number)`),
 		},
 		// Object error cases.
 		{
@@ -653,7 +653,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "add", "path": "/0/2", "value": "example"}`,
 			},
 			source:   `["a", [1, 2]]`,
-			expError: errors.New(`expected composite type, found value: "a" (type: ast.String)`),
+			expError: errors.New(`expected composite type, found value: "a" (type: string)`),
 		},
 		{
 			note: "remove on non-existent nested Array path",
@@ -661,7 +661,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "remove", "path": "/0/1"}`,
 			},
 			source:   `["a", [1, 2]]`,
-			expError: errors.New(`expected composite type, found value: "a" (type: ast.String)`),
+			expError: errors.New(`expected composite type, found value: "a" (type: string)`),
 		},
 		{
 			note: "remove on non-integer number Array path - term array",
@@ -703,7 +703,7 @@ func TestEditTreeApplyPatches(t *testing.T) {
 				`{"op": "test", "path": "/1/2", "value": "example"}`,
 			},
 			source:   `[0]`,
-			expError: errors.New(`expected composite type for path "2", found value: 1 (type: ast.Number)`),
+			expError: errors.New(`expected composite type for path "2", found value: 1 (type: number)`),
 		},
 		// The "-" index is always one beyond the end of the array, thus the delete case is an error.
 		{

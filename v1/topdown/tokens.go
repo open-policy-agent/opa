@@ -633,13 +633,13 @@ func tokenConstraintTime(_ BuiltinContext, value ast.Value, constraints *tokenCo
 }
 
 func timeFromValue(value ast.Value) (float64, error) {
-	time, ok := value.(ast.Number)
+	time, ok := value.(ast.Float64er)
 	if !ok {
 		return 0, errors.New("token time constraint: must be a number")
 	}
 	timeFloat, ok := time.Float64()
 	if !ok {
-		return 0, errors.New("token time constraint: unvalid float64")
+		return 0, errors.New("token time constraint: invalid float64")
 	}
 	if timeFloat < 0 {
 		return 0, errors.New("token time constraint: must not be negative")
@@ -1154,11 +1154,11 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 	}
 	// RFC7159 4.1.4 exp
 	if exp := payload.Get(ast.InternedTerm("exp")); exp != nil {
-		switch v := exp.Value.(type) {
-		case ast.Number:
+		switch exp.Value.(type) {
+		case ast.Numeric:
 			// constraints.time is in nanoseconds but exp Value is in seconds
 			compareTime := ast.FloatNumberTerm(constraints.time / 1000000000)
-			if ast.Compare(compareTime, v) != -1 {
+			if ast.Compare(compareTime, exp.Value) != -1 {
 				return iter(unverified)
 			}
 		default:
@@ -1167,11 +1167,11 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 	}
 	// RFC7159 4.1.5 nbf
 	if nbf := payload.Get(ast.InternedTerm("nbf")); nbf != nil {
-		switch v := nbf.Value.(type) {
-		case ast.Number:
+		switch nbf.Value.(type) {
+		case ast.Numeric:
 			// constraints.time is in nanoseconds but nbf Value is in seconds
 			compareTime := ast.Number(strconv.FormatFloat(constraints.time/1000000000, 'g', -1, 64))
-			if compareTime.Compare(v) == -1 {
+			if compareTime.Compare(nbf.Value) == -1 {
 				return iter(unverified)
 			}
 		default:

@@ -404,8 +404,12 @@ func inCollection(resolver ValueResolver, cache *resolveCache, ref Ref, key *Ter
 		// addresses the key by its storage path form, a number the string
 		// key of the same text (storage.NewPathForRef). A `with` replacement
 		// is looked up as it is, which the exact Get above answers for.
-		if n, ok := key.Value.(Number); ok {
-			return c.Get(StringTerm(n.String())) != nil, nil
+		if n, ok := key.Value.(Numeric); ok {
+			st := TermPtrPool.Get()
+			st.Value = String(n.String())
+			defer TermPtrPool.Put(st)
+
+			return c.Get(st) != nil, nil
 		}
 		return false, nil
 	// Base data read from JSON holds no set, but a store keeping ast.Value can,
@@ -1103,7 +1107,7 @@ func (d *levelDetail) insertValue(value Value) *trieNode {
 			detail.strings[string(value)] = child
 		}
 		return child
-	case Null, Boolean, Number:
+	case Null, Boolean, Numeric:
 		child, ok := detail.scalars.Get(value)
 		if !ok {
 			child = newTrieNodeImpl()
@@ -1154,7 +1158,7 @@ func (a *arrayTrie) insert(arr *Array) *trieNode {
 	}
 
 	switch head := arr.Elem(0).Value.(type) {
-	case Null, Boolean, Number, String:
+	case Null, Boolean, Numeric, String:
 		child, ok := a.scalars.Get(head)
 		if !ok {
 			child = newArrayTrie()
@@ -1188,7 +1192,7 @@ func (a *arrayTrie) traverse(resolver ValueResolver, tr trieSink, arr *Array) er
 	}
 
 	switch head := arr.Elem(0).Value.(type) {
-	case Null, Boolean, Number, String:
+	case Null, Boolean, Numeric, String:
 		child, _ := a.scalars.Get(head)
 		return child.traverse(resolver, tr, arr.Slice(1, -1))
 	}
@@ -1319,7 +1323,7 @@ func (d *levelDetail) traverseValue(resolver ValueResolver, tr trieSink, value V
 				}
 			}
 		}
-	case Null, Boolean, Number, String:
+	case Null, Boolean, Numeric, String:
 		var child *trieNode
 		var ok bool
 		if s, isString := value.(String); isString {
@@ -1416,7 +1420,7 @@ func (d *levelDetail) traverseUnknown(resolver ValueResolver, tr trieSink) error
 
 func indexValue(b Value) (Value, bool) {
 	switch b := b.(type) {
-	case Null, Boolean, Number, String, Var:
+	case Null, Boolean, Numeric, String, Var:
 		return b, true
 	case *Array:
 		stop := false

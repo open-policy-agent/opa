@@ -1125,9 +1125,7 @@ func (tc *typeChecker) checkWithTarget(env *TypeEnv, ref Ref, exprs []*Expr) *Er
 		if ruleDefined {
 			return nil
 		}
-		if err == nil {
-			err = ruleErr
-		}
+		err = util.NilOr(err, ruleErr)
 	}
 	if err == nil {
 		return nil
@@ -1218,7 +1216,7 @@ func (tc *typeChecker) withEnv(env *TypeEnv, expr *Expr) *TypeEnv {
 			// cannot represent (the number would become an object key). Type the
 			// array being modified as any instead.
 			if i := slices.IndexFunc(target[1:], func(t *Term) bool {
-				_, ok := t.Value.(Number)
+				_, ok := t.Value.(Numeric)
 				return ok
 			}); i >= 0 {
 				targets = append(targets, target[:i+1].GroundPrefix())
@@ -1687,10 +1685,9 @@ func (rc *refChecker) checkRefLeaf(tpe types.Type, ref Ref, idx int) *Error {
 		if IsScalar(head.Value) {
 			return newRefErrInvalid(ref[0].Location, rc.varRewriter(ref), idx, nil, nil, nil)
 		}
-		if v, ok := head.Value.(Var); ok {
-			exist := rc.env.GetByValue(v)
-			if exist == nil {
-				rc.env.vars.PutOne(v, types.A)
+		if _, ok := head.Value.(Var); ok {
+			if exist := rc.env.GetByValue(head.Value); exist == nil {
+				rc.env.vars.PutOne(head.Value, types.A)
 			} else if keys := types.Keys(tpe); keys != nil && !unifies(exist, keys) {
 				// Only arrays constrain their keys: objects and sets accept any.
 				return newRefErrInvalid(ref[0].Location, rc.varRewriter(ref), idx, exist, keys, nil)
@@ -1731,9 +1728,9 @@ func (rc *refChecker) checkRefLeaf(tpe types.Type, ref Ref, idx int) *Error {
 		child := selectConstant(tpe, head)
 		if child == nil {
 			if arr, ok := unwrapCollectionType(tpe).(*types.Array); ok && arr.Dynamic() == nil {
-				if n, ok := value.(Number); ok {
-					if index, ok := n.Int(); ok && (index < 0 || index >= arr.Len()) {
-						return newRefErrIndexOutOfBounds(ref[0].Location, rc.varRewriter(ref), idx, index, arr.Len())
+				if n, ok := value.(Int64er); ok {
+					if index, ok := n.Int64(); ok && (index < 0 || index >= int64(arr.Len())) {
+						return newRefErrIndexOutOfBounds(ref[0].Location, rc.varRewriter(ref), idx, int(index), arr.Len())
 					}
 				}
 			}

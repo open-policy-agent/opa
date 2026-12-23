@@ -1589,7 +1589,7 @@ func builtinMayReturn(name string, value Value) bool {
 		tpe = types.Nl
 	case Boolean:
 		tpe = types.B
-	case Number:
+	case Numeric:
 		tpe = types.N
 	case String:
 		tpe = types.S
@@ -4019,7 +4019,7 @@ func (c *Compiler) rewriteLocalVarsInRule(
 
 		if rule.Head.Value != nil {
 			switch v := rule.Head.Value.Value.(type) {
-			case String, Boolean, Number, Null:
+			case String, Boolean, Numeric, Null:
 			case Var:
 				vis.vars.Add(v)
 				delete(unusedArgs, v)
@@ -4265,7 +4265,7 @@ func (vis *ruleArgLocalRewriter) visit(a any) bool {
 			t.Value = cpy
 		}
 		return true
-	case Null, Boolean, Number, String, *ArrayComprehension, *SetComprehension, *ObjectComprehension, Set, *TemplateString:
+	case Null, Boolean, Numeric, String, *ArrayComprehension, *SetComprehension, *ObjectComprehension, Set, *TemplateString:
 		// Scalars are no-ops. Comprehensions and template-strings are handled above. Sets must not
 		// contain variables.
 		return true
@@ -7798,7 +7798,7 @@ func isConstantTerm(term *Term) bool {
 		return true
 	}
 	switch term.Value.(type) {
-	case String, Number, Boolean, Null:
+	case String, Numeric, Boolean, Null:
 		return true
 		// case *Array, *object, *set:
 		// 	return false v.IsGround()

@@ -103,29 +103,29 @@ func canDescend(node *ast.Term, key *ast.Term) bool {
 		_, ok := key.Value.(ast.String)
 		return ok
 	case *ast.Array:
-		_, ok := key.Value.(ast.Number)
+		_, ok := key.Value.(ast.Numeric)
 		return ok
 	}
 	return false
 }
 
 func arrayIndex(arr *ast.Array, key *ast.Term) (int, error) {
-	num, ok := key.Value.(ast.Number)
+	num, ok := key.Value.(ast.Numeric)
 	if !ok {
 		return 0, errBadPath
 	}
-	idx, ok := num.Int()
-	if !ok || idx < 0 || idx >= arr.Len() {
+	idx, ok := num.Int64()
+	if !ok || idx < 0 || idx >= int64(arr.Len()) {
 		return 0, errBadArrayIndex
 	}
-	return idx, nil
+	return int(idx), nil
 }
 
 // firstNumberIndex returns the index of the first number element in the with
 // target ref, ignoring its root, or -1 if there is none.
 func firstNumberIndex(ref ast.Ref) int {
 	for i := 1; i < len(ref); i++ {
-		if _, ok := ref[i].Value.(ast.Number); ok {
+		if _, ok := ref[i].Value.(ast.Numeric); ok {
 			return i
 		}
 	}
@@ -136,7 +136,7 @@ func firstNumberIndex(ref ast.Ref) int {
 // those can only be used to index into an existing array.
 func makeTreeChecked(k ast.Ref, v *ast.Term) (*ast.Term, error) {
 	for _, x := range k {
-		if _, ok := x.Value.(ast.Number); ok {
+		if _, ok := x.Value.(ast.Numeric); ok {
 			return nil, errNumberNotArray
 		}
 	}
@@ -158,7 +158,7 @@ func validWithTargetPath(v ast.Value) error {
 		}
 		for _, x := range v[1:] {
 			switch x.Value.(type) {
-			case ast.String, ast.Number:
+			case ast.String, ast.Numeric:
 			default:
 				return errBadPath
 			}

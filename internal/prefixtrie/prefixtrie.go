@@ -42,9 +42,7 @@ func (p *Trie[V]) Insert(key string) *V {
 
 	for {
 		if key == "" {
-			if node.child == nil {
-				node.child = new(V)
-			}
+			node.child = util.Or(node.child, util.New)
 			return node.child
 		}
 

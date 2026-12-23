@@ -101,7 +101,7 @@ func builtinAWSSigV4SignReq(_ BuiltinContext, operands []*ast.Term, iter func(*a
 
 	// Timestamp for signing.
 	var signingTimestamp time.Time
-	timestamp, err := builtins.NumberOperand(operands[2].Value, 1)
+	timestamp, err := numericOperand(operands[2].Value, 1)
 	if err != nil {
 		return err
 	}
