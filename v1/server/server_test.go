@@ -5626,6 +5626,112 @@ func TestAuthorizationEncodedSlash(t *testing.T) {
 	}
 }
 
+func newAuthorizedCompileTestServer(t *testing.T, policies map[string]string) *Server {
+	t.Helper()
+
+	ctx := t.Context()
+	store := inmem.New()
+	m, err := plugins.New([]byte{}, "test", store)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	txn := storage.NewTransactionOrDie(ctx, store, storage.WriteParams)
+	for id, policy := range policies {
+		if err := store.UpsertPolicy(ctx, txn, id, []byte(policy)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := store.Commit(ctx, txn); err != nil {
+		t.Fatal(err)
+	}
+
+	server, err := New().
+		WithAddresses([]string{"localhost:8182"}).
+		WithStore(store).
+		WithManager(m).
+		WithAuthorization(AuthorizationBasic).
+		Init(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return server
+}
+
+const authorizedCompileTestPolicies = `package filters
+
+		include if input.fruits.colour == "green"
+
+		masks := {"fruits": {"supplier": {"replace": {"value": "***"}}}}
+		`
+
+const authorizedCompileTestSecret = `package secret
+
+		include if input.fruits.colour == "green"
+
+		tokens := {"s3cr3t-admin-token": {"roles": ["admin"]}}
+		`
+
+func TestAuthorizationEncodedPercentCompile(t *testing.T) {
+	t.Parallel()
+
+	server := newAuthorizedCompileTestServer(t, map[string]string{
+		"authz": `package system.authz
+
+		default allow := false
+
+		allow if {
+			input.path[0] == "v1"
+			input.path[1] == "compile"
+			input.path[2] != "secret"
+		}
+		`,
+		"filters": authorizedCompileTestPolicies,
+		"secret":  authorizedCompileTestSecret,
+	})
+
+	tests := []struct {
+		path       string
+		maskRule   string
+		expCode    int
+		expContain string
+	}{
+		{path: "/v1/compile/filters/include", maskRule: "masks", expCode: http.StatusOK, expContain: `"masks":{"fruits"`},
+		{path: "/v1/compile/secret/include", maskRule: "tokens", expCode: http.StatusUnauthorized},
+		{path: "/v1/compile/%73ecret/include", maskRule: "tokens", expCode: http.StatusUnauthorized},
+		{path: "/v1/compile/%2573ecret/include", maskRule: "tokens", expCode: http.StatusOK},
+		{path: "/v1/compile/%252573ecret/include", maskRule: "tokens", expCode: http.StatusOK},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			body := `{"unknowns": ["input.fruits"], "options": {"maskRule": "` + tc.maskRule + `"}}`
+			req, err := http.NewRequest(http.MethodPost, "http://localhost:8182"+tc.path, strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept", "application/vnd.opa.sql.postgresql+json")
+
+			recorder := httptest.NewRecorder()
+			server.Handler.ServeHTTP(recorder, req)
+			if recorder.Code != tc.expCode {
+				t.Fatalf("expected code %d but got %d: %s", tc.expCode, recorder.Code, recorder.Body)
+			}
+			if strings.Contains(recorder.Body.String(), "s3cr3t-admin-token") {
+				t.Fatalf("response exposes data.secret.tokens: %s", recorder.Body)
+			}
+			if tc.expContain != "" && !strings.Contains(recorder.Body.String(), tc.expContain) {
+				t.Fatalf("expected body to contain %s but got %s", tc.expContain, recorder.Body)
+			}
+		})
+	}
+}
+
 func TestAuthorizationUsesInterQueryCache(t *testing.T) {
 	t.Parallel()
 
