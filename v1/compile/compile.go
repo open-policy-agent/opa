@@ -1155,7 +1155,7 @@ func (o *optimizer) Do(ctx context.Context) error {
 			unknowns = o.findUnknowns()
 		}
 
-		required := o.findRequiredDocuments(e)
+		required := o.findRequiredDocuments(e, unknowns)
 
 		r := rego.New(
 			rego.ParsedQuery(ast.NewBody(ast.Equality.Expr(resultsym, e))),
@@ -1225,7 +1225,7 @@ func (o *optimizer) Bundle() *bundle.Bundle {
 	return o.bundle
 }
 
-func (o *optimizer) findRequiredDocuments(ref *ast.Term) []string {
+func (o *optimizer) findRequiredDocuments(ref *ast.Term, unknowns []*ast.Term) []string {
 	keep := map[string]*ast.Location{}
 	deps := map[*ast.Rule]struct{}{}
 
@@ -1245,6 +1245,49 @@ func (o *optimizer) findRequiredDocuments(ref *ast.Term) []string {
 		})
 	}
 
+	// Under aggressive inlining (-O=2, shallow == false), partial evaluation evaluates
+	// each rule definition independently and does not check for runtime conflicts across
+	// definitions or iterations. Keep rulesets that can produce conflicting values and
+	// depend on unknowns out of inlining so support rules preserve runtime conflict checks.
+	if !o.shallow {
+		unknownRefs := make([]ast.Ref, 0, len(unknowns))
+		for _, u := range unknowns {
+			if r, ok := u.Value.(ast.Ref); ok {
+				unknownRefs = append(unknownRefs, r)
+			}
+		}
+		unknownSet := newRefSet(unknownRefs...)
+		unknownMemo := map[*ast.Rule]bool{}
+		checkedPaths := map[string]struct{}{}
+
+		reachable := map[*ast.Rule]struct{}{}
+		transitiveDocumentDependencies(o.compiler, ref, reachable)
+
+		for rule := range reachable {
+			if rule.Default || len(rule.Head.Args) > 0 || rule.Head.DocKind() == ast.PartialSetDoc {
+				continue
+			}
+
+			rulePath := rule.Ref().GroundPrefix()
+			pathKey := rulePath.String()
+			if _, ok := checkedPaths[pathKey]; ok {
+				continue
+			}
+			checkedPaths[pathKey] = struct{}{}
+
+			siblings := nonDefaultValueRules(o.compiler.GetRules(rulePath))
+			if !rulesCanConflict(siblings) || !o.rulesetDependsOnUnknown(siblings, unknownSet, unknownMemo) {
+				continue
+			}
+
+			disablePath := shortestRulePath(siblings, rulePath)
+			disableKey := disablePath.String()
+			if _, exists := keep[disableKey]; !exists {
+				keep[disableKey] = rule.Loc()
+			}
+		}
+	}
+
 	result := util.KeysSorted(keep)
 
 	for _, k := range result {
@@ -1252,6 +1295,214 @@ func (o *optimizer) findRequiredDocuments(ref *ast.Term) []string {
 	}
 
 	return result
+}
+
+func nonDefaultValueRules(rules []*ast.Rule) []*ast.Rule {
+	var out []*ast.Rule
+	for _, r := range rules {
+		if r.Default || len(r.Head.Args) > 0 || r.Head.DocKind() == ast.PartialSetDoc {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func shortestRulePath(rules []*ast.Rule, fallback ast.Ref) ast.Ref {
+	best := fallback
+	for _, r := range rules {
+		p := r.Ref().GroundPrefix()
+		if len(p) < len(best) {
+			best = p
+		}
+	}
+	return best
+}
+
+// rulesCanConflict reports whether evaluating the given non-default value rules
+// can produce conflicting outputs for the same document or object key.
+func rulesCanConflict(rules []*ast.Rule) bool {
+	if len(rules) == 0 {
+		return false
+	}
+	if len(rules) == 1 {
+		return singleRuleCanConflict(rules[0])
+	}
+	for i := range rules {
+		if singleRuleCanConflict(rules[i]) {
+			return true
+		}
+		for j := i + 1; j < len(rules); j++ {
+			if refsMayOverlap(rules[i].Ref(), rules[j].Ref()) && ruleHeadValuesMayDisagree(rules[i], rules[j]) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// singleRuleCanConflict reports whether a single rule (or any branch in its else chain)
+// has a non-ground head value and iterates over a collection (via membership calls,
+// wildcard ref operands, or unbound ref-index variables), which can produce multiple
+// conflicting values for the same document or object key.
+func singleRuleCanConflict(r *ast.Rule) bool {
+	for cur := r; cur != nil; cur = cur.Else {
+		if cur.Head.Value == nil || cur.Head.Value.IsGround() {
+			continue
+		}
+		if ruleBranchIterates(cur) {
+			return true
+		}
+	}
+	return false
+}
+
+func ruleBranchIterates(r *ast.Rule) bool {
+	bound := ast.NewVarSet()
+	for _, expr := range r.Body {
+		if expr.Negated {
+			continue
+		}
+		if _, isEvery := expr.Terms.(*ast.Every); isEvery {
+			continue
+		}
+		if expr.IsCall() {
+			op := expr.Operator().String()
+			if op == ast.Member.Name || op == ast.MemberWithKey.Name {
+				return true
+			}
+		}
+		if hasUnboundRefIndex(expr, bound) {
+			return true
+		}
+		collectOuterVars(expr, bound)
+	}
+	return hasUnboundRefIndex(r.Head, bound)
+}
+
+func hasUnboundRefIndex(x any, bound ast.VarSet) bool {
+	var iterates bool
+	vis := ast.NewGenericVisitor(func(node any) bool {
+		if iterates {
+			return true
+		}
+		switch v := node.(type) {
+		case *ast.ArrayComprehension, *ast.SetComprehension, *ast.ObjectComprehension, *ast.Every:
+			return true
+		case ast.Ref:
+			for _, term := range v[1:] {
+				if vr, ok := term.Value.(ast.Var); ok && (vr.IsWildcard() || !bound.Contains(vr)) {
+					iterates = true
+					return true
+				}
+			}
+		}
+		return false
+	})
+	vis.Walk(x)
+	return iterates
+}
+
+func collectOuterVars(x any, bound ast.VarSet) {
+	vis := ast.NewGenericVisitor(func(node any) bool {
+		switch v := node.(type) {
+		case *ast.ArrayComprehension, *ast.SetComprehension, *ast.ObjectComprehension, *ast.Every:
+			return true
+		case ast.Var:
+			if !v.IsWildcard() {
+				bound.Add(v)
+			}
+		}
+		return false
+	})
+	vis.Walk(x)
+}
+
+func refsMayOverlap(a, b ast.Ref) bool {
+	n := min(len(a), len(b))
+	for i := range n {
+		if a[i].IsGround() && b[i].IsGround() && !a[i].Equal(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func ruleHeadValuesMayDisagree(a, b *ast.Rule) bool {
+	valsA := collectRuleHeadValues(a)
+	valsB := collectRuleHeadValues(b)
+	for _, va := range valsA {
+		for _, vb := range valsB {
+			if va == nil || vb == nil || !va.IsGround() || !vb.IsGround() || !va.Equal(vb) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func collectRuleHeadValues(r *ast.Rule) []*ast.Term {
+	var vals []*ast.Term
+	for cur := r; cur != nil; cur = cur.Else {
+		vals = append(vals, cur.Head.Value)
+	}
+	return vals
+}
+
+func (o *optimizer) rulesetDependsOnUnknown(rules []*ast.Rule, unknownSet *refSet, memo map[*ast.Rule]bool) bool {
+	for _, r := range rules {
+		if o.ruleDependsOnUnknown(r, unknownSet, memo) {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *optimizer) ruleDependsOnUnknown(rule *ast.Rule, unknownSet *refSet, memo map[*ast.Rule]bool) bool {
+	if dep, ok := memo[rule]; ok {
+		return dep
+	}
+	// Mark false before recursing to guard against unexpected cycles.
+	memo[rule] = false
+
+	var found bool
+	ast.WalkRefs(rule, func(r ast.Ref) bool {
+		prefix := r.ConstantPrefix()
+		if unknownSet.ContainsPrefix(prefix) {
+			found = true
+			return true
+		}
+		return false
+	})
+	if found {
+		memo[rule] = true
+		return true
+	}
+
+	for x := range o.compiler.Graph.Dependencies(rule) {
+		if other, ok := x.(*ast.Rule); ok && o.ruleDependsOnUnknown(other, unknownSet, memo) {
+			memo[rule] = true
+			return true
+		}
+	}
+	return false
+}
+
+func transitiveDocumentDependencies(compiler *ast.Compiler, ref *ast.Term, deps map[*ast.Rule]struct{}) {
+	for _, rule := range compiler.GetRules(ref.Value.(ast.Ref)) {
+		transitiveDependencies(compiler, rule, deps)
+	}
+}
+
+func transitiveDependencies(compiler *ast.Compiler, rule *ast.Rule, deps map[*ast.Rule]struct{}) {
+	for x := range compiler.Graph.Dependencies(rule) {
+		other := x.(*ast.Rule)
+		if _, seen := deps[other]; seen {
+			continue
+		}
+		deps[other] = struct{}{}
+		transitiveDependencies(compiler, other, deps)
+	}
 }
 
 func (o *optimizer) findUnknowns() []*ast.Term {
