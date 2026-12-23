@@ -3070,7 +3070,7 @@ func TestPrepareWithEmptyModule(t *testing.T) {
 	}
 }
 
-func TestPrepareWithWasmTargetNotSupported(t *testing.T) {
+func TestPrepareWithWasmTargetAndPrecompiledWasmModule(t *testing.T) {
 	bundle := LoadBundle(test.TempDir(t, map[string]string{
 		"x/x.rego":     "package x\np = data.x.b",
 		"x/data.json":  `{"b": "bar"}`,
@@ -3078,7 +3078,7 @@ func TestPrepareWithWasmTargetNotSupported(t *testing.T) {
 	}))
 	_, err := New(bundle, Query("data.x.p"), Target("wasm")).PrepareForEval(t.Context())
 
-	if exp := "wasm target not supported"; err == nil || err.Error() != exp {
+	if exp := "rego.Target(\"wasm\") compiles modules to wasm and cannot also be used with a bundle that already contains a precompiled wasm module; remove rego.Target(\"wasm\") to evaluate the bundle's existing wasm module via its wasm resolver instead"; err == nil || err.Error() != exp {
 		t.Fatalf("Expected error %s, got %s", exp, err)
 	}
 }
