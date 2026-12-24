@@ -1837,6 +1837,9 @@ func TestCompilerCheckSafetyBodyReordering(t *testing.T) {
 		{"and, explicit body, internal reordering", `{ 1 == z; z = 3 } and { 2 == z; z = 3 }`, `{ z = 3; equal(1, z) } and { z = 3; equal(2, z) }`},
 		{"or, explicit body, internal reordering", `{ 1 == z; z = 3 } or { 2 == z; z = 3 }`, `{ z = 3; equal(1, z) } or { z = 3; equal(2, z) }`},
 		{"closure over a var bound after a later append", `c = 1; d = [d | true]; a = [d, [c | true]]; a = input`, `c = 1; a = [d, [c | true]]; a = input; d = [d | true]`},
+		{"composite with a ref and a call", `x = {a[i]: i * 2}; a = [1, 2]`, `a = [1, 2]; __local7__ = a[i]; mul(i, 2, __local3__); x = {__local7__: __local3__}`},
+		{"composite with a ref and a comprehension", `x = [a[i], [y | y = i]]; a = [1, 2]`, `a = [1, 2]; __local6__ = a[i]; x = [__local6__, [y | y = i]]`},
+		{"comprehension with a composite closing over a var bound outside", `x = [a[i], [y | y = [b[j], i]]]; a = [1, 2]; b = [3]`, `a = [1, 2]; b = [3]; __local7__ = a[i]; x = [__local7__, [y | y = [b[j], i]]]`},
 	}
 
 	for i, tc := range tests {
@@ -2026,6 +2029,9 @@ func TestCompilerCheckSafetyBodyErrors(t *testing.T) {
 		{"negation-head", `p contains x if { a = [1, 2, 3, 4]; not a[i] = x }`, `{i,x}`},
 		{"negation-multiple", `p if { a = [1, 2, 3, 4]; b = [1, 2, 3, 4]; not a[i] = x; not b[j] = x }`, `{i, x, j}`},
 		{"negation-nested", `p if { a = [{"foo": ["bar", "baz"]}]; not a[0].foo = [a[0].foo[i], a[0].foo[j]] } `, `{i, j}`},
+		{"negation-composite-call", `p if { a = [1, 2]; not [a[i], i * 2] = [1, 0] }`, `{i,}`},
+		{"or-composite-call", `p if { a = [1, 2]; [a[i], i * 2] = [9, 9] or a[0] = 1 }`, `{i,}`},
+		{"composite-call-other-unsafe", `p if { a = [1, 2]; [a[i], i * 2] = x; x != y }`, `{i, x, y}`},
 		{"builtin-input", `p if { count([1, 2, x], x) }`, `{x,}`},
 		{"builtin-input-name", `p if { count(eq, 1) }`, `{eq,}`},
 		{"builtin-multiple", `p if { x > 0; x <= 3; x != 2 }`, `{x,}`},
@@ -13890,6 +13896,11 @@ func TestQueryCompiler(t *testing.T) {
 			expected: errors.New("1 error occurred: 1:1: rego_unsafe_var_error: var z is unsafe"),
 		},
 		{
+			note:     "composite with a ref and a call",
+			q:        "[[1, 2, 3][i], i, i * 2]",
+			expected: "__localq0__ = [1, 2, 3]; __localq2__ = __localq0__[i]; mul(i, 2, __localq1__); [__localq2__, i, __localq1__]",
+		},
+		{
 			note:        "unsafe var that is a future keyword",
 			q:           "1 in 2",
 			expected:    errors.New("1 error occurred: 1:3: rego_unsafe_var_error: var in is unsafe (hint: `import future.keywords.in` to import a future keyword)"),
@@ -16273,6 +16284,45 @@ func TestCompilerNotImport(t *testing.T) {
 				}
 				
 				f(__local2__, __local3__) := true if { true }
+			`, popts),
+		},
+		{
+			note: "negated composite with a ref and a call",
+			module: `package negation
+				import future.keywords.not
+
+				p if {
+					a := [1, 2]
+					not [a[i], i * 2] == [1, 0]
+				}
+			`,
+			expErrs: Errors{
+				&Error{
+					Code:     UnsafeVarErr,
+					Message:  "var i is unsafe",
+					Location: &Location{File: "mod.rego", Row: 6, Col: 6, Text: []byte("not [a[i], i * 2] == [1, 0]")},
+				},
+			},
+		},
+		{
+			note: "negated composite with a ref and a call, explicit not-body",
+			module: `package negation
+				import future.keywords.not
+
+				p if {
+					a := [1, 2]
+					not { [a[i], i * 2] == [1, 0] }
+				}
+			`,
+			expMod: MustParseModuleWithOpts(`package negation
+				p = true if {
+					__local0__ = [1, 2]
+					not {
+						__local2__ = __local0__[i]
+						mul(i, 2, __local1__)
+						[__local2__, __local1__] = [1, 0]
+					}
+				}
 			`, popts),
 		},
 		{
