@@ -503,3 +503,105 @@ p = data.foo[x]`,
 		})
 	}
 }
+
+func TestMoveParentPackage(t *testing.T) {
+	tests := []struct {
+		name     string
+		mappings map[string]string
+		expected map[string]string
+	}{
+		{
+			name:     "child only",
+			mappings: map[string]string{"data.foo.bar": "data.baz"},
+			expected: map[string]string{
+				"foo.rego": "package foo\n\np := data.baz.q",
+				"bar.rego": "package baz\n\nq := 1",
+				"app.rego": "package app\n\nallow if data.baz.q == 1",
+			},
+		},
+		{
+			name:     "parent and child",
+			mappings: map[string]string{"data.foo": "data.new_foo", "data.foo.bar": "data.new_bar"},
+			expected: map[string]string{
+				"foo.rego": "package new_foo\n\np := data.new_bar.q",
+				"bar.rego": "package new_bar\n\nq := 1",
+				"app.rego": "package app\n\nallow if data.new_bar.q == 1",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			modules := map[string]*ast.Module{
+				"foo.rego": ast.MustParseModule("package foo\n\np := data.foo.bar.q"),
+				"bar.rego": ast.MustParseModule("package foo.bar\n\nq := 1"),
+				"app.rego": ast.MustParseModule("package app\n\nallow if data.foo.bar.q == 1"),
+			}
+
+			result, err := New().Move(MoveQuery{Modules: modules, SrcDstMapping: tc.mappings}.WithValidation(true))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			for name, exp := range tc.expected {
+				if expected := ast.MustParseModule(exp); !expected.Equal(result.Result[name]) {
+					t.Errorf("%s: expected:\n%v\n\ngot:\n%v", name, expected, result.Result[name])
+				}
+			}
+		})
+	}
+}
+
+func TestMoveParentPackageRuleUnderSource(t *testing.T) {
+	tests := []struct {
+		name   string
+		policy string
+		src    string
+		errMsg string
+	}{
+		{
+			name:   "rule at source",
+			policy: "package foo\n\nbar := 1",
+			src:    "data.foo.bar",
+			errMsg: "3:1: cannot rewrite `data.foo.bar`: rule `bar` defines documents under `data.foo.bar`",
+		},
+		{
+			name:   "ref head under source",
+			policy: "package foo\n\nbar.q := 1",
+			src:    "data.foo.bar",
+			errMsg: "3:1: cannot rewrite `data.foo.bar.q`: rule `bar.q` defines documents under `data.foo.bar`",
+		},
+		{
+			name:   "var key under source",
+			policy: "package foo\n\nbar[x] := 1 if some x in [\"q\"]",
+			src:    "data.foo.bar.q",
+			errMsg: "3:1: cannot rewrite `data.foo.bar[x]`: rule `bar[x]` defines documents under `data.foo.bar.q`",
+		},
+		{
+			name:   "source inside rule value",
+			policy: "package foo\n\nbar := {\"q\": 1}",
+			src:    "data.foo.bar.q",
+			errMsg: "3:1: cannot rewrite `data.foo.bar`: rule `bar` defines documents under `data.foo.bar.q`",
+		},
+		{
+			name:   "function",
+			policy: "package foo\n\nbar(x) := x",
+			src:    "data.foo.bar",
+			errMsg: "3:1: cannot rewrite `data.foo.bar`: rule `bar` defines documents under `data.foo.bar`",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			modules := map[string]*ast.Module{"foo.rego": ast.MustParseModule(tc.policy)}
+
+			_, err := New().Move(MoveQuery{Modules: modules, SrcDstMapping: map[string]string{tc.src: "data.baz"}})
+			if err == nil {
+				t.Fatal("expected error but got nil")
+			}
+			if err.Error() != tc.errMsg {
+				t.Fatalf("expected error %q, got %q", tc.errMsg, err.Error())
+			}
+		})
+	}
+}
