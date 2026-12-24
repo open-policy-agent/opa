@@ -17434,7 +17434,7 @@ func TestCompilerAndOrRegoVersionParity(t *testing.T) {
 		},
 	}
 
-	const expectedBody = `__local0__ = 1; __local1__ = 2; __local2__ = 3; __local0__ and __local1__ or __local2__`
+	const expectedBody = `__local0__ = 1; __local1__ = 2; __local2__ = 3; { __local0__; __local1__ } or __local2__`
 
 	for _, tc := range tests {
 		t.Run(tc.note, func(t *testing.T) {
@@ -17485,7 +17485,7 @@ func TestCompilerAndOrImports(t *testing.T) {
 					__local0__ = 1
 					__local1__ = 2
 					__local2__ = 3
-					__local0__ and __local1__ or __local2__ 
+					{ __local0__; __local1__ } or __local2__ 
 				}`,
 		},
 		{
@@ -17611,7 +17611,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 			`,
 			expMod: MustParseModuleWithOpts(`package logic
 				p = true if {
-					input.a and not {
+					input.a
+					not {
 						__local0__ = input.b
 						__local0__ = 1
 					}
@@ -18046,14 +18047,11 @@ func TestCompilerAndOrImports(t *testing.T) {
 				}
 			`,
 			expMod: `package logic
-				p = true if { 
-					{ 
-						__local0__ = input.x
-						gt(__local0__, 1) 
-					} and {
-						__local1__ = input.y
-						lt(__local1__, 2)
-					}
+				p = true if {
+					__local0__ = input.x
+					gt(__local0__, 1)
+					__local1__ = input.y
+					lt(__local1__, 2)
 				}
 			`,
 		},
@@ -18085,14 +18083,11 @@ func TestCompilerAndOrImports(t *testing.T) {
 			`,
 			expMod: `package logic
 				p = true if {
-					{
-						__local1__ = input.x
-						plus(__local1__, 1, __local0__)
-						gt(__local0__, 0)
-					} and {
-						__local2__ = input.y
-						gt(__local2__, 0)
-					}
+					__local1__ = input.x
+					plus(__local1__, 1, __local0__)
+					gt(__local0__, 0)
+					__local2__ = input.y
+					gt(__local2__, 0)
 				}
 			`,
 		},
@@ -18291,7 +18286,9 @@ func TestCompilerAndOrImports(t *testing.T) {
 			expMod: `package logic
 				p = true if { 
 					__local0__ = 1
-					__local0__ and true and __local0__ 
+					__local0__
+					true
+					__local0__
 				}
 			`,
 		},
@@ -18321,7 +18318,7 @@ func TestCompilerAndOrImports(t *testing.T) {
 			expMod: `package logic
 				p = true if { 
 					__local0__ = 1
-					__local0__ and { true and __local0__ } 
+					__local0__ and { true; __local0__ } 
 				}
 			`,
 		},
@@ -18356,7 +18353,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 					__local0__ = 1
 					__local0__ and {
 						__local1__ = 2
-						__local0__ and __local1__
+						__local0__
+						__local1__
 					}
 				}
 			`,
@@ -18400,7 +18398,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 					__local0__ and {
 						__local1__ = 2
 						__local2__ = 3
-						__local1__ and __local2__
+						__local1__
+						__local2__
 					}
 				}
 			`,
@@ -18567,7 +18566,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 					__local0__ = 1
 					not {
 						__local1__ = 2
-						neq(__local0__, __local1__) and lt(__local0__, __local1__)
+						neq(__local0__, __local1__)
+						lt(__local0__, __local1__)
 					}
 				}
 			`, ParserOptions{
@@ -18609,7 +18609,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 			expMod: `package logic
 				p = true if { 
 					__local0__ = 1
-					{ not neq(__local0__, 2) } and lt(__local0__, 2) 
+					not neq(__local0__, 2)
+					lt(__local0__, 2) 
 				}
 			`,
 		},
@@ -18639,7 +18640,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 			expMod: `package logic
 				p = true if { 
 					__local0__ = 1
-					neq(__local0__, 2) and { not lt(__local0__, 2) }
+					neq(__local0__, 2)
+					not lt(__local0__, 2)
 				}
 			`,
 		},
@@ -18672,7 +18674,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 				p = true if {
 					__local2__ = [1, 2, 3]
 					every __local0__, __local1__ in __local2__ {
-						gt(__local1__, 0) and lt(__local1__, 4)
+						gt(__local1__, 0)
+						lt(__local1__, 4)
 					}
 				}
 			`,
@@ -18705,7 +18708,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 				p := __local3__ if {
 					__local3__ = [__local2__ | 
 						__local2__ = input.x[__local1__]
-						gt(__local2__, 0) and lt(__local2__, 10)
+						gt(__local2__, 0)
+						lt(__local2__, 10)
 					]
 				}
 			`,
@@ -18735,7 +18739,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 			`,
 			expMod: `package logic
 				p = true if {
-					input.a and (input.b or input.c)
+					input.a
+					input.b or input.c
 				}
 			`,
 		},
@@ -18748,7 +18753,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 			`,
 			expMod: `package logic
 				p = true if {
-					(input.a or input.b) and input.c
+					input.a or input.b
+					input.c
 				}
 			`,
 		},
@@ -18761,7 +18767,9 @@ func TestCompilerAndOrImports(t *testing.T) {
 			`,
 			expMod: `package logic
 				p = true if {
-					input.a and (input.b or input.c) and input.d
+					input.a
+					input.b or input.c
+					input.d
 				}
 			`,
 		},
@@ -18780,7 +18788,8 @@ func TestCompilerAndOrImports(t *testing.T) {
 					__local0__ = 1
 					__local1__ = 2
 					__local2__ = 3
-					(__local0__ or __local1__) and __local2__
+					__local0__ or __local1__
+					__local2__
 				}
 			`,
 		},
