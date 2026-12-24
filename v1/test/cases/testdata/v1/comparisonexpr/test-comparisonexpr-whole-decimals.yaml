@@ -1,0 +1,74 @@
+---
+cases:
+  - note: "comparisonexpr/whole decimals: a set holds an int and its equal whole decimals once"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := count({1, 1.0, 1e0})
+    want_result:
+      - x: 1
+  - note: "comparisonexpr/whole decimals: a whole decimal looks up an int object key"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := {1: "x"}[1.0]
+    want_result:
+      - x: "x"
+  - note: "comparisonexpr/whole decimals: a whole decimal is a member of a set holding the int"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := 1.0 in {1}
+    want_result:
+      - x: true
+  - note: "comparisonexpr/whole decimals: a set holds 2^40 and its whole decimal once"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := count({1099511627776, 1099511627776.0})
+    want_result:
+      - x: 1
+  - note: "comparisonexpr/whole decimals: a set holds a literal and a computed int32 max once"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := count({2147483647, 2147483648 - 1})
+    want_result:
+      - x: 1
+  - note: "comparisonexpr/whole decimals: negative zero looks up the zero object key"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := {0: "z"}[-0.0]
+    want_result:
+      - x: "z"
+  - note: "comparisonexpr/whole decimals: an int differs from the nearest float64 whole decimal"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := 9007199254740993 != 9007199254740992.0
+    want_result:
+      - x: true
+  - note: "comparisonexpr/whole decimals: a set holds an int and the nearest float64 whole decimal apart"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := count({9007199254740993, 9007199254740992.0})
+    want_result:
+      - x: 2

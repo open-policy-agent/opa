@@ -1,0 +1,29 @@
+---
+cases:
+  - note: "comparisonexpr/string order: U+FF61 is less than U+1F600"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := ["｡" < "😀", "😀" < "｡"]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/string order: U+FFFF is less than U+1F600"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := ["\uffff" < "😀", "😀" < "\uffff"]
+    want_result:
+      - x: [true, false]
+  - note: "comparisonexpr/string order: sort orders strings by code point"
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p := sort(["😀", "\uffff", "｡", "z", "é"])
+    want_result:
+      - x: ["z", "é", "｡", "\uFFFF", "😀"]
