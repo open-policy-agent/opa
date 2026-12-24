@@ -3395,6 +3395,18 @@ func partialEvalTestCases() []partialEvalTestCase {
 			wantQueries: []string{`every __local0__1, __local1__1 in input { __local1__1 > 1 }`},
 		},
 		{
+			note:  "every: with value references iteration variable",
+			query: "data.test.p",
+			modules: []string{`package test
+				p if {
+					every x in input.items {
+						q with input.item as x
+					}
+				}
+				q if { input.item != "bad" }`},
+			wantQueries: []string{`every __local0__1, __local1__1 in input.items { data.test.q with input.item as __local1__1 }`},
+		},
+		{
 			note:  "every: in-scope var in body",
 			query: "data.test.p",
 			modules: []string{`package test

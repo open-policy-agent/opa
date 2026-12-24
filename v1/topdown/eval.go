@@ -5500,6 +5500,13 @@ func plugBody(e *eval, body ast.Body) error {
 				return err
 			}
 		}
+		for _, w := range body[i].With {
+			plugged, err := plugTerm(e, w.Value)
+			if err != nil {
+				return err
+			}
+			w.Value = plugged
+		}
 	}
 
 	return nil
