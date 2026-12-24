@@ -3,7 +3,8 @@ name: Update Interpreter Capabilities
 # The builtin reference documentation reports which other Rego interpreters implement each
 # builtin, using capabilities published by those projects (see
 # build/update-implementations.sh). They release on their own schedule, so check weekly and
-# open a pull request when the recorded data has moved.
+# push the refreshed data to main when it has moved, as post-merge.yaml does for the generated
+# CLI docs.
 
 on:
   workflow_dispatch:
@@ -17,9 +18,6 @@ jobs:
   update-implementations:
     name: Refresh other implementations' capabilities
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write # for peter-evans/create-pull-request to push its branch
-      pull-requests: write # for peter-evans/create-pull-request to open the PR
     steps:
       - name: Check out code
         uses: actions/checkout@v7.0.1
@@ -41,24 +39,25 @@ jobs:
       - name: Regenerate builtin metadata
         run: ./build/gen-run-go.sh internal/cmd/genbuiltinmetadata/main.go builtin_metadata.json
 
-      - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v8.1.3
-        with:
-          token: ${{ secrets.GH_PUSH_TOKEN }} # zizmor: ignore[secrets-outside-env] a PAT is required for the PR to trigger CI
-          branch: automated/update-implementations
-          delete-branch: true
-          title: "docs: Update builtin availability in other interpreters"
-          commit-message: |
-            docs: Update builtin availability in other interpreters
+      # The token is only handed to this step, so it is never on disk while the capabilities
+      # fetched from other repositories are processed above.
+      - name: Commit & Push
+        env:
+          GH_PUSH_TOKEN: ${{ secrets.GH_PUSH_TOKEN }} # zizmor: ignore[secrets-outside-env] a PAT is required to push to the protected main branch
+        run: |
+          AUTHOR=implementations-updater
+          git config user.name "${AUTHOR}"
+          git config user.email "${AUTHOR}@github.com"
 
-            Refreshed from the capabilities published by each implementation.
-          body: |
-            Refreshes the builtins recorded for other Rego interpreters from the capabilities
-            they publish, so the builtin reference reports their latest releases.
+          git add internal/cmd/genbuiltinmetadata/implementations.json builtin_metadata.json
+          if git diff --cached --quiet; then
+            echo "No changes to recorded capabilities"
+            exit 0
+          fi
 
-            Opened automatically by `.github/workflows/update-implementations.yaml`. The diff in
-            `internal/cmd/genbuiltinmetadata/implementations.json` shows which builtins changed.
-          labels: docs, automated pr
-          add-paths: |
-            internal/cmd/genbuiltinmetadata/implementations.json
-            builtin_metadata.json
+          git commit \
+            -m "docs: Update builtin availability in other interpreters" \
+            -m "Refreshed from the capabilities published by each implementation."
+          git diff-tree --no-commit-id --name-only -r HEAD
+
+          git push "https://x-access-token:${GH_PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "HEAD:${GITHUB_REF}"
