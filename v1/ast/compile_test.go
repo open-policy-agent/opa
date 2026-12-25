@@ -13275,6 +13275,91 @@ func TestCompilerBuildComprehensionIndexKeySet(t *testing.T) {
 			}},
 			wantDebug: 1,
 		},
+		{
+			note: "skip: candidate compared before it is bound (set)",
+			module: `
+				package test
+
+				p if {
+					s = input.x[_]
+					ys = {t | t = input.y[j]; t != s; input.z[t] = input.z[s]}
+				}`,
+			wantDebug: 1,
+		},
+		{
+			note: "skip: candidate compared before it is bound (array)",
+			module: `
+				package test
+
+				p if {
+					s = input.x[_]
+					ys = [t | t = input.y[j]; t != s; input.z[t] = input.z[s]]
+				}`,
+			wantDebug: 1,
+		},
+		{
+			note: "skip: candidate compared before it is bound (object)",
+			module: `
+				package test
+
+				p if {
+					s = input.x[_]
+					ys = {t: true | t = input.y[j]; t < s; input.z[t] = input.z[s]}
+				}`,
+			wantDebug: 1,
+		},
+		{
+			note: "skip: candidate read by a closure before it is bound",
+			module: `
+				package test
+
+				p if {
+					s = input.x[_]
+					ys = {t | t = input.y[j]; every u in input.y { u != s }; input.z[t] = input.z[s]}
+				}`,
+			wantDebug: 1,
+		},
+		{
+			note: "skip: candidate compared before it is bound by unification",
+			module: `
+				package test
+
+				p if {
+					s = input.x[_]
+					ys = {t | t = input.y[j]; t != s; input.z[t] = s}
+				}`,
+			wantDebug: 1,
+		},
+		{
+			note: "candidate compared after it is bound",
+			module: `
+				package test
+
+				p if {
+					s = input.x[_]
+					ys = [t | t = input.y[j]; input.z[t] = s; t != s]
+				}`,
+			expected: exp{6: {
+				term: `[t | t = input.y[j]; input.z[t] = s; t != s]`,
+				keys: `[s]`,
+			}},
+			wantDebug: 1,
+		},
+		{
+			note: "candidate bound by unification before it is used as a ref key",
+			module: `
+				package test
+
+				p if {
+					s = input.x[_]
+					ys = [t | t = input.y[j]; t = s; input.z[s]]
+				}`,
+			expected: exp{6: {
+				term: `[t | t = input.y[j]; t = s; input.z[s]]`,
+				keys: `[s]`,
+			}},
+			wantDebug: 1,
+		},
 	}
 
 	for _, tc := range tests {
