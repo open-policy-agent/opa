@@ -4795,14 +4795,8 @@ func getComprehensionIndex(
 		body = x.Body
 	}
 
-	vis = vis.Clear().WithParams(SafetyCheckVisitorParams)
-	outputs := outputVarsForBody(body, arity, ReservedVars, vis)
-
-	vis.Clear().WithParams(SafetyCheckVisitorParams).WalkBody(body)
-	unsafe := vis.Vars().Diff(outputs)
-
-	if unsafe.DiffCount(ReservedVars) > 0 {
-		unsafe = unsafe.Diff(ReservedVars)
+	outputs, unsafe := comprehensionBodyVars(body, arity, candidates, vis)
+	if len(unsafe) > 0 {
 		dbg.Printf("%s: comprehension index: unsafe vars: %v", expr.Location, unsafe)
 		return nil
 	}
@@ -4848,6 +4842,41 @@ func getComprehensionIndex(
 	}
 	dbg.Printf("%s: comprehension index: built with keys: %v", expr.Location, debugRes)
 	return &ComprehensionIndex{Term: term, Keys: result}
+}
+
+// comprehensionBodyVars returns the output vars of a comprehension body, along
+// with any vars that are read before the body itself has bound them. The index
+// is built by evaluating the body as written, without bindings from the outer
+// query, so being bound by a later expression is not enough.
+func comprehensionBodyVars(body Body, arity func(Ref) int, candidates VarSet, vis *VarVisitor) (VarSet, VarSet) {
+	bound := ReservedVars.Copy()
+	output := VarSet{}
+	unsafe := VarSet{}
+
+	for _, expr := range body {
+		vis = vis.Clear()
+		bound.Update(outputVarsForExpr(expr, arity, bound, output, vis))
+
+		vis = vis.Clear().WithParams(SafetyCheckVisitorParams)
+		vis.Walk(expr)
+		for v := range vis.Vars() {
+			if !bound.Contains(v) {
+				unsafe.Add(v)
+			}
+		}
+
+		// Closures may declare vars of their own, but any candidate they refer
+		// to has to be bound by now.
+		vis = vis.Clear()
+		unsafeVarsInClosures(expr, vis)
+		for v := range vis.Vars() {
+			if candidates.Contains(v) && !bound.Contains(v) {
+				unsafe.Add(v)
+			}
+		}
+	}
+
+	return bound.Diff(ReservedVars), unsafe
 }
 
 type comprehensionIndexRegressionCheckVisitor struct {

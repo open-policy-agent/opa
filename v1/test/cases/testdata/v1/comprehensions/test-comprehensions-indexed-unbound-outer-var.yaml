@@ -1,0 +1,171 @@
+---
+cases:
+  - note: comprehensions/indexed set, outer var compared before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; t != s; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var from rule body compared before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        p := {t | some t, _ in sys; t != s; sys[t].segment == sys[s].segment} if s := "a"
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var compared before ref key without some
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | sys[t]; t != s; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed array, outer var compared before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := [t | some t, _ in sys; t != s; sys[t].segment == sys[s].segment]
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed object, outer var compared before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t: true | some t, _ in sys; t != s; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x:
+          b: true
+          m: true
+  - note: comprehensions/indexed set, outer var ordered before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; t > s; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var in call before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; count({t, s}) == 2; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var in membership before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; not t in {s}; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var in every before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; every x in [t] { x != s }; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var in or before ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        import future.keywords.or
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; t == s or t == "b"; sys[t].segment == sys[s].segment}
+
+        p := f("a")
+    want_result:
+      - x: [a, b]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var compared before unification
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; t != s; sys[t].segment = s}
+
+        p := f("lan")
+    want_result:
+      - x: [a, b, m]
+    sort_bindings: true
+  - note: comprehensions/indexed set, outer var compared after ref key
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        sys := {"a": {"segment": "lan"}, "b": {"segment": "lan"}, "m": {"segment": "lan"}}
+
+        f(s) := {t | some t, _ in sys; sys[t].segment == sys[s].segment; t != s}
+
+        p := f("a")
+    want_result:
+      - x: [b, m]
+    sort_bindings: true
