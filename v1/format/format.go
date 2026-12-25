@@ -765,6 +765,16 @@ func (w *writer) groupableOneLiner(rule *ast.Rule) bool {
 	return (w.fmtOpts.regoV1 || w.fmtOpts.ifs) && partialSetException
 }
 
+// isChainedRule reports whether rule is a chained rule body (`} { ... }`),
+// whose head was copied from the preceding rule by the parser and given the
+// body's location rather than source text of its own.
+func isChainedRule(rule *ast.Rule) bool {
+	return rule.Head != nil &&
+		rule.Head.Location != nil &&
+		len(rule.Head.Location.Text) > 0 &&
+		rule.Head.Location.Text[0] == '{'
+}
+
 func (w *writer) writeRule(rule *ast.Rule, isElse bool, comments []*ast.Comment) ([]*ast.Comment, error) {
 	if rule == nil {
 		return comments, nil
@@ -789,9 +799,21 @@ func (w *writer) writeRule(rule *ast.Rule, isElse bool, comments []*ast.Comment)
 		!(rule.Head.Key != nil && rule.Head.Value != nil && rule.Head.Location == rule.Head.Value.Location)
 	w.writeCommentOnFinalLine = isExpandedConst
 
+	chained := isChainedRule(rule)
+
 	var err error
 	var unexpectedComment bool
-	comments, err = w.writeHead(rule.Head, rule.Default, isExpandedConst, comments)
+	if chained {
+		// A chained rule has no head in source; its head carries the body's
+		// location, so comments at or after rule.Location belong to the body
+		// rather than the copied head.
+		beforeEnd := w.beforeEnd
+		w.beforeEnd = nil
+		_, err = w.writeHead(rule.Head, rule.Default, isExpandedConst, nil)
+		w.beforeEnd = beforeEnd
+	} else {
+		comments, err = w.writeHead(rule.Head, rule.Default, isExpandedConst, comments)
+	}
 	if err != nil {
 		if unexpectedComment = isUnexpectedCommentError(err); !unexpectedComment {
 			return nil, err
@@ -821,7 +843,12 @@ func (w *writer) writeRule(rule *ast.Rule, isElse bool, comments []*ast.Comment)
 			// Additionally, a single set term must not be stripped of the outer body
 			// braces, as that would semantically change the inner set to a body:
 			// `p if { { x } }` -> p if { x }
-			headEndRow, _ := location.EndOf(rule.Head.Location.Row, rule.Head.Location.Col, rule.Head.Location.Text)
+			var headEndRow int
+			if chained {
+				headEndRow = rule.Head.Location.Row
+			} else {
+				headEndRow, _ = location.EndOf(rule.Head.Location.Row, rule.Head.Location.Col, rule.Head.Location.Text)
+			}
 			if rule.Body[0].Location.Row == headEndRow && !isSetTerm(rule.Body[0]) {
 				w.write(" ")
 				var err error
@@ -2029,11 +2056,11 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 			w.write("{")
 			w.up()
 
-			if w.beforeEnd != nil {
+			if w.beforeEnd != nil && x.Location != nil && w.beforeEnd.Location.Row < x.Location.Row {
 				// We have a comment on the same line as the opening template-expression brace '{'
 				w.endLine()
 				w.startLine()
-			} else {
+			} else if w.beforeEnd == nil {
 				// We might have comments to write; the first of which should be on the same line as the opening template-expression brace '{'
 				before, _, _ := partitionComments(comments, x.Location)
 				if len(before) > 0 {

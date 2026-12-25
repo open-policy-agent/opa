@@ -2542,3 +2542,492 @@ func TestFormatComprehensionTermWithInfixCall(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatChainedRuleWithComments(t *testing.T) {
+	cases := []struct {
+		note          string
+		parseVersion  ast.RegoVersion
+		formatVersion ast.RegoVersion
+		src           string
+		want          string
+	}{
+		{
+			note:          "object in contains head",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+}
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "object in contains head with assignment in second body",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	msg := input.a
+} {
+	# second case
+	msg := input.b
+}
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	msg := input.a
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	msg := input.b
+}
+`,
+		},
+		{
+			note:          "v0 to v1 conversion",
+			parseVersion:  ast.RegoV0,
+			formatVersion: ast.RegoV0CompatV1,
+			src: `package example
+
+violation[{"msg": msg}] {
+	msg := input.a
+} {
+	# second case
+	msg := input.b
+}
+`,
+			want: `package example
+
+import rego.v1
+
+violation contains {"msg": msg} if {
+	msg := input.a
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	msg := input.b
+}
+`,
+		},
+		{
+			note:          "v0 formatting",
+			parseVersion:  ast.RegoV0,
+			formatVersion: ast.RegoV0,
+			src: `package example
+
+violation[{"msg": msg}] {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+}
+`,
+			want: `package example
+
+violation[{"msg": msg}] {
+	input.a[msg]
+}
+
+violation[{"msg": msg}] {
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "set in contains head",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {msg} if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+}
+`,
+			want: `package example
+
+violation contains {msg} if {
+	input.a[msg]
+}
+
+violation contains {msg} if {
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "object in rule value",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+p := {"msg": msg} if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+}
+`,
+			want: `package example
+
+p := {"msg": msg} if {
+	input.a[msg]
+}
+
+p := {"msg": msg} if {
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "object in partial object value",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+p[k] := {"msg": msg} if {
+	input.a[k] == msg
+} {
+	# second case
+	input.b[k] == msg
+}
+`,
+			want: `package example
+
+p[k] := {"msg": msg} if {
+	input.a[k] == msg
+}
+
+p[k] := {"msg": msg} if {
+	# second case
+	input.b[k] == msg
+}
+`,
+		},
+		{
+			note:          "object in function arg",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+f({"msg": msg}) := msg if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+}
+`,
+			want: `package example
+
+f({"msg": msg}) := msg if {
+	input.a[msg]
+}
+
+f({"msg": msg}) := msg if {
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "comment on chained brace line and inside body",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} { # on chain
+	# second case
+	input.b[msg]
+}
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if { # on chain
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "comment between expressions in chained body",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} {
+	input.b[msg]
+	# between expressions
+	msg != ""
+}
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if {
+	input.b[msg]
+
+	# between expressions
+	msg != ""
+}
+`,
+		},
+		{
+			note:          "inline comment on expression in chained body",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} {
+	input.b[msg] # inline in body
+}
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if {
+	input.b[msg] # inline in body
+}
+`,
+		},
+		{
+			note:          "multiline object in head with comment in chained body",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {
+	"a": msg,
+	"b": 1,
+} if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+}
+`,
+			want: `package example
+
+violation contains {
+	"a": msg,
+	"b": 1,
+} if {
+	input.a[msg]
+}
+
+violation contains {"a": msg, "b": 1} if {
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "three chained bodies with comments",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+} {
+	# third case
+	input.c[msg]
+}
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	input.b[msg]
+}
+
+violation contains {"msg": msg} if {
+	# third case
+	input.c[msg]
+}
+`,
+		},
+		{
+			note:          "inline chained body with trailing comment",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} { input.b[msg] } # inline
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if input.b[msg] # inline
+`,
+		},
+		{
+			note:          "template string in head with comment on chained brace line",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+p := $"{x}" if {
+	x := input.a
+} { # on chain
+	x := input.b
+}
+`,
+			want: `package example
+
+p := $"{x}" if {
+	x := input.a
+}
+
+p := $"{x}" if { # on chain
+	x := input.b
+}
+`,
+		},
+		{
+			note:          "multiline template string in head with comment on chained brace line",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src:           "package example\n\np := $`hello\n{x}` if {\n\tx := input.a\n} { # on chain\n\tx := input.b\n}\n",
+			want:          "package example\n\np := $`hello\n{x}` if {\n\tx := input.a\n}\n\np := $`hello\n{x}` if { # on chain\n\tx := input.b\n}\n",
+		},
+		{
+			note:          "multiline chained body with closing brace on expression line",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg] }
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	input.b[msg]
+}
+`,
+		},
+		{
+			note:          "multiline chained body with comment on brace line and closing brace on expression line",
+			parseVersion:  ast.RegoV1,
+			formatVersion: ast.RegoV1,
+			src: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} { # on chain
+	input.b[msg] } # after
+`,
+			want: `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if { # on chain
+	input.b[msg] # after
+}
+`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.note, func(t *testing.T) {
+			popts := ast.ParserOptions{RegoVersion: tc.parseVersion}
+			opts := Opts{
+				RegoVersion:   tc.formatVersion,
+				ParserOptions: &popts,
+			}
+
+			formatted, err := SourceWithOpts("policy.rego", []byte(tc.src), opts)
+			if err != nil {
+				t.Fatalf("format failed: %v", err)
+			}
+			if string(formatted) != tc.want {
+				t.Fatalf("unexpected formatted output:\nwant:\n%s\ngot:\n%s", tc.want, formatted)
+			}
+
+			reparsed, err := ast.ParseModuleWithOpts("formatted.rego", string(formatted), ast.ParserOptions{RegoVersion: tc.formatVersion})
+			if err != nil {
+				t.Fatalf("formatted policy does not parse: %v\n%s", err, formatted)
+			}
+			if tc.parseVersion == tc.formatVersion {
+				original := ast.MustParseModuleWithOpts(tc.src, popts)
+				if !original.Equal(reparsed) {
+					t.Fatalf("formatting changed the AST:\noriginal:\n%v\nreparsed:\n%v", original, reparsed)
+				}
+			}
+
+			reformatOpts := Opts{RegoVersion: tc.formatVersion}
+			if tc.formatVersion == ast.RegoV0 {
+				reformatOpts.ParserOptions = &ast.ParserOptions{RegoVersion: ast.RegoV0}
+			}
+			again, err := SourceWithOpts("policy.rego", formatted, reformatOpts)
+			if err != nil {
+				t.Fatalf("re-format failed: %v", err)
+			}
+			if !bytes.Equal(formatted, again) {
+				t.Fatalf("formatting is not idempotent:\nfirst:\n%s\nsecond:\n%s", formatted, again)
+			}
+		})
+	}
+}
