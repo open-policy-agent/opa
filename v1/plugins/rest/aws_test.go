@@ -10,6 +10,7 @@ import (
 	"crypto/rand"
 	"crypto/sha1"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -2128,4 +2129,100 @@ sso_region = us-east-1
 			}
 		})
 	}
+}
+
+func TestSSOCredentialsRefreshQueryEscapingAndStatus(t *testing.T) {
+	t.Run("query escaping preserves reserved role_name characters", func(t *testing.T) {
+		var gotAccountID, gotRoleName, gotRawQuery string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			gotRawQuery = r.URL.RawQuery
+			gotAccountID = r.URL.Query().Get("account_id")
+			gotRoleName = r.URL.Query().Get("role_name")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"roleCredentials":{"accessKeyId":"AKIA","secretAccessKey":"SECRET","sessionToken":"TOK","expiration":1900000000}}`))
+		}))
+		defer srv.Close()
+
+		cs := &awsSSOCredentialsService{
+			portalEndpoint: srv.URL + "/federation/credentials",
+			httpClient:     srv.Client(),
+			session: &ssoSessionDetails{
+				AccountID:   "123456789012",
+				Region:      "us-east-1",
+				RoleName:    "Admin+Ops=Prod",
+				AccessToken: "tok-123",
+			},
+		}
+		if err := cs.refreshCredentials(t.Context()); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(gotRawQuery, "Admin%2BOps%3DProd") {
+			t.Errorf("expected encoded role_name in RawQuery, got %q", gotRawQuery)
+		}
+		if gotAccountID != "123456789012" || gotRoleName != "Admin+Ops=Prod" {
+			t.Errorf("unexpected query params: account_id=%q role_name=%q", gotAccountID, gotRoleName)
+		}
+		if cs.creds.AccessKey != "AKIA" || cs.creds.SecretKey != "SECRET" || cs.creds.SessionToken != "TOK" {
+			t.Errorf("unexpected creds: %+v", cs.creds)
+		}
+	})
+
+	t.Run("non-200 status preserves existing token and creds", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			_, _ = w.Write([]byte(`{"message":"token expired"}`))
+		}))
+		defer srv.Close()
+
+		cs := &awsSSOCredentialsService{
+			oidcEndpoint:   srv.URL + "/token",
+			portalEndpoint: srv.URL + "/federation/credentials",
+			httpClient:     srv.Client(),
+			creds:          aws.Credentials{AccessKey: "KEEP-KEY"},
+			session: &ssoSessionDetails{
+				AccountID:    "123456789012",
+				Region:       "us-east-1",
+				RoleName:     "Admin",
+				AccessToken:  "KEEP-TOKEN",
+				RefreshToken: "refresh-1",
+			},
+		}
+		if err := cs.tryRefreshToken(t.Context()); err == nil || !strings.Contains(err.Error(), "401") {
+			t.Fatalf("expected 401 error from tryRefreshToken, got %v", err)
+		}
+		if cs.session.AccessToken != "KEEP-TOKEN" {
+			t.Errorf("expected AccessToken preserved, got %q", cs.session.AccessToken)
+		}
+		if err := cs.refreshCredentials(t.Context()); err == nil || !strings.Contains(err.Error(), "401") {
+			t.Fatalf("expected 401 error from refreshCredentials, got %v", err)
+		}
+		if cs.creds.AccessKey != "KEEP-KEY" {
+			t.Errorf("expected AccessKey preserved, got %q", cs.creds.AccessKey)
+		}
+	})
+
+	t.Run("cancelled context aborts refresh requests", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		defer srv.Close()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		cs := &awsSSOCredentialsService{
+			oidcEndpoint:   srv.URL + "/token",
+			portalEndpoint: srv.URL + "/federation/credentials",
+			httpClient:     srv.Client(),
+			session: &ssoSessionDetails{
+				Region:       "us-east-1",
+				RefreshToken: "refresh-1",
+			},
+		}
+		if err := cs.tryRefreshToken(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("expected context.Canceled from tryRefreshToken, got %v", err)
+		}
+		if err := cs.refreshCredentials(ctx); !errors.Is(err, context.Canceled) {
+			t.Errorf("expected context.Canceled from refreshCredentials, got %v", err)
+		}
+	})
 }
