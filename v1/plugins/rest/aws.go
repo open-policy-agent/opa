@@ -14,6 +14,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -123,6 +124,9 @@ type awsSSOCredentialsService struct {
 	creds                aws.Credentials
 	credentialsExpiresAt time.Time
 	session              *ssoSessionDetails
+	oidcEndpoint         string
+	portalEndpoint       string
+	httpClient           *http.Client
 }
 
 func (cs *awsSSOCredentialsService) configPath() (string, error) {
@@ -244,7 +248,14 @@ func (cs *awsSSOCredentialsService) loadSession() error {
 	return nil
 }
 
-func (cs *awsSSOCredentialsService) tryRefreshToken() error {
+func (cs *awsSSOCredentialsService) client() *http.Client {
+	if cs.httpClient != nil {
+		return cs.httpClient
+	}
+	return &http.Client{Timeout: 30 * time.Second}
+}
+
+func (cs *awsSSOCredentialsService) tryRefreshToken(ctx context.Context) error {
 	// Check if refresh token is empty
 	if cs.session.RefreshToken == "" {
 		return errors.New("refresh token is empty")
@@ -274,19 +285,26 @@ func (cs *awsSSOCredentialsService) tryRefreshToken() error {
 		return fmt.Errorf("failed to marshal refresh token request: %v", err)
 	}
 
-	endpoint := fmt.Sprintf("https://oidc.%s.amazonaws.com/token", cs.session.Region)
-	r, err := http.NewRequest("POST", endpoint, bytes.NewReader(body))
+	endpoint := cs.oidcEndpoint
+	if endpoint == "" {
+		endpoint = fmt.Sprintf("https://oidc.%s.amazonaws.com/token", cs.session.Region)
+	}
+	r, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("failed to create new request: %v", err)
 	}
 
 	r.Header.Add("Content-Type", "application/json")
-	c := &http.Client{}
-	resp, err := c.Do(r)
+	resp, err := cs.client().Do(r)
 	if err != nil {
-		return fmt.Errorf("failed to do request: %v", err)
+		return fmt.Errorf("failed to do request: %w", err)
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("unexpected status %s: %s", resp.Status, strings.TrimSpace(string(errBody)))
+	}
 
 	type refreshTokenResponse struct {
 		AccessToken  string `json:"accessToken"`
@@ -307,10 +325,21 @@ func (cs *awsSSOCredentialsService) tryRefreshToken() error {
 	return nil
 }
 
-func (cs *awsSSOCredentialsService) refreshCredentials() error {
-	url := fmt.Sprintf("https://portal.sso.%s.amazonaws.com/federation/credentials?account_id=%s&role_name=%s", cs.session.Region, cs.session.AccountID, cs.session.RoleName)
+func (cs *awsSSOCredentialsService) refreshCredentials(ctx context.Context) error {
+	base := cs.portalEndpoint
+	if base == "" {
+		base = fmt.Sprintf("https://portal.sso.%s.amazonaws.com/federation/credentials", cs.session.Region)
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return err
+	}
+	q := u.Query()
+	q.Set("account_id", cs.session.AccountID)
+	q.Set("role_name", cs.session.RoleName)
+	u.RawQuery = q.Encode()
 
-	req, err := http.NewRequest("GET", url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return err
 	}
@@ -318,12 +347,16 @@ func (cs *awsSSOCredentialsService) refreshCredentials() error {
 	req.Header.Set("Authorization", "Bearer "+cs.session.AccessToken)
 	req.Header.Set("Content-Type", "application/json")
 
-	client := &http.Client{}
-	resp, err := client.Do(req)
+	resp, err := cs.client().Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("unexpected status %s: %s", resp.Status, strings.TrimSpace(string(errBody)))
+	}
 
 	type roleCredentials struct {
 		AccessKeyId     string `json:"accessKeyId"`
@@ -382,7 +415,7 @@ func (cs *awsSSOCredentialsService) init() error {
 	return nil
 }
 
-func (cs *awsSSOCredentialsService) credentials(context.Context) (aws.Credentials, error) {
+func (cs *awsSSOCredentialsService) credentials(ctx context.Context) (aws.Credentials, error) {
 	if cs.session == nil {
 		if err := cs.init(); err != nil {
 			return aws.Credentials{}, err
@@ -398,12 +431,12 @@ func (cs *awsSSOCredentialsService) credentials(context.Context) (aws.Credential
 				return aws.Credentials{}, errors.New("cannot refresh token, registration expired")
 			}
 
-			if err := cs.tryRefreshToken(); err != nil {
+			if err := cs.tryRefreshToken(ctx); err != nil {
 				return aws.Credentials{}, fmt.Errorf("failed to refresh token: %w", err)
 			}
 		}
 
-		if err := cs.refreshCredentials(); err != nil {
+		if err := cs.refreshCredentials(ctx); err != nil {
 			return aws.Credentials{}, fmt.Errorf("failed to refresh credentials: %w", err)
 		}
 	}
