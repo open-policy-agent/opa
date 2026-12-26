@@ -2072,12 +2072,29 @@ sso_region = us-east-1
 				tc.setupTest()
 			}
 
+			// Mock AWS SSO OIDC and portal endpoints so tests do not hit live AWS.
+			ssoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Path {
+				case "/token":
+					_, _ = w.Write([]byte(`{"accessToken":"refreshed-access-token","expiresIn":3600,"refreshToken":"refreshed-refresh-token"}`))
+				case "/federation/credentials":
+					_, _ = w.Write([]byte(`{"roleCredentials":{"accessKeyId":"test-access-key","secretAccessKey":"test-secret-key","sessionToken":"test-session-token","expiration":1900000000}}`))
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer ssoSrv.Close()
+
 			// Create service with test configuration
 			service := &awsSSOCredentialsService{
-				Path:         tc.configPath,
-				SSOCachePath: filepath.Dir(tc.cacheFile),
-				Profile:      tc.profile,
-				logger:       logging.NewNoOpLogger(),
+				Path:           tc.configPath,
+				SSOCachePath:   filepath.Dir(tc.cacheFile),
+				Profile:        tc.profile,
+				logger:         logging.NewNoOpLogger(),
+				oidcEndpoint:   ssoSrv.URL + "/token",
+				portalEndpoint: ssoSrv.URL + "/federation/credentials",
+				httpClient:     ssoSrv.Client(),
 			}
 
 			// Modify session details if needed
