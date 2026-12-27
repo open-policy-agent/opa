@@ -1250,6 +1250,9 @@ func loadCompilerFromStore(ctx context.Context, store storage.Store, txn storage
 	for _, set := range lazy {
 		compiler = compiler.WithLazyRuleSet(set)
 	}
+	if popts.Capabilities != nil {
+		compiler = compiler.WithCapabilities(popts.Capabilities)
+	}
 
 	if popts.RegoVersion != ast.RegoUndefined {
 		compiler = compiler.WithDefaultRegoVersion(popts.RegoVersion)

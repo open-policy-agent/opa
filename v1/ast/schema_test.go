@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/open-policy-agent/opa/v1/types"
 	"github.com/open-policy-agent/opa/v1/util"
+	"github.com/open-policy-agent/opa/v1/util/test"
 )
 
 func testParseSchema(t *testing.T, schema string, expectedType types.Type, expectedError error) {
@@ -457,6 +459,20 @@ func TestParseSchemaBasics(t *testing.T) {
 		t.Run(tc.note, func(t *testing.T) {
 			testParseSchema(t, tc.schema, tc.exp, nil)
 		})
+	}
+}
+
+func TestCompileSchemaAllowsFileReferences(t *testing.T) {
+	root := test.TempDirOf(t, "schema.json", `{"type": "string"}`)
+	filename := filepath.Join(root, "schema.json")
+	raw := fmt.Sprintf(`{"$ref": %q}`, "file://"+filepath.ToSlash(filename))
+
+	var sch any
+	if err := util.Unmarshal([]byte(raw), &sch); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := compileSchema(sch, nil); err != nil {
+		t.Fatalf("expected compile-time schema loading to permit file references, got %v", err)
 	}
 }
 

@@ -1252,6 +1252,13 @@
       },
       {
         "default": "",
+        "description": "set capabilities version or capabilities.json file path",
+        "name": "--capabilities",
+        "shorthand": "",
+        "type": "string"
+      },
+      {
+        "default": "",
         "description": "opt-in to OPA features and behaviors of the given OPA version, one of: v0, v1, v2 (v2 enables behaviors that will be the default in OPA v2.0)",
         "name": "--compatible",
         "shorthand": "",
@@ -1450,6 +1457,13 @@
         "name": "--bundle",
         "shorthand": "-b",
         "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "set capabilities version or capabilities.json file path",
+        "name": "--capabilities",
+        "shorthand": "",
+        "type": "string"
       },
       {
         "default": "",
@@ -1770,6 +1784,13 @@
         "name": "--bundle",
         "shorthand": "-b",
         "type": "bool"
+      },
+      {
+        "default": "",
+        "description": "set capabilities version or capabilities.json file path",
+        "name": "--capabilities",
+        "shorthand": "",
+        "type": "string"
       },
       {
         "default": "",
