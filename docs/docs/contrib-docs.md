@@ -140,8 +140,35 @@ channel on the [OPA Slack](https://slack.openpolicyagent.org/) to ask for help.
 ## OPA Ecosystem Additions
 
 The [OPA Ecosystem](/ecosystem/) is a showcase of projects that are built with
-or integrated with OPA. If you have a project that you would like to showcase,
-please open a PR with two files:
+or integrated with OPA. A project can be open source or commercial. It must be
+built using OPA. Where possible, the parts that are based on OPA must be clear
+to the user.
+
+### Requirements
+
+Your project must meet all of these rules when you open the PR.
+
+- **Active development.** The project has had steady development or
+  maintenance for the last 90 days. This means regular work over the whole
+  period, such as commits, merged PRs, releases, and replies to issues. A few
+  commits in one burst do not count. Both human and AI-assisted work is fine.
+  A project that was created recently, or that has gone quiet, does not
+  qualify.
+- **An OPA docs page.** The project has a page in its own docs that explains
+  how it works with OPA. Link to it from the entry.
+- **Regal for Rego.** All Rego code in the project repository and on its
+  website is checked with [Regal](https://github.com/open-policy-agent/regal).
+- **The latest OPA release.** The project uses the latest OPA release. If it
+  cannot, explain why in the PR. For example, the latest release may have just
+  shipped. A maintainer decides if the reason is valid.
+
+These rules apply to new entries when they are added. Existing entries are not
+re-checked against them. PRs that do not meet these rules will be closed. You
+can open a new PR when the project qualifies.
+
+### How to submit
+
+If your project meets the requirements, please open a PR with two files:
 
 - A markdown file in [docs/src/data/ecosystem/entries](https://github.com/open-policy-agent/opa/tree/main/docs/src/data/ecosystem/entries)
 - An icon file in [docs/static/img/ecosystem-entry-logos](https://github.com/open-policy-agent/opa/tree/main/docs/static/img/ecosystem-entry-logos)

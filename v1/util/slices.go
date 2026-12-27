@@ -7,7 +7,7 @@ package util
 import "slices"
 
 // Map applies f to each element of s and returns a new slice containing the results.
-func Map[T any, U any](s []T, f func(T) U) []U {
+func Map[T, U any](s []T, f func(T) U) []U {
 	if s == nil {
 		return nil
 	}
@@ -19,7 +19,7 @@ func Map[T any, U any](s []T, f func(T) U) []U {
 }
 
 // MapAppend applies f to each element of src and appends the results to dst, returning the resulting slice.
-func MapAppend[T any, U any](dst []U, src []T, f func(T) U) []U {
+func MapAppend[T, U any](dst []U, src []T, f func(T) U) []U {
 	if len(src) > 0 {
 		dst = slices.Grow(dst, len(src))
 		for _, v := range src {
@@ -42,7 +42,7 @@ func Every[T any, S ~[]T](a S, pred func(T) bool) bool {
 
 // TryMap returns a new slice of type U by applying the function f to each element of the input slice s.
 // If f returns an error for any element, the function aborts and returns the error.
-func TryMap[T any, U any](s []T, f func(T) (U, error)) (r []U, err error) {
+func TryMap[T, U any](s []T, f func(T) (U, error)) (r []U, err error) {
 	if s == nil {
 		return nil, nil
 	}

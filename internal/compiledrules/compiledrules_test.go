@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"reflect"
 	"slices"
@@ -114,7 +115,7 @@ func TestRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for a, b := r, dec; a != nil || b != nil; a, b = a.Else, b.Else {
+			for a, b := numberLocals(r), numberLocals(dec); a != nil || b != nil; a, b = a.Else, b.Else {
 				if a == nil || b == nil || !a.Equal(b) || a.Default != b.Default || !sameAnnotations(a, b) {
 					t.Fatalf("rule set %v, rule %d: expected\n%v\ngot\n%v", want.Path, j, r, dec)
 				}
@@ -124,7 +125,7 @@ func TestRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for a, b := withoutAnnotations(r), bare; a != nil || b != nil; a, b = withoutAnnotations(a.Else), b.Else {
+			for a, b := withoutAnnotations(numberLocals(r)), numberLocals(bare); a != nil || b != nil; a, b = withoutAnnotations(a.Else), b.Else {
 				if a == nil || b == nil || !a.Equal(b) || b.Location != nil || b.Annotations != nil {
 					t.Fatalf("rule set %v, rule %d: expected to index\n%v\ngot\n%v", want.Path, j, r, bare)
 				}
@@ -249,6 +250,157 @@ func TestKey(t *testing.T) {
 
 func refEqual(a, b ast.Ref) bool { return a.Equal(b) }
 
+// numberLocals returns a copy of r with its generated locals numbered in the
+// order a walk of r meets them, for comparing rules modulo that numbering.
+func numberLocals(r *ast.Rule) *ast.Rule {
+	names := map[ast.Var]ast.Var{}
+	x, err := ast.TransformVars(r.Copy(), func(v ast.Var) (ast.Value, error) {
+		if !isGeneratedLocal(v) {
+			return v, nil
+		}
+		n, ok := names[v]
+		if !ok {
+			n = ast.Var(fmt.Sprintf("%s%d__", ast.LocalVarPrefix, len(names)))
+			names[v] = n
+		}
+		return n, nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return x.(*ast.Rule)
+}
+
+func TestSharedPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		prev, s string
+		want    int
+	}{
+		{"", "example.com/rules/a1", 0},
+		{"example.com/rules/a1", "example.com/rules/b2", len("example.com/rules/")},
+		{"example.com/rules/ab1", "example.com/rules/ab2", len("example.com/rules/")},
+		{"x/a1", "x/b2", 0}, // too short
+		{"example.com/rules/", "example.com/rules/", 0},
+		{"examplecomrulesa1", "examplecomrulesb2", 0}, // no separator
+	} {
+		if got := sharedPrefix(tc.prev, tc.s); got != tc.want {
+			t.Errorf("sharedPrefix(%q, %q): expected %d, got %d", tc.prev, tc.s, tc.want, got)
+		}
+	}
+}
+
+// Strings only one rule uses go into the rule, prefixes they share into the
+// string table.
+func TestStringsUsedOnce(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("package p\n")
+	for i := range 10 {
+		fmt.Fprintf(&src, "\n# METADATA\n# labels:\n#   id: \"example.com/policies/p/rules/%016x\"\n"+
+			"allow if {\n\tinput.user == \"user-%d\"\n\tinput.action == \"read\"\n}\n", i*7919, i)
+	}
+	c, err := ast.CompileModulesWithOpt(map[string]string{"p.rego": src.String()}, ast.CompileOpts{
+		ParserOptions: ast.ParserOptions{ProcessAnnotation: true},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := ast.MustParseRef("data.p.allow")
+	s, err := c.Summarize(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := c.RuleTree.Find(path).Values
+	var buf bytes.Buffer
+	if err := Write(&buf, Key{Version: "1.0.0"}, []Set{{Summary: s, Rules: rules}}, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	d := &decoder{b: buf.Bytes()}
+	if _, err := d.key(); err != nil {
+		t.Fatal(err)
+	}
+	var table []string
+	for range d.count() {
+		table = append(table, d.bytesString())
+	}
+	for _, str := range table {
+		if strings.HasPrefix(str, "user-") || strings.Contains(str, "/rules/0") {
+			t.Errorf("expected strings used once out of the table, got %q in %q", str, table)
+		}
+	}
+	if !slices.Contains(table, "example.com/policies/p/rules/") || !slices.Contains(table, "read") {
+		t.Errorf("expected the shared prefix and the string all rules use in the table, got %q", table)
+	}
+
+	_, sets, err := Read(buf.Bytes(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range rules {
+		dec, err := sets[0].Rules.Rule(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !numberLocals(r).Equal(numberLocals(dec)) || !sameAnnotations(r, dec) {
+			t.Fatalf("rule %d: expected\n%v\ngot\n%v", i, r, dec)
+		}
+	}
+}
+
+func TestLocalsNumberedPerRule(t *testing.T) {
+	var src strings.Builder
+	src.WriteString("package p\n")
+	for i := range 10 {
+		fmt.Fprintf(&src, "\nallow if {\n\tstartswith(input.a, \"%d\")\n\tsome x in input.xs\n\tx == input.b\n}\n", i)
+	}
+	// A var named like the locals of compiled rules stays apart from them.
+	src.WriteString("\nallow if {\n\t__localc0__ = input.c\n\tstartswith(input.a, __localc0__)\n}\n")
+	c, err := ast.CompileModulesWithOpt(map[string]string{"p.rego": src.String()}, ast.CompileOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := ast.MustParseRef("data.p.allow")
+	s, err := c.Summarize(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rules := c.RuleTree.Find(path).Values
+	var buf bytes.Buffer
+	if err := Write(&buf, Key{Version: "1.0.0"}, []Set{{Summary: s, Rules: rules}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, sets, err := Read(buf.Bytes(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	locals := func(r *ast.Rule) []string {
+		seen := map[string]bool{}
+		ast.WalkVars(r, func(v ast.Var) bool {
+			if isGeneratedLocal(v) {
+				seen[string(v)] = true
+			}
+			return false
+		})
+		return slices.Sorted(maps.Keys(seen))
+	}
+	for i, r := range rules {
+		dec, err := sets[0].Rules.Rule(i)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []string
+		for j := range locals(r) {
+			want = append(want, fmt.Sprintf("%s%d__", compiledLocalPrefix, j))
+		}
+		if got := locals(dec); len(want) < 2 || !slices.Equal(got, want) || !numberLocals(r).Equal(numberLocals(dec)) {
+			t.Errorf("rule %d: expected locals %v, got %v in\n%v\ncompiled as\n%v", i, want, got, dec, r)
+		}
+	}
+	if slices.Equal(locals(rules[0]), locals(rules[9])) {
+		t.Fatalf("expected the compiler to number locals across rules, got %v and %v", rules[0], rules[9])
+	}
+}
+
 // withoutAnnotations returns a copy of r without its annotations, nil for nil.
 func withoutAnnotations(r *ast.Rule) *ast.Rule {
 	if r == nil {
@@ -270,13 +422,15 @@ func sameAnnotations(a, b *ast.Rule) bool {
 // BenchmarkDecodeRule decodes one of 1000 generated rules of four conditions
 // each, with and without locations, and for comparison from JSON.
 func BenchmarkDecodeRule(b *testing.B) {
-	var src, labeled strings.Builder
+	var src, labeled, pathLabeled strings.Builder
 	src.WriteString("package authz\n\n")
 	labeled.WriteString("package authz\n\n")
+	pathLabeled.WriteString("package authz\n\n")
 	for i := range 1000 {
 		rule := fmt.Sprintf("allow if { input.account == \"account-%d\"; input.action == \"objects:get\"; startswith(input.resource, \"store:%d:\"); input.role == \"role-%d\" }\n", i, i%10, i)
 		src.WriteString(rule)
 		fmt.Fprintf(&labeled, "# METADATA\n# labels:\n#   id: \"rule-%d\"\n#   version: \"1\"\n%s", i, rule)
+		fmt.Fprintf(&pathLabeled, "# METADATA\n# labels:\n#   id: \"example.com/applications/authz/policies/allow/rules/%016x\"\n#   version: \"1\"\n%s", i*7919, rule)
 	}
 	compiled := func(src string, dropLocations bool) []*ast.Rule {
 		c := ast.MustCompileModulesWithOpts(map[string]string{"authz.rego": src}, ast.CompileOpts{
@@ -311,6 +465,7 @@ func BenchmarkDecodeRule(b *testing.B) {
 	b.Run("encoded", func(b *testing.B) { encoded(b, src.String(), compiled(src.String(), true)) })
 	b.Run("encoded+locations", func(b *testing.B) { encoded(b, src.String(), compiled(src.String(), false)) })
 	b.Run("encoded+labels", func(b *testing.B) { encoded(b, labeled.String(), compiled(labeled.String(), true)) })
+	b.Run("encoded+path-labels", func(b *testing.B) { encoded(b, pathLabeled.String(), compiled(pathLabeled.String(), true)) })
 
 	b.Run("json", func(b *testing.B) {
 		rules := compiled(src.String(), true)

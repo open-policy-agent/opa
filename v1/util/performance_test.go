@@ -21,7 +21,7 @@ func (r *resettableStruct) Reset() {
 }
 
 func TestResettablePool(t *testing.T) {
-	pool := NewResettablePool[resettableStruct, *resettableStruct]()
+	pool := NewResettablePool[resettableStruct]()
 
 	x := pool.Get()
 	v := 42

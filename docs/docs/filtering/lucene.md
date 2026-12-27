@@ -98,7 +98,6 @@ Solr matches values according to the field's type in its schema, which OPA does 
 - **Use unanalyzed fields**, like `string`, numeric or date fields. On an analyzed text field, `name:"apple"` also matches `"Big Apple"`.
 - **Use values of the field's type.** In Rego, `1 == "1"` is false; in Solr, `price:1` on a `string` field matches `"1"`, and `active:true` matches `"true"`.
 - **Ranges** follow the field's type: numeric for numbers, lexicographic for strings and dates. Rego orders a number and a string by type.
-- **Missing fields.** A `not` holds for a document without the field, as in Rego with the improved `not` (`import future.keywords.not`, or `rego.v2`), which the Compile API does not accept yet. With the default semantics, Rego fails some of these, like `not input.doc.level < 2`.
 - **Objects** have no Lucene counterpart; flatten them into fields.
 
 ## Single-valued and multi-valued fields
@@ -158,7 +157,7 @@ A `multiValued` field, or one of a `multiValued` type, becomes an array, and a n
 
 - "All values are" and "the values are exactly" exclude the ranges around the given values, so they need values that are all strings, or all numbers, on a field that orders them as Rego does.
 - `{t | some t in input.doc.tags} == {"a", "b"}` also holds for `["b", "a", "a"]`. `input.doc.tags == {"a", "b"}` never holds: an array is not a set.
-- Solr does not index an empty array, so to Solr, `"tags": []` is no `tags` at all. In Rego, `input.doc.tags == []`, `count(input.doc.tags) == 0` and `every` hold for the empty array, but not for a missing field; the filter selects both.
+- Solr does not index an empty array, so to Solr, `"tags": []` is no `tags` at all. The filter reads a multi-valued field without values as `[]`: it selects a document without `tags` wherever the policy holds for `"tags": []`, as for `input.doc.tags == []`, `every`, or `not "a" in input.doc.tags` without `rego.v2` or `future.keywords.not`. In Rego, these fail for a missing field. When the policy is also evaluated on a document Solr returned, set its missing multi-valued fields to `[]` first, so that both agree.
 
 These are rejected, as Lucene can't say them:
 

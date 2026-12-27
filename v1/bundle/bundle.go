@@ -28,6 +28,7 @@ import (
 
 	"github.com/open-policy-agent/opa/internal/compiledrules"
 	"github.com/open-policy-agent/opa/internal/file/archive"
+	"github.com/open-policy-agent/opa/internal/json/patch"
 	"github.com/open-policy-agent/opa/internal/merge"
 	"github.com/open-policy-agent/opa/v1/ast"
 	astJSON "github.com/open-policy-agent/opa/v1/ast/json"
@@ -444,9 +445,10 @@ func (m *Manifest) validateAndInjectDefaults(b *Bundle) error {
 	}
 
 	// Validate data patches in bundle.
-	for _, patch := range b.Patch.Data {
-		path := strings.Trim(patch.Path, "/")
-		if !RootPathsContain(roots, path) {
+	for _, op := range b.Patch.Data {
+		path := strings.Trim(op.Path, "/")
+		segments, ok := patch.ParsePatchPathEscaped("/" + path)
+		if !ok || !rootPathsContainSegments(roots, segments) {
 			return fmt.Errorf("manifest roots %v do not permit data patch at path '%s'", roots, path)
 		}
 	}

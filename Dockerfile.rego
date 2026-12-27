@@ -1,4 +1,3 @@
-# regal ignore:directory-package-mismatch
 package docker
 
 import rego.v1

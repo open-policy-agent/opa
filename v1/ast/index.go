@@ -145,15 +145,6 @@ func (i *baseDocEqIndex) ruleAt(id int32) (*Rule, error) {
 	return i.rules[id], nil
 }
 
-// headAt returns the head of the rule or else branch with the given id, without
-// reading a lazy index's rule.
-func (i *baseDocEqIndex) headAt(id int32) *Head {
-	if i.lazy != nil {
-		return i.lazy.heads[i.lazy.headOf[id]]
-	}
-	return i.rules[id].Head
-}
-
 // mayEarlyExit reports whether a caller could stop at the first of these rules
 // that holds. Build asks it of every rule, which is what gather can know before it
 // has candidates; Lookup asks resultMayEarlyExit of the candidates, which is finer.
@@ -509,7 +500,7 @@ func (i *baseDocEqIndex) AllRules(ValueResolver) (*IndexResult, error) {
 		return nil, err
 	}
 
-	result.EarlyExit = !tr.multiple
+	result.EarlyExit = resultMayEarlyExit(result)
 
 	return result, nil
 }
@@ -1483,28 +1474,28 @@ func globPatternToArray(pattern *Term, delim string) *Term {
 		return nil
 	}
 
-	parts := splitStringEscaped(string(s), delim)
+	// An escape either hides a segment boundary (`\.` joins two segments into
+	// one) or marks a literal the looked-up value carries as it is (`\*`) --
+	// neither lines up with the segments a value splits into, so the pattern is
+	// not used for indexing.
+	if strings.ContainsRune(string(s), '\\') {
+		return nil
+	}
+
+	parts := splitString(string(s), delim)
 	arr := make([]*Term, len(parts))
 
 	for i := range parts {
 		if parts[i] == "*" {
 			arr[i] = globwildcard
 		} else {
-			var escaped bool
 			for _, c := range parts[i] {
-				if c == '\\' {
-					escaped = !escaped
-					continue
+				switch c {
+				case '[', '?', '{', '*':
+					// TODO(tsandall): super glob and character pattern
+					// matching not supported yet.
+					return nil
 				}
-				if !escaped {
-					switch c {
-					case '[', '?', '{', '*':
-						// TODO(tsandall): super glob and character pattern
-						// matching not supported yet.
-						return nil
-					}
-				}
-				escaped = false
 			}
 			arr[i] = StringTerm(parts[i])
 		}
@@ -1513,27 +1504,21 @@ func globPatternToArray(pattern *Term, delim string) *Term {
 	return ArrayTerm(arr...)
 }
 
-// splits s on characters in delim except if delim characters have been escaped
-// with reverse solidus.
-func splitStringEscaped(s string, delim string) []string {
+// splitString splits s on any character in delim. The matched value is split
+// the way glob.match sees it: a backslash is an ordinary character, it
+// escapes nothing outside a pattern.
+func splitString(s string, delim string) []string {
 	var last, curr int
-	var escaped bool
 	var result []string
 
 	for ; curr < len(s); curr++ {
-		if s[curr] == '\\' || escaped {
-			escaped = !escaped
-			continue
-		}
 		if strings.ContainsRune(delim, rune(s[curr])) {
 			result = append(result, s[last:curr])
 			last = curr + 1
 		}
 	}
 
-	result = append(result, s[last:])
-
-	return result
+	return append(result, s[last:])
 }
 
 func stringSliceToArray(s []string) *Array {

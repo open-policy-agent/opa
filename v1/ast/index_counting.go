@@ -424,30 +424,9 @@ func (c *countingIndex) traverse(resolver ValueResolver, tr *trieTraversalResult
 	return nil
 }
 
-// countingAll sets every rule in tr, and decides early exit over the values of
-// complete documents; a value of another kind differing from theirs counts
-// against it too.
+// countingAll sets every rule in tr.
 func (i *baseDocEqIndex) countingAll(tr *trieTraversalResult) {
-	var value Value
 	for id := range int32(len(i.groups)) {
 		tr.set(id)
-		head := i.headAt(id)
-		if head.DocKind() != CompleteDoc || head.Value == nil {
-			continue
-		}
-		v := head.Value.Value
-		if !v.IsGround() || value != nil && !ValueEqual(value, v) {
-			tr.multiple = true
-		}
-		value = v
-	}
-	if value == nil || tr.multiple {
-		return
-	}
-	for id := range int32(len(i.groups)) {
-		if head := i.headAt(id); head.DocKind() != CompleteDoc && head.Value != nil && !ValueEqual(value, head.Value.Value) {
-			tr.multiple = true
-			return
-		}
 	}
 }

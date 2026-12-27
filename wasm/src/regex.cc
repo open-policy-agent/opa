@@ -46,7 +46,9 @@ static re2::RE2* compile(const char *pattern)
     re_cache::iterator i = c->find(pattern);
     if (i != c->end())
     {
-        return i->second;
+        re2::RE2 *re = i->second;
+        c->erase(i);
+        return re;
     }
 
     re2::RE2::Options options;

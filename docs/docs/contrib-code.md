@@ -128,7 +128,7 @@ Please review the [text of the DCO](https://developercertificate.org).
 **Note:** If using AI or machine learning tools to assist in the authoring
 of OPA patches, you must ensure the code you produce is compliant with the
 DCO requirements, and OPA's license. All commits in your patch _must_ be signed
-off by a human author.
+off by a human author. AI tools must not be listed as co-authors.
 
 The OPA maintainers reserve the right to request additional information about
 patches and reject PRs where code origin cannot be verified.
@@ -217,6 +217,18 @@ maintainers to help effectively, please follow these guidelines:
      to own and explain. Engaging an AI in discussions with human community
      members who took the time to review your code and provide you with personal
      feedback is considered disrespectful and will have your PR rejected.
+   - Reading your own work before you ask for review. You must be able to
+     explain every line you changed. You are responsible for it, not the tool.
+   - Not listing AI tools as authors or co-authors, for example with a
+     `Co-authored-by:` line in the commit message. Only humans can sign off a
+     commit.
+   - Only reporting bugs that you reproduced yourself, and saying who is
+     affected. Not every issue needs a fix.
+   - Matching the style of the existing code and docs.
+
+   If a contribution does not follow these guidelines, maintainers can close it
+   without review. If a person repeatedly does not follow them, maintainers can
+   ban that person from contributing.
 
 3. Don't be afraid to get it wrong! The team is friendly and will answer questions
    you might have about contributing to the project. You can always:

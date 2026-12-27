@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -38,18 +40,115 @@ func (Null) AppendText(buf []byte) ([]byte, error) {
 }
 
 func (str String) AppendText(buf []byte) ([]byte, error) {
-	return strconv.AppendQuote(buf, string(str)), nil
+	return appendQuotedString(buf, string(str)), nil
 }
 
 func (str String) appendNoQuote(buf []byte) []byte {
-	// Append using strconv.AppendQuote for proper escaping, but trim off
-	// the leading and trailing quotes afterwards.
-	oldLen := len(buf)
-	buf = strconv.AppendQuote(buf, string(str))
-	newLen := len(buf)
-	quoted := buf[oldLen:newLen]
+	return appendEscapedString(buf, string(str))
+}
 
-	return append(buf[:oldLen], quoted[1:len(quoted)-1]...)
+// appendQuotedString appends s to buf as a double-quoted Rego string literal.
+func appendQuotedString(buf []byte, s string) []byte {
+	buf = append(buf, '"')
+	buf = appendEscapedString(buf, s)
+	return append(buf, '"')
+}
+
+// asciiEscapedLen holds the length appendEscapedString writes for each ASCII
+// byte: 1 for a byte written as-is, 2 for \" \\ \b \f \n \r \t, and 6 for
+// other control characters, written as \u00XX.
+var asciiEscapedLen = func() (t [utf8.RuneSelf]uint8) {
+	for c := range t {
+		switch {
+		case c == '"', c == '\\', c == '\b', c == '\f', c == '\n', c == '\r', c == '\t':
+			t[c] = 2
+		case c < 0x20 || c == 0x7f:
+			t[c] = 6
+		default:
+			t[c] = 1
+		}
+	}
+	return t
+}()
+
+// needsEscaping reports whether appendEscapedString would write s differently
+// from its raw bytes.
+func needsEscaping(s string) bool {
+	for i := 0; i < len(s); {
+		if c := s[i]; c < utf8.RuneSelf {
+			if asciiEscapedLen[c] != 1 {
+				return true
+			}
+			i++
+			continue
+		}
+		r, width := utf8.DecodeRuneInString(s[i:])
+		if r == utf8.RuneError && width == 1 || !strconv.IsPrint(r) {
+			return true
+		}
+		i += width
+	}
+	return false
+}
+
+// appendEscapedString appends s to buf escaped for use inside a double-quoted
+// Rego string, without the surrounding quotes. The output matches
+// strconv.Quote, except that escapes Rego (like JSON) does not accept, such
+// as \a, \v, \x7f and \UNNNNNNNN, are written as \uNNNN escapes instead.
+//
+// Bytes that are not valid UTF-8 can't be represented in a Rego string. They
+// are written as \xNN, like strconv.Quote does, rather than replaced with
+// U+FFFD, so the output never parses to a different value. Callers that need
+// valid Rego, like the formatter, must reject such strings themselves.
+func appendEscapedString(buf []byte, s string) []byte {
+	const hex = "0123456789abcdef"
+	appendU := func(buf []byte, r rune) []byte {
+		return append(buf, '\\', 'u', hex[r>>12&0xf], hex[r>>8&0xf], hex[r>>4&0xf], hex[r&0xf])
+	}
+
+	for i := 0; i < len(s); {
+		// Copy a run of plain ASCII, which needs no escaping, in one go.
+		start := i
+		for i < len(s) && s[i] < utf8.RuneSelf && asciiEscapedLen[s[i]] == 1 {
+			i++
+		}
+		buf = append(buf, s[start:i]...)
+		if i == len(s) {
+			break
+		}
+
+		r, width := rune(s[i]), 1
+		if r >= utf8.RuneSelf {
+			r, width = utf8.DecodeRuneInString(s[i:])
+		}
+		i += width
+
+		switch {
+		case width == 1 && r == utf8.RuneError:
+			buf = append(buf, '\\', 'x', hex[s[i-1]>>4], hex[s[i-1]&0xf])
+		case r == '"' || r == '\\':
+			buf = append(buf, '\\', byte(r))
+		case strconv.IsPrint(r):
+			buf = utf8.AppendRune(buf, r)
+		case r == '\b':
+			buf = append(buf, '\\', 'b')
+		case r == '\f':
+			buf = append(buf, '\\', 'f')
+		case r == '\n':
+			buf = append(buf, '\\', 'n')
+		case r == '\r':
+			buf = append(buf, '\\', 'r')
+		case r == '\t':
+			buf = append(buf, '\\', 't')
+		case r < 0x10000:
+			buf = appendU(buf, r)
+		default:
+			r1, r2 := utf16.EncodeRune(r)
+			buf = appendU(appendU(buf, r1), r2)
+		}
+	}
+
+	return buf
 }
 
 func (num Number) AppendText(buf []byte) ([]byte, error) {
@@ -142,9 +241,8 @@ func (ts *TemplateString) AppendText(buf []byte) ([]byte, error) {
 			buf = append(buf, '}')
 		case *Term:
 			if str, ok := x.Value.(String); ok {
-				// TODO(anders): this is a bit of a mess, but as explained by the comment on
-				// [EscapeTemplateStringStringPart], required as long as we rely on strconv for escaping, which adds
-				// quotes around the string that we don't want here, and trying to "unappend" them is not nice at all..
+				// TODO(anders): escaping left curly braces is still a separate pass, as explained by the
+				// comment on [EscapeTemplateStringStringPart].
 				s := string(str)
 				lc := strings.Count(s, "{")
 				sl := str.StringLength() + lc - 2 // no surrounding quotes
@@ -204,8 +302,8 @@ func (ref Ref) AppendText(buf []byte) ([]byte, error) {
 				buf = append(append(buf, '.'), str...)
 			} else {
 				buf = append(buf, '[')
-				// Determine whether we need the full JSON-escaped form
-				if strings.ContainsFunc(str, isControlOrBackslash) {
+				// Determine whether we need the full escaped form
+				if needsEscaping(str) {
 					if buf, err = v.AppendText(buf); err != nil {
 						return nil, err
 					}

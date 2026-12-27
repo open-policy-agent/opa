@@ -222,17 +222,22 @@ A prefix or suffix statement is indexed the way `glob.match` is, and shares its 
 
 For `value in collection` statements to be indexed, the value must be a scalar (or a variable previously assigned a scalar), and the collection must be either a non-nested reference without variables, or a literal set, array, or object.
 
+The value can also be an element of a collection, as in `input.roles[_] in {"admin", "user"}`. The index then selects the rules where `input.roles` holds one of the literal's members, which must all be scalars.
+
 Both directions of membership are supported:
 
-| Expression                                | Indexed | Notes                                   |
-| ----------------------------------------- | ------- | --------------------------------------- |
-| `input.role in {"admin", "user"}`         | yes     |                                         |
-| `"admin" in input.roles`                  | yes     |                                         |
-| `input.roles[_] == "admin"`               | yes     | treated as `"admin" in input.roles`     |
-| `some r in input.roles; r == "admin"`     | yes     | treated as `"admin" in input.roles`     |
-| `x := input.role; x in {"admin", "user"}` | yes     | variable resolved to ref via assignment |
-| `some k, v in input.obj; v == "admin"`    | yes     | the values, as `"admin" in input.obj`   |
-| `{"nested": "obj"} in input.items`        | no      | non-scalar membership value             |
+| Expression                                      | Indexed | Notes                                   |
+| ----------------------------------------------- | ------- | --------------------------------------- |
+| `input.role in {"admin", "user"}`               | yes     |                                         |
+| `"admin" in input.roles`                        | yes     |                                         |
+| `input.roles[_] == "admin"`                     | yes     | treated as `"admin" in input.roles`     |
+| `some r in input.roles; r == "admin"`           | yes     | treated as `"admin" in input.roles`     |
+| `input.roles[_] in {"admin", "user"}`           | yes     | `input.roles` holds one of them         |
+| `some r in input.roles; r in {"admin", "user"}` | yes     | `input.roles` holds one of them         |
+| `x := input.role; x in {"admin", "user"}`       | yes     | variable resolved to ref via assignment |
+| `some k, v in input.obj; v == "admin"`          | yes     | the values, as `"admin" in input.obj`   |
+| `{"nested": "obj"} in input.items`              | no      | non-scalar membership value             |
+| `input.roles[_] in {"admin", ["user"]}`         | no      | non-scalar member in the literal        |
 
 A lookup for `"admin" in input.roles` walks `input.roles`, so its cost grows with the collection. For large collections, prefer an object and `input.roles["admin"]`; see [Use objects over arrays](#use-objects-over-arrays).
 

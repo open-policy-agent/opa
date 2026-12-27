@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/open-policy-agent/opa/v1/ast"
+	"github.com/open-policy-agent/opa/v1/metrics"
 	"github.com/open-policy-agent/opa/v1/topdown/cache"
 )
 
@@ -30,8 +31,7 @@ func TestGlobBuiltinCache(t *testing.T) {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
-	// the glob id will have a trailing '-' rune.
-	if _, ok := globCache[glob1+"-"]; !ok {
+	if _, ok := globCache[globCacheKey{pattern: glob1}]; !ok {
 		t.Fatalf("Expected glob to be cached: %v", glob1)
 	}
 
@@ -68,7 +68,7 @@ func TestGlobBuiltinCache(t *testing.T) {
 		t.Fatalf("Expected cache be capped at %d, was %d", regexCacheMaxSize, len(globCache))
 	}
 
-	if _, ok := globCache[glob2+"-"]; !ok {
+	if _, ok := globCache[globCacheKey{pattern: glob2}]; !ok {
 		t.Fatalf("Expected glob to be cached: %v", glob2)
 	}
 }
@@ -167,8 +167,7 @@ func TestGlobBuiltinInterQueryValueCache(t *testing.T) {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
-	// the glob id will have a trailing '-' rune.
-	if _, ok := ctx.InterQueryBuiltinValueCache.Get(ast.StringTerm(glob1 + "-").Value); !ok {
+	if _, ok := ctx.InterQueryBuiltinValueCache.Get(globCacheKey{pattern: glob1}.value()); !ok {
 		t.Fatalf("Expected glob to be cached: %v", glob1)
 	}
 
@@ -197,7 +196,7 @@ func TestGlobBuiltinInterQueryValueCache(t *testing.T) {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
-	if _, ok := ctx.InterQueryBuiltinValueCache.Get(ast.StringTerm(glob2 + "-").Value); !ok {
+	if _, ok := ctx.InterQueryBuiltinValueCache.Get(globCacheKey{pattern: glob2}.value()); !ok {
 		t.Fatalf("Expected glob to be cached: %v", glob2)
 	}
 }
@@ -224,13 +223,12 @@ func TestGlobBuiltinInterQueryValueCacheTypeMismatch(t *testing.T) {
 		t.Fatalf("Unexpected error: %v", err)
 	}
 
-	// the glob id will have a trailing '-' rune.
-	if _, ok := ctx.InterQueryBuiltinValueCache.Get(ast.StringTerm(key + "-").Value); !ok {
+	if _, ok := ctx.InterQueryBuiltinValueCache.Get(globCacheKey{pattern: key}.value()); !ok {
 		t.Fatalf("Expected glob to be cached: %v", key)
 	}
 
 	// update the cache entry
-	ctx.InterQueryBuiltinValueCache.Insert(ast.StringTerm(key+"-").Value, "bar")
+	ctx.InterQueryBuiltinValueCache.Insert(globCacheKey{pattern: key}.value(), "bar")
 
 	err = builtinGlobMatch(ctx, operands, iter)
 	if err != nil {
@@ -238,9 +236,9 @@ func TestGlobBuiltinInterQueryValueCacheTypeMismatch(t *testing.T) {
 	}
 
 	// verify the cache entry is unchanged
-	value, ok := ctx.InterQueryBuiltinValueCache.Get(ast.StringTerm(key + "-").Value)
+	value, ok := ctx.InterQueryBuiltinValueCache.Get(globCacheKey{pattern: key}.value())
 	if !ok {
-		t.Fatal("Expected key \"foo.*-\" in cache")
+		t.Fatal("Expected key \"foo.*\" in cache")
 	}
 
 	actual, ok := value.(string)
@@ -251,4 +249,49 @@ func TestGlobBuiltinInterQueryValueCacheTypeMismatch(t *testing.T) {
 	if actual != "bar" {
 		t.Fatalf("Expected value \"bar\" but got %v", actual)
 	}
+}
+
+func TestGlobMatchCacheKeyCollision(t *testing.T) {
+	calls := []struct {
+		pattern    string
+		delimiters []string
+		match      string
+		exp        bool
+	}{
+		{pattern: "qux", delimiters: []string{"-", "x"}, match: "qux", exp: true},
+		{pattern: "qux-", delimiters: []string{"x"}, match: "qux", exp: false},
+		{pattern: "/private/*", delimiters: []string{"s", "a", "f", "e", "-", "/"}, match: "/private/root", exp: true},
+		{pattern: "/private/*-safe", delimiters: []string{"/"}, match: "/private/root", exp: false},
+	}
+
+	run := func(t *testing.T, bctx BuiltinContext) {
+		t.Helper()
+		for _, call := range calls {
+			delimiters := make([]*ast.Term, len(call.delimiters))
+			for i, d := range call.delimiters {
+				delimiters[i] = ast.StringTerm(d)
+			}
+			operands := []*ast.Term{ast.StringTerm(call.pattern), ast.ArrayTerm(delimiters...), ast.StringTerm(call.match)}
+			err := builtinGlobMatch(bctx, operands, func(act *ast.Term) error {
+				if exp := ast.BooleanTerm(call.exp); !act.Equal(exp) {
+					t.Errorf("glob.match(%q, %q, %q): expected %v, got %v", call.pattern, call.delimiters, call.match, exp, act)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	t.Run("query cache", func(t *testing.T) {
+		run(t, BuiltinContext{})
+	})
+
+	t.Run("inter-query cache", func(t *testing.T) {
+		run(t, BuiltinContext{
+			InterQueryBuiltinValueCache: cache.NewInterQueryValueCache(t.Context(), nil),
+			Metrics:                     metrics.New(),
+		})
+	})
 }

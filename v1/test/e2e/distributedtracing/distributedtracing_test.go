@@ -45,6 +45,9 @@ func TestMain(m *testing.M) {
 	testServerParams := e2e.NewAPIServerTestParams()
 	testServerParams.DistributedTracingOpts = options
 	testServerParams.Addrs = &[]string{"localhost:0"}
+	// TestClientSpan uploads system.main via the Policy API, which protects
+	// the system packages by default.
+	testServerParams.ConfigOverrides = []string{"server.apis.policy.allowed_packages={system.main}"}
 
 	var err error
 	testRuntime, err = e2e.NewTestRuntime(testServerParams)

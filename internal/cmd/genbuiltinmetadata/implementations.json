@@ -149,7 +149,7 @@
       "id": "java",
       "label": "Java",
       "repo": "open-policy-agent/java-opa-sdk",
-      "version": "0.9.0",
+      "version": "0.10.0",
       "builtins": {
         "abs": "0.1.0",
         "and": "0.1.0",
@@ -310,7 +310,10 @@
         "units.parse": "0.7.0",
         "units.parse_bytes": "0.7.0",
         "crypto.x509.parse_and_verify_certificates": "0.8.0",
-        "crypto.x509.parse_certificates": "0.8.0"
+        "crypto.x509.parse_certificates": "0.8.0",
+        "glob.quote_meta": "0.10.0",
+        "http.send": "0.10.0",
+        "internal.template_string": "0.10.0"
       }
     }
   ]

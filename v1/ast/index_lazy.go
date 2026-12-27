@@ -22,9 +22,8 @@ type LazyRules interface {
 // lazyIndexRules is what a lazy index keeps of its rules: their heads, and where
 // to read each rule from.
 type lazyIndexRules struct {
-	src    LazyRules
-	heads  []*Head // distinct heads
-	headOf []int32 // per id, into heads
+	src   LazyRules
+	heads []*Head // distinct heads
 	// depth is how many else branches below the rule at its position an id is,
 	// nil if no id is one.
 	depth []uint16
@@ -40,7 +39,7 @@ func newLazyIndex(isVirtual func(Ref) bool, src LazyRules) (*baseDocEqIndex, err
 		return nil, errors.New("rule index: no rules")
 	}
 
-	l := &lazyIndexRules{src: src, headOf: make([]int32, 0, n), depth: make([]uint16, 0, n)}
+	l := &lazyIndexRules{src: src, depth: make([]uint16, 0, n)}
 	i := newBaseDocEqIndex(isVirtual)
 
 	// While building, a stub with the rule's head stands for each rule.
@@ -71,7 +70,6 @@ func newLazyIndex(isVirtual func(Ref) bool, src LazyRules) (*baseDocEqIndex, err
 				l.heads = append(l.heads, rule.Head)
 			}
 		}
-		l.headOf = append(l.headOf, h)
 		l.depth = append(l.depth, depth)
 		return &Rule{Head: l.heads[h]}
 	}

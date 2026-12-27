@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/open-policy-agent/opa/v1/ast/internal/keyword"
 	"github.com/open-policy-agent/opa/v1/ast/internal/tokens"
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -310,7 +311,7 @@ func TestRefTermsContainingKeywords(t *testing.T) {
 		caps := CapabilitiesForThisVersion(CapabilitiesRegoVersion(RegoV0))
 		popts := ParserOptions{RegoVersion: RegoV0, Capabilities: caps}
 
-		for kw := range futureKeywordsV0 {
+		for _, kw := range keyword.FutureV0Bits.Names() {
 			popts.FutureKeywords = []string{kw}
 
 			t.Run(kw, func(t *testing.T) {
@@ -572,7 +573,7 @@ func TestRefTermsContainingKeywords_NoCapability(t *testing.T) {
 		caps = removeCapabilityFeature(caps, FeatureKeywordsInRefs)
 		popts := ParserOptions{RegoVersion: RegoV0, Capabilities: caps}
 
-		for kw := range futureKeywordsV0 {
+		for _, kw := range keyword.FutureV0Bits.Names() {
 			popts.FutureKeywords = []string{kw}
 
 			t.Run(kw, func(t *testing.T) {
@@ -730,7 +731,7 @@ func TestCallRefTermsContainingKeywords(t *testing.T) {
 		caps := CapabilitiesForThisVersion(CapabilitiesRegoVersion(RegoV0))
 		popts := ParserOptions{RegoVersion: RegoV0, Capabilities: caps}
 
-		for kw := range futureKeywordsV0 {
+		for _, kw := range keyword.FutureV0Bits.Names() {
 			popts.FutureKeywords = []string{kw}
 
 			t.Run(kw, func(t *testing.T) {
@@ -3759,7 +3760,7 @@ func TestFutureAndRegoV1ImportsExtraction(t *testing.T) {
 				}
 			}
 			for _, kw := range tc.absent {
-				if parser.s.s.IsKeyword(kw) {
+				if parser.s.s.HasKeyword(keyword.Named(kw)) {
 					t.Errorf("expected %q not to be a keyword, but it yields token %v", kw, parser.s.s.Keyword(kw))
 				}
 			}
@@ -7754,6 +7755,35 @@ else = {
 	"k2": 2
 }
 	`), curElse.Head.Value.Location)
+
+	t.Run("inline else if", func(t *testing.T) {
+		module := MustParseModule(`package test
+
+p := 1 if {
+	input.x
+} else := 2 if input.y in {
+	"a",
+	"b",
+}`)
+
+		expr := module.Rules[0].Else.Body[0]
+		if expr.Location.Row != 5 || expr.Location.Col != 16 {
+			t.Fatalf("expected expression at 5:16, got %d:%d", expr.Location.Row, expr.Location.Col)
+		}
+		assertLocationText(t, "input.y in {\n\t\"a\",\n\t\"b\",\n}", expr.Location)
+
+		set, ok := expr.Operand(1).Value.(Set)
+		if !ok {
+			t.Fatalf("expected set operand, got %v", expr.Operand(1))
+		}
+		rows := map[string]int{}
+		set.Foreach(func(term *Term) {
+			rows[term.String()] = term.Location.Row
+		})
+		if rows[`"a"`] != 6 || rows[`"b"`] != 7 {
+			t.Fatalf("expected set elements on rows 6 and 7, got %v", rows)
+		}
+	})
 }
 
 func TestNestedCallText(t *testing.T) {

@@ -4,7 +4,11 @@
 
 package tokens
 
-import "maps"
+import (
+	"maps"
+
+	"github.com/open-policy-agent/opa/v1/ast/internal/keyword"
+)
 
 // Token represents a single Rego source code token
 // for use by the Parser.
@@ -164,4 +168,44 @@ func IsKeyword(tok Token) bool {
 
 func KeywordFor(tok Token) string {
 	return strings[tok]
+}
+
+func FromKeyword(kw keyword.Bits) Token {
+	switch kw {
+	case keyword.Package:
+		return Package
+	case keyword.Import:
+		return Import
+	case keyword.As:
+		return As
+	case keyword.Default:
+		return Default
+	case keyword.Else:
+		return Else
+	case keyword.Not:
+		return Not
+	case keyword.Some:
+		return Some
+	case keyword.With:
+		return With
+	case keyword.Null:
+		return Null
+	case keyword.True:
+		return True
+	case keyword.False:
+		return False
+	case keyword.In:
+		return In
+	case keyword.Every:
+		return Every
+	case keyword.Contains:
+		return Contains
+	case keyword.If:
+		return If
+	case keyword.And:
+		return LogicalAnd
+	case keyword.Or:
+		return LogicalOr
+	}
+	return Illegal
 }

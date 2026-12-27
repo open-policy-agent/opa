@@ -14,68 +14,55 @@ import (
 
 var emptyByteSlice = []byte{}
 
-// SyncPool is a generic sync.Pool for type T, providing some convenience
-// over sync.Pool directly: [SyncPool.Put] ensures that nil values are not
-// put into the pool, and [SyncPool.Get] returns a pointer to T without having
-// to do a type assertion at the call site.
-type SyncPool[T any] struct {
-	Pool sync.Pool
-}
+type (
+	// SyncPool is a generic sync.Pool for type T, providing some convenience
+	// over sync.Pool directly: [SyncPool.Put] ensures that nil values are not
+	// put into the pool, and [SyncPool.Get] returns a pointer to T without having
+	// to do a type assertion at the call site.
+	SyncPool[T any] struct {
+		pool sync.Pool
+	}
+	// ResettablePool is like [SyncPool], but for types whose pointer clears its
+	// own fields via a Reset method before being pooled. Unlike a runtime
+	// interface check on every Put, the PT type parameter is resolved at compile
+	// time, so there's no extra dispatch cost over a hand-written pool.
+	ResettablePool[T any, PT resettable[T]] struct {
+		pool sync.Pool
+	}
+	// SlicePool is a pool for (pointers to) slices of type T.
+	// It uses sync.Pool to pool the slices, and grows them as needed.
+	SlicePool[T any] struct {
+		pool sync.Pool
+	}
+	// resettable is implemented by *T when used with [ResettablePool], allowing
+	// pooled values to clear their internal state (e.g. drop pointers so they
+	// don't outlive their useful life) before being returned to the pool.
+	resettable[T any] interface {
+		*T
+		Reset()
+	}
+)
 
 func NewSyncPool[T any]() *SyncPool[T] {
-	return &SyncPool[T]{
-		Pool: sync.Pool{
-			New: func() any {
-				return new(T)
-			},
-		},
-	}
+	return NewSyncPoolWithConstructor(func() *T { return new(T) })
 }
 
 func NewSyncPoolWithConstructor[T any](constructor func() *T) *SyncPool[T] {
-	return &SyncPool[T]{
-		Pool: sync.Pool{
-			New: func() any {
-				return constructor()
-			},
-		},
-	}
+	return &SyncPool[T]{pool: sync.Pool{New: func() any { return constructor() }}}
 }
 
 func (p *SyncPool[T]) Get() *T {
-	return p.Pool.Get().(*T)
+	return p.pool.Get().(*T)
 }
 
 func (p *SyncPool[T]) Put(x *T) {
 	if x != nil {
-		p.Pool.Put(x)
+		p.pool.Put(x)
 	}
-}
-
-// resettable is implemented by *T when used with [ResettablePool], allowing
-// pooled values to clear their internal state (e.g. drop pointers so they
-// don't outlive their useful life) before being returned to the pool.
-type resettable[T any] interface {
-	*T
-	Reset()
-}
-
-// ResettablePool is like [SyncPool], but for types whose pointer clears its
-// own fields via a Reset method before being pooled. Unlike a runtime
-// interface check on every Put, the PT type parameter is resolved at compile
-// time, so there's no extra dispatch cost over a hand-written pool.
-type ResettablePool[T any, PT resettable[T]] struct {
-	pool sync.Pool
 }
 
 func NewResettablePool[T any, PT resettable[T]]() *ResettablePool[T, PT] {
-	return &ResettablePool[T, PT]{
-		pool: sync.Pool{
-			New: func() any {
-				return new(T)
-			},
-		},
-	}
+	return &ResettablePool[T, PT]{pool: sync.Pool{New: func() any { return new(T) }}}
 }
 
 func (p *ResettablePool[T, PT]) Get() *T {
@@ -178,7 +165,7 @@ func WriteAppender[T encoding.TextAppender](out io.Writer, appender T) (int, err
 // Atoi is a convenience function for [Atoi64] where an int is preferable to an int64.
 // See the documentation of [Atoi64] for details on the performance benefits of this
 // function over strconv.Atoi.
-func Atoi(s string) (int, bool) {
+func Atoi[T ~string](s T) (int, bool) {
 	if i, ok := Atoi64(s); ok {
 		return int(i), true
 	}
@@ -194,7 +181,7 @@ func Atoi(s string) (int, bool) {
 // not only for conversion, but as a most efficient "IsInt64" check.
 // Additionally this function accepts trailing decimal zeroes ("10.00", not "10.01") as that
 // makes sense in the context of us using JSON numbers.
-func Atoi64(s string) (int64, bool) {
+func Atoi64[T ~string](s T) (int64, bool) {
 	sLen := len(s)
 	if sLen > 0 {
 		negative := s[0] == '-'
@@ -251,12 +238,6 @@ func SplitMap[T any](text, delim string, fn func(string) T) []T {
 		sl = append(sl, fn(s))
 	}
 	return sl
-}
-
-// SlicePool is a pool for (pointers to) slices of type T.
-// It uses sync.Pool to pool the slices, and grows them as needed.
-type SlicePool[T any] struct {
-	pool sync.Pool
 }
 
 // NewSlicePool creates a new SlicePool for slices of type T with the given initial length.

@@ -30,6 +30,9 @@ type ServerConfig struct {
 	Encoding json.RawMessage `json:"encoding,omitempty"`
 	Decoding json.RawMessage `json:"decoding,omitempty"`
 
+	// APIs holds per-API options, e.g. apis.policy. Read once at server startup.
+	APIs json.RawMessage `json:"apis,omitempty"`
+
 	LoggerPlugin *string `json:"logger_plugin,omitempty"`
 }
 
@@ -48,6 +51,10 @@ func (s *ServerConfig) Clone() *ServerConfig {
 	if s.Decoding != nil {
 		clone.Decoding = make(json.RawMessage, len(s.Decoding))
 		copy(clone.Decoding, s.Decoding)
+	}
+	if s.APIs != nil {
+		clone.APIs = make(json.RawMessage, len(s.APIs))
+		copy(clone.APIs, s.APIs)
 	}
 	if s.Metrics != nil {
 		clone.Metrics = make(json.RawMessage, len(s.Metrics))

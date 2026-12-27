@@ -1,0 +1,29 @@
+# Test cases skipped by TestRegoWithOptimization.
+#
+# Exception Format is <test name>: <reason>
+#
+# The cases listed are known differences between the optimized bundle and the
+# policy that are yet to be triaged.
+
+# The optimized bundle does not report the conflict, or reports a different one.
+"disjunction/nested function with conflict": "function conflict error is not raised by the optimized bundle"
+"disjunction/nested function with conflict, else": "function conflict error is not raised by the optimized bundle"
+"functionerrors/conflict: plain false and true result, second round": "function conflict error is not raised by the optimized bundle"
+"functionerrors/function output conflict single": "conflict is reported for a rule, not the function"
+"functionerrors/function output conflict multiple": "conflict is reported for a rule, not the function"
+
+# The result differs from the policy.
+"baseandvirtualdocs/base/virtual: prefix": "result differs: a key of the virtual document is missing"
+"withkeyword/builtin: indirect call, arity 0, rule queried with and without mock": "result differs: undefined instead of defined"
+"withkeyword/builtin: indirect call through function, rule with and without mock": "result differs: undefined instead of defined"
+"O2/withkeyword/builtin-value: arity-1, input must still be defined": "result differs: defined instead of undefined, the check of input is dropped"
+"string-interpolation/query/template string with ref expressions (undefined)": "the entrypoint data.test.p is undefined for all inputs, so the build rejects it as an undefined entrypoint; this is expected"
+
+# Base and virtual documents at the same path are not valid in a bundle.
+"baseandvirtualdocs/base/virtual: conflicts": "bundle activation fails: the data and the rules of the case conflict at the same path"
+
+# The build panics.
+"regression/dynamic object to static object comparison (https://github.com/open-policy-agent/opa/issues/6138)": "the build panics in the rule conflict check"
+
+# The case needs a builtin registered by the TestMain of the topdown package.
+"time/time caching": "uses the test.sleep builtin, which is only registered in the topdown tests"

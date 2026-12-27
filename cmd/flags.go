@@ -99,8 +99,8 @@ func addIgnoreFlag(fs *pflag.FlagSet, ignoreNames *[]string) {
 	fs.StringSliceVarP(ignoreNames, "ignore", "", []string{}, "set file and directory names to ignore during loading (e.g., '.*' excludes hidden files)")
 }
 
-func addSigningAlgFlag(fs *pflag.FlagSet, alg *string, value string) {
-	fs.StringVarP(alg, "signing-alg", "", value, "name of the signing algorithm")
+func addSigningAlgFlag(fs *pflag.FlagSet, alg *string) {
+	fs.StringVarP(alg, "signing-alg", "", defaultTokenSigningAlg, "name of the signing algorithm")
 }
 
 func addClaimsFileFlag(fs *pflag.FlagSet, file *string) {
@@ -108,7 +108,7 @@ func addClaimsFileFlag(fs *pflag.FlagSet, file *string) {
 }
 
 func addSigningKeyFlag(fs *pflag.FlagSet, key *string) {
-	fs.StringVarP(key, "signing-key", "", "", "set the secret (HMAC) or path of the PEM file containing the private key (RSA and ECDSA)")
+	fs.StringVarP(key, "signing-key", "", "", "set the secret (HMAC) or path of the PEM file containing the private key (RSA, ECDSA, or ML-DSA)")
 }
 
 func addSigningPluginFlag(fs *pflag.FlagSet, plugin *string) {
@@ -116,7 +116,7 @@ func addSigningPluginFlag(fs *pflag.FlagSet, plugin *string) {
 }
 
 func addVerificationKeyFlag(fs *pflag.FlagSet, key *string) {
-	fs.StringVarP(key, "verification-key", "", "", "set the secret (HMAC) or path of the PEM file containing the public key (RSA and ECDSA)")
+	fs.StringVarP(key, "verification-key", "", "", "set the secret (HMAC) or path of the PEM file containing the public key (RSA, ECDSA, or ML-DSA)")
 }
 
 func addVerificationKeyIDFlag(fs *pflag.FlagSet, keyID *string, value string) {

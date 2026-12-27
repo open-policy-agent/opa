@@ -10,6 +10,22 @@ import (
 	"github.com/open-policy-agent/opa/v1/storage"
 )
 
+func TestDataPathKeyRoundTripEscapedSegments(t *testing.T) {
+	pm := newPathMapper(1, 1)
+	want := storage.Path{"foo bar", "%62", "a/b"}
+	key, err := pm.DataPath2Key(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := pm.DataKey2Path(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Equal(want) {
+		t.Fatalf("DataKey2Path(DataPath2Key(%v)) = %v, want %v", want, got, want)
+	}
+}
+
 func TestIsDisjoint(t *testing.T) {
 	t.Parallel()
 

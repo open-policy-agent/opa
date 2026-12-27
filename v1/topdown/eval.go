@@ -151,11 +151,11 @@ var (
 	deecPool          = util.NewSyncPool[deferredEarlyExitContainer]()
 	resolverPool      = util.NewSyncPool[evalResolver]()
 	arraysRecPool     = util.NewSyncPool[biunifyArraysRecParams]()
+	stepContPool      = util.NewResettablePool[stepCont]()
 	evalFuncPool      = util.NewResettablePool[evalFunc]()
 	evalBuiltinPool   = util.NewResettablePool[evalBuiltin]()
 	evalTermNextPool  = util.NewResettablePool[evalTermNext]()
 	bodyContainerPool = util.NewSyncPoolWithConstructor(newBodyContainer)
-	stepContPool      = util.NewResettablePool[stepCont]()
 )
 
 func (e *eval) Run(iter evalIterator) error {
@@ -852,7 +852,7 @@ func (e *eval) evalWith(iter evalIterator) error {
 			}
 
 			// with target is data or input (not built-in)
-			if e.saveSet.ContainsRecursive(with.Value, e.bindings) {
+			if e.saveSet.ContainsRecursive(with.Value, e.bindings) || e.withUnknownArray(with.Target) {
 				// Copied: saving replaces With and Location, and expr is the module's.
 				return e.saveExprMarkUnknowns(expr.Copy(), e.bindings, func() error {
 					return e.next(iter)
@@ -905,7 +905,12 @@ func (e *eval) evalWith(iter evalIterator) error {
 		})
 	}
 
-	data, err := mergeTermWithValues(e.data, pairsData)
+	dataBase, err := e.withDataBase(pairsData)
+	if err != nil {
+		return e.withStackTrace(err)
+	}
+
+	data, err := mergeTermWithValues(dataBase, pairsData)
 	if err != nil {
 		return e.withStackTrace(&Error{
 			Code:     ConflictErr,
@@ -927,6 +932,51 @@ func (e *eval) evalWith(iter evalIterator) error {
 	e.evalWithPop(saved)
 
 	return err
+}
+
+// withUnknownArray returns true if target indexes into an array that is
+// (partly) unknown, as the with statement cannot modify it then.
+func (e *eval) withUnknownArray(target *ast.Term) bool {
+	ref := target.Value.(ast.Ref)
+	i := firstNumberIndex(ref)
+	return i >= 0 && e.unknown(ref[:i], e.bindings)
+}
+
+// withDataBase returns e.data extended with the base documents from storage
+// that are modified by the array index with targets in pairs. A number in a
+// with target can only index into an existing array, and e.data only holds the
+// values set by enclosing with statements.
+func (e *eval) withDataBase(pairs [][2]*ast.Term) (*ast.Term, error) {
+	base := e.data
+	for _, pair := range pairs {
+		target := pair[0].Value.(ast.Ref)
+		i := firstNumberIndex(target)
+		if i < 0 {
+			continue
+		}
+		prefix := target[:i]
+		if base != nil {
+			if _, err := base.Value.Find(prefix[1:]); err == nil {
+				continue
+			}
+		}
+		// Replaced by an enclosing with statement, so storage is not visible.
+		if e.targetStack.Prefixed(prefix) {
+			continue
+		}
+		v, err := e.resolveReadFromStorage(prefix, nil)
+		if err != nil {
+			return nil, err
+		}
+		if v == nil {
+			continue
+		}
+		base, err = mergeTermWithValues(base, [][2]*ast.Term{{ast.NewTerm(prefix), ast.NewTerm(v)}})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return base, nil
 }
 
 // withSaved is the state evalWithPush replaces and evalWithPop restores.
@@ -1107,9 +1157,14 @@ func copyLocation(loc *ast.Location) *ast.Location {
 }
 
 func (e *eval) evalNotPartialSupport(negationID uint64, expr *ast.Expr, supportTermsFn supportTermsFn, unknowns ast.VarSet, queries []ast.Body, iter evalIterator) error {
-	// Prepare support rule head.
+	// Prepare support rule head. Query IDs restart in every partial evaluation, so
+	// skip names that earlier ones (compiled in, as with opa build -O) already use.
 	supportName := fmt.Sprintf("__not%d_%d_%d__", e.queryID, e.index, negationID)
 	term := ast.RefTerm(ast.DefaultRootDocument, e.saveNamespace, ast.StringTerm(supportName))
+	for i := 1; e.compiler.RuleTree.Find(term.Value.(ast.Ref)) != nil; i++ {
+		supportName = fmt.Sprintf("__not%d_%d_%d_%d__", e.queryID, e.index, negationID, i)
+		term = ast.RefTerm(ast.DefaultRootDocument, e.saveNamespace, ast.StringTerm(supportName))
+	}
 	path := term.Value.(ast.Ref)
 	head := ast.NewHead(ast.Var(supportName), nil, ast.BooleanTerm(true))
 	head.Location = copyLocation(expr.Location)
@@ -2642,22 +2697,12 @@ func (e *evalFunc) evalValue(iter unifyIterator, argCount int, findOne bool) err
 	var prev *ast.Term
 
 	return withSuppressEarlyExit(func() error {
-		// NOTE(anders): weird trick to eliminate bounds check when setting
-		// the last element of e.args. Since we do this repeatedly this seems
-		// like a micro-optimization worth doing. The value copy is likely needed
-		// because the compiler otherwise can't prove e.args isn't modified outside
-		// of this function.
-		args, lastIdx := e.args, uint(len(e.args)-1)
-		if lastIdx >= uint(len(args)) {
-			return nil
-		}
-
 		var outerEe *deferredEarlyExitError
 		for _, rule := range e.ir.Rules {
 			copy(e.args, rule.Head.Args)
 			numHeadArgs := len(rule.Head.Args)
 			if numArgs == numHeadArgs+1 {
-				args[lastIdx] = rule.Head.Value
+				e.args[numArgs-1] = rule.Head.Value
 			}
 
 			next, err := e.evalOneRule(iter, rule, prev, findOne)
@@ -2674,7 +2719,7 @@ func (e *evalFunc) evalValue(iter unifyIterator, argCount int, findOne bool) err
 				for _, erule := range e.ir.Else[rule] {
 					copy(e.args, erule.Head.Args)
 					if numArgs == numHeadArgs+1 {
-						args[lastIdx] = erule.Head.Value
+						e.args[numArgs-1] = erule.Head.Value
 					}
 
 					next, err = e.evalOneRule(iter, erule, prev, findOne)
@@ -2700,7 +2745,7 @@ func (e *evalFunc) evalValue(iter unifyIterator, argCount int, findOne bool) err
 		if e.ir.Default != nil && prev == nil {
 			copy(e.args, e.ir.Default.Head.Args)
 			if numArgs == len(e.ir.Default.Head.Args)+1 {
-				args[lastIdx] = e.ir.Default.Head.Value
+				e.args[numArgs-1] = e.ir.Default.Head.Value
 			}
 
 			_, err := e.evalOneRule(iter, e.ir.Default, prev, findOne)
@@ -4805,7 +4850,8 @@ func (e evalEvery) eval(iter unifyIterator) error {
 	// domain or body: save the expression, PE its body.
 	domainUnknown := e.e.unknown(e.every.Domain, e.e.bindings)
 	if domainUnknown || e.e.unknownBody(e.every.Body, e.e.bindings) {
-		if !domainUnknown {
+		// The unrolled expressions would not carry the with modifiers of the every.
+		if !domainUnknown && len(e.expr.With) == 0 {
 			pairs, ok, err := e.knownDomain()
 			if err != nil {
 				return err

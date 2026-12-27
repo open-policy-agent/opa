@@ -61,6 +61,9 @@ func (n *normalizer) expr(e *ast.Expr, ctx ast.Body) []*ast.Expr {
 	if !e.IsCall() {
 		return []*ast.Expr{e}
 	}
+	if n.presence(e, ctx) {
+		return nil
+	}
 
 	if x, ok := n.call(e, ctx); ok {
 		return x
@@ -85,6 +88,29 @@ func (n *normalizer) expr(e *ast.Expr, ctx ast.Body) []*ast.Expr {
 		}
 	}
 	return []*ast.Expr{e}
+}
+
+// presence recognises `v = input.d.f` on an array field, with v used nowhere else,
+// which holds for any array: the target has no empty arrays, a field without values is [].
+func (n *normalizer) presence(e *ast.Expr, ctx ast.Body) bool {
+	if e.Negated || !e.IsEquality() {
+		return false
+	}
+	for _, pair := range [2][2]*ast.Term{{e.Operand(0), e.Operand(1)}, {e.Operand(1), e.Operand(0)}} {
+		v, ok := pair[0].Value.(ast.Var)
+		if !ok || n.shape(pair[1]) != array {
+			continue
+		}
+		uses := 0
+		ast.WalkVars(ctx, func(w ast.Var) bool {
+			if w == v {
+				uses++
+			}
+			return false
+		})
+		return uses == 1
+	}
+	return false
 }
 
 // call rewrites the calls on fields that the target can express.

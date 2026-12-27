@@ -1,7 +1,6 @@
 package topdown
 
 import (
-	"strings"
 	"sync"
 
 	"github.com/gobwas/glob"
@@ -16,7 +15,16 @@ const globInterQueryValueCacheHits = "rego_builtin_glob_interquery_value_cache_h
 var noDelimiters = []rune{}
 var dotDelimiters = []rune{'.'}
 var globCacheLock = sync.RWMutex{}
-var globCache = map[string]*glob.Pattern{}
+var globCache = map[globCacheKey]*glob.Pattern{}
+
+type globCacheKey struct {
+	pattern    string
+	delimiters string
+}
+
+func (k globCacheKey) value() ast.Value {
+	return ast.NewArray(ast.StringTerm(k.pattern), ast.StringTerm(k.delimiters))
+}
 
 func builtinGlobMatch(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
 	pattern, err := builtins.StringOperand(operands[0].Value, 1)
@@ -45,26 +53,20 @@ func builtinGlobMatch(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.
 		return err
 	}
 
-	builder := strings.Builder{}
-	builder.WriteString(string(pattern))
-	builder.WriteRune('-')
-	for _, v := range delimiters {
-		builder.WriteRune(v)
-	}
-	id := builder.String()
-
-	m, err := globCompileAndMatch(bctx, id, string(pattern), string(match), delimiters)
+	m, err := globCompileAndMatch(bctx, string(pattern), string(match), delimiters)
 	if err != nil {
 		return err
 	}
 	return iter(ast.InternedTerm(m))
 }
 
-func globCompileAndMatch(bctx BuiltinContext, id, pattern, match string, delimiters []rune) (bool, error) {
+func globCompileAndMatch(bctx BuiltinContext, pattern, match string, delimiters []rune) (bool, error) {
+	key := globCacheKey{pattern: pattern, delimiters: string(delimiters)}
 
 	if bctx.InterQueryBuiltinValueCache != nil {
 		// TODO: Use named cache
-		val, ok := bctx.InterQueryBuiltinValueCache.Get(ast.String(id))
+		cacheKey := key.value()
+		val, ok := bctx.InterQueryBuiltinValueCache.Get(cacheKey)
 		if ok {
 			pat, valid := val.(*glob.Pattern)
 			if !valid {
@@ -85,12 +87,12 @@ func globCompileAndMatch(bctx BuiltinContext, id, pattern, match string, delimit
 		if err != nil {
 			return false, err
 		}
-		bctx.InterQueryBuiltinValueCache.Insert(ast.String(id), res)
+		bctx.InterQueryBuiltinValueCache.Insert(cacheKey, res)
 		return res.Match(match), nil
 	}
 
 	globCacheLock.RLock()
-	p, ok := globCache[id]
+	p, ok := globCache[key]
 	globCacheLock.RUnlock()
 	if !ok {
 		var err error
@@ -105,7 +107,7 @@ func globCompileAndMatch(bctx BuiltinContext, id, pattern, match string, delimit
 				break
 			}
 		}
-		globCache[id] = p
+		globCache[key] = p
 		globCacheLock.Unlock()
 	}
 

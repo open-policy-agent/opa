@@ -5,7 +5,12 @@
 package bundle
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"testing"
@@ -214,5 +219,24 @@ func TestCustomSigner(t *testing.T) {
 	}
 	if _, err = GetSigner("_unregistered"); err == nil {
 		t.Fatal("Expected error when no Signer exists at provided key")
+	}
+}
+
+// ES256, ES384 and ES512 each name one curve. A key on another curve must not sign.
+func TestGenerateSignedTokenRejectsUnsupportedCurve(t *testing.T) {
+	key, err := ecdsa.GenerateKey(elliptic.P224(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey := string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))
+
+	for _, alg := range []string{"ES256", "ES384", "ES512"} {
+		if _, err := GenerateSignedToken(nil, NewSigningConfig(privateKey, alg, ""), "foo"); err == nil {
+			t.Errorf("expected signing with a P-224 key under %s to fail", alg)
+		}
 	}
 }

@@ -1997,6 +1997,59 @@ mixed(1, [a, 2], {"k": b}) := [a, b]
 	}
 }
 
+func TestEvalZeroArgFunctionCall(t *testing.T) {
+	t.Parallel()
+
+	module := `package test
+
+blocked() := input.blocked
+role() := r if { r := input.role } else := "none"
+default enabled() := true
+enabled() := input.enabled
+flag() := data.cfg.flag
+`
+
+	tests := []struct {
+		note    string
+		query   string
+		input   string
+		defined bool
+	}{
+		{note: "bare call", query: "data.test.blocked()", input: `{"blocked": true}`, defined: true},
+		{note: "bare call false", query: "data.test.blocked()", input: `{"blocked": false}`},
+		{note: "negated call", query: "not data.test.blocked()", input: `{"blocked": true}`},
+		{note: "negated call false", query: "not data.test.blocked()", input: `{"blocked": false}`, defined: true},
+		{note: "captured output", query: "x := data.test.blocked(); x == true", input: `{"blocked": true}`, defined: true},
+		{note: "else", query: "data.test.role()", input: `{}`, defined: true},
+		{note: "default", query: "data.test.enabled()", input: `{}`, defined: true},
+		{note: "with data", query: "data.test.flag() with data.cfg.flag as true", input: `{}`, defined: true},
+	}
+
+	compiler := ast.MustCompileModules(map[string]string{"test.rego": module})
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			t.Parallel()
+
+			qc := compiler.QueryCompiler()
+			body, err := qc.Compile(ast.MustParseBody(tc.query))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			rs, err := NewQuery(body).WithCompiler(compiler).WithQueryCompiler(qc).WithStore(inmem.New()).
+				WithInput(ast.MustParseTerm(tc.input)).Run(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if defined := len(rs) > 0; defined != tc.defined {
+				t.Fatalf("expected defined=%v, got %v", tc.defined, rs)
+			}
+		})
+	}
+}
+
 func TestBiunifyArrays(t *testing.T) {
 	t.Parallel()
 

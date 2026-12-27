@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -48,7 +49,13 @@ func TestRegoLazyRuleSets(t *testing.T) {
 // rule set the compiler can summarize kept out of memory.
 func TestPartialEvalLazyRuleSets(t *testing.T) {
 	t.Parallel()
-	runPartialEvalTestsWith(t, partialEvalTestCases(), compileModulesLazily)
+	for _, encoded := range []bool{false, true} {
+		t.Run(map[bool]string{false: "copied", true: "encoded"}[encoded], func(t *testing.T) {
+			runPartialEvalTestsWith(t, partialEvalTestCases(), func(t *testing.T, modules map[string]*ast.Module, _ ast.ParserOptions) *ast.Compiler {
+				return compileModulesLazily(t, modules, encoded)
+			}, encoded)
+		})
+	}
 }
 
 // compileLazily compiles modules, and then again with every rule set the first
@@ -80,8 +87,9 @@ func compileLazily(t testing.TB, modules map[string]string, opts ast.CompileOpts
 	return compileWithLazyRuleSets(t, full, parsed, c, sources)
 }
 
-// compileModulesLazily is compileLazily for parsed modules.
-func compileModulesLazily(t *testing.T, modules map[string]*ast.Module, _ ast.ParserOptions) *ast.Compiler {
+// compileModulesLazily is compileLazily for parsed modules, whose encoding has
+// no sources to give locations as spans of.
+func compileModulesLazily(t *testing.T, modules map[string]*ast.Module, encoded bool) *ast.Compiler {
 	t.Helper()
 
 	copies := func() map[string]*ast.Module {
@@ -95,7 +103,11 @@ func compileModulesLazily(t *testing.T, modules map[string]*ast.Module, _ ast.Pa
 	if full.Compile(copies()); full.Failed() {
 		t.Fatal(full.Errors)
 	}
-	return compileWithLazyRuleSets(t, full, copies(), ast.NewCompiler(), nil)
+	var sources compiledrules.Sources
+	if encoded {
+		sources = func(string) []byte { return nil }
+	}
+	return compileWithLazyRuleSets(t, full, copies(), ast.NewCompiler(), sources)
 }
 
 // compileWithLazyRuleSets compiles modules with c, with every rule set full can
@@ -435,4 +447,50 @@ func_ := f(count(input.xs))
 			t.Errorf("input %s: expected\n%s\ngot\n%s", input, exp, got)
 		}
 	}
+}
+
+// generatedLocal matches generated locals, namespaced by partial evaluation or not.
+var generatedLocal = regexp.MustCompile(`^__localc?[0-9]+__`)
+
+// numberLocals renames the generated locals of x in the order a walk meets them.
+func numberLocals[T any](x T) T {
+	names := map[ast.Var]ast.Var{}
+	y, err := ast.TransformVars(ast.Copy(x), func(v ast.Var) (ast.Value, error) {
+		if !generatedLocal.MatchString(string(v)) {
+			return v, nil
+		}
+		n, ok := names[v]
+		if !ok {
+			n = ast.Var(fmt.Sprintf("__local%d__", len(names)))
+			names[v] = n
+		}
+		return n, nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	return y.(T)
+}
+
+func numberLocalsInBodies(bodies []ast.Body) []ast.Body {
+	out := make([]ast.Body, len(bodies))
+	for i, b := range bodies {
+		out[i] = numberLocals(b)
+	}
+	return out
+}
+
+// numberLocalsInModules numbers the locals of each rule on its own, and sorts
+// the rules, whose order follows from their locals.
+func numberLocalsInModules(modules []*ast.Module) []*ast.Module {
+	out := make([]*ast.Module, len(modules))
+	for i, m := range modules {
+		cpy := m.Copy()
+		for j, r := range cpy.Rules {
+			cpy.Rules[j] = numberLocals(r)
+		}
+		slices.SortFunc(cpy.Rules, func(a, b *ast.Rule) int { return strings.Compare(a.String(), b.String()) })
+		out[i] = cpy
+	}
+	return out
 }

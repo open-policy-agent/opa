@@ -206,4 +206,4 @@ $(WASM_OBJ_DIR)/callgraph.csv: $(WASM_OBJ_DIR)/opa.wasm
 
 # These are for canceling the implicit rules of GNU Make, see
 # https://www.gnu.org/software/make/manual/html_node/Canceling-Rules.html#Canceling-Rules
-src/libc++/mutex: src/libc++/mutex.cc
+src/libc++/mutex: ;

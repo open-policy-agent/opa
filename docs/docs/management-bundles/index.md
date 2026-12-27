@@ -554,7 +554,7 @@ configured with out-of-band. Only if that verification succeeds does OPA activat
 continues using its existing bundle and reports an activation failure via the status API and error logging.
 
 :::warning
-Bundle signature verification works differently depending on how bundles are loaded. Filesystem bundles (`--bundle` flag) use the `--verification-key` CLI flag pointing to a PEM file. Remote bundles define keys in the configuration file under the `keys` section. Sub-commands primarily used in pre-production (such as `opa eval`, `opa test`, etc.) do not verify bundle signatures at this point in time.
+Bundle signature verification works differently depending on how bundles are loaded. Filesystem bundles (`--bundle` flag) use the `--verification-key` CLI flag pointing to a PEM file. Remote bundles define keys in the configuration file under the `keys` section. `opa eval` verifies bundle signatures only when given `--verification-key`, for example to evaluate a query against exactly the bundle that was signed. Other sub-commands primarily used in pre-production (such as `opa test`) do not verify bundle signatures at this point in time.
 :::
 
 ### Signature Format

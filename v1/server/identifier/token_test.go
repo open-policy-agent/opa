@@ -41,9 +41,27 @@ func TestTokenBased(t *testing.T) {
 			"this-is-the-token-with-spaces",
 			true,
 		},
+		{
+			"bearer lowercase-scheme-token",
+			"lowercase-scheme-token",
+			true,
+		},
+		{
+			"BEARER uppercase-scheme-token",
+			"uppercase-scheme-token",
+			true,
+		},
+		{
+			"Basic dXNlcjpwYXNz",
+			"",
+			false,
+		},
 	}
 
 	for _, tc := range tests {
+		mock.identityDefined = false
+		mock.identity = ""
+		req.Header.Del("Authorization")
 
 		if tc.value != "" {
 			req.Header.Set("Authorization", tc.value)

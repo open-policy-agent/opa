@@ -817,7 +817,7 @@ func TestTopdownJWTVerifyOnlyVerifiesUsingApplicableKeys(t *testing.T) {
 				return errors.New("fail")
 			}
 
-			_, err := builtinJWTVerify(bctx, token, cert, sha256.New, verifier)
+			_, err := builtinJWTVerify(bctx, token, cert, "RS256", sha256.New, verifier)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -954,7 +954,7 @@ func TestBuiltinJWTDecodeVerify_TokenCache(t *testing.T) {
 				t.Fatalf("unexpected error: %q", err)
 			}
 
-			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value)
+			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value, "")
 			if _, ok := bctx.InterQueryBuiltinValueCache.GetCache(tokenCacheName).Get(k); !ok {
 				t.Fatal("expected token to be cached")
 			}
@@ -969,7 +969,7 @@ func TestBuiltinJWTDecodeVerify_TokenCache(t *testing.T) {
 				t.Fatalf("unexpected error: %q", err)
 			}
 
-			k := createTokenCacheKey(ast.String(badJwt), keysTerm.Value)
+			k := createTokenCacheKey(ast.String(badJwt), keysTerm.Value, "")
 			if _, ok := bctx.InterQueryBuiltinValueCache.GetCache(tokenCacheName).Get(k); !ok {
 				t.Fatal("expected token to be cached")
 			}
@@ -989,7 +989,7 @@ func TestBuiltinJWTDecodeVerify_TokenCache(t *testing.T) {
 				t.Fatalf("unexpected error: %q", err)
 			}
 
-			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value)
+			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value, "")
 			if _, ok := bctx.InterQueryBuiltinValueCache.GetCache(tokenCacheName).Get(k); !ok {
 				t.Fatal("expected token to be cached")
 			}
@@ -1010,7 +1010,7 @@ func TestBuiltinJWTDecodeVerify_TokenCache(t *testing.T) {
 				t.Fatalf("unexpected error: %q", err)
 			}
 
-			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value)
+			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value, "")
 			if _, ok := bctx.InterQueryBuiltinValueCache.GetCache(tokenCacheName).Get(k); !ok {
 				t.Fatal("expected token to be cached")
 			}
@@ -1040,7 +1040,7 @@ func TestBuiltinJWTDecodeVerify_TokenCache(t *testing.T) {
 				t.Fatalf("unexpected error: %q", err)
 			}
 
-			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value)
+			k := createTokenCacheKey(ast.String(jwt), keysTerm.Value, "")
 			if _, ok := bctx.InterQueryBuiltinValueCache.GetCache(tokenCacheName).Get(k); !ok {
 				t.Fatal("expected token to be cached")
 			}
@@ -1251,7 +1251,7 @@ func TestBuiltinJWTVerify_TokenCache(t *testing.T) {
 					t.Fatalf("unexpected error: %q", err)
 				}
 
-				k := createTokenCacheKey(ast.String(tc.jwt), ast.String(tc.key))
+				k := createTokenCacheKey(ast.String(tc.jwt), ast.String(tc.key), tc.note)
 				if _, ok := bctx.InterQueryBuiltinValueCache.GetCache(tokenCacheName).Get(k); !ok {
 					t.Fatal("expected token to be cached")
 				}
@@ -1264,7 +1264,7 @@ func TestBuiltinJWTVerify_TokenCache(t *testing.T) {
 					t.Fatalf("unexpected error: %q", err)
 				}
 
-				k := createTokenCacheKey(ast.String(tc.jwt), ast.String(tc.badKey))
+				k := createTokenCacheKey(ast.String(tc.jwt), ast.String(tc.badKey), tc.note)
 				if _, ok := bctx.InterQueryBuiltinValueCache.GetCache(tokenCacheName).Get(k); !ok {
 					t.Fatal("expected token to be cached")
 				}
@@ -1387,4 +1387,130 @@ func TestBuiltinJWTDecodeVerify(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestJWTInterQueryCacheAlgorithmIsolation(t *testing.T) {
+	t.Parallel()
+
+	newCacheCtx := func(t *testing.T) BuiltinContext {
+		t.Helper()
+		cfg, err := cache.ParseCachingConfig([]byte(`{"inter_query_builtin_value_cache":{"named":{"io_jwt":{"disabled":false,"max_num_entries":32}}}}`))
+		if err != nil {
+			t.Fatalf("ParseCachingConfig: %v", err)
+		}
+		return BuiltinContext{
+			Context:                     t.Context(),
+			Time:                        ast.NumberTerm(int64ToJSONNumber(time.Now().UnixNano())),
+			InterQueryBuiltinValueCache: cache.NewInterQueryValueCache(t.Context(), cfg),
+		}
+	}
+
+	evalBool := func(t *testing.T, fn func(BuiltinContext, []*ast.Term, func(*ast.Term) error) error, bctx BuiltinContext, operands []*ast.Term) bool {
+		t.Helper()
+		var out bool
+		if err := fn(bctx, operands, func(r *ast.Term) error {
+			out = bool(r.Value.(ast.Boolean))
+			return nil
+		}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return out
+	}
+
+	evalDecodeVerify := func(t *testing.T, bctx BuiltinContext, jwt string, constraints *ast.Term) bool {
+		t.Helper()
+		var valid bool
+		if err := builtinJWTDecodeVerify(bctx, []*ast.Term{ast.StringTerm(jwt), constraints}, func(r *ast.Term) error {
+			valid = bool(r.Value.(*ast.Array).Get(ast.NumberTerm("0")).Value.(ast.Boolean))
+			return nil
+		}); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		return valid
+	}
+
+	const (
+		hs256JWT    = `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjoiYWxpY2UiLCJhenAiOiJhbGljZSIsInN1Ym9yZGluYXRlcyI6W10sImhyIjpmYWxzZX0.rz3jTY033z-NrKfwrK89_dcLF7TN4gwCMj-fVBDyLoM`
+		hsSecret    = `secret`
+		rs256JWT    = `eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.eyJmb28iOiJiYXIiLCJuYmYiOjE0NDQ0Nzg0MDB9.N0-EVdv5pvUfZYFRzMGnsWpNLHgwMEgViPwpuLBEtt32682OgnOK-N4X-2gpQEjQIbUr0IFym8YsRQU9GZvqQP72Sd6yOQNGSNeE74DpUZCAjBa9SBIb1UlD2MxZB-e7YJiEyo7pZhimaqorXrgorlaXYGMvsCFWDYmBLzGaGYaGJyEpkZHzHb7ujsDrJJjdEtDV3kh13gTHzLPvqnoXuuxelXye_8LPIhvgDy52gT4shUEso71pJCMv_IqAR19ljVE17lJzoi6VhRn6ReNUE-yg4KfCO4Ypnuu-mcQr7XtmSYoWkX72L5UQ-EyWkoz-w0SYKoJTPzHkTL2thYStksVpeNkGuck25aUdtrQgmPbao0QOWBFlkg03e6mPCD2-aXOt1ofth9mZGjxWMHX-mUqHaNmaWM3WhRztJ73hWrmB1YOdYQtOEHejfvR_td5tqIw4W6ufRy2ScOypGQe7kNaUZxpgxZ1927ZGNiQgawIOAQwXOcFx1JNSEIeg55-cYJrHPxsXGOB9ZxW-qnswmFJp474iUVXjzGhLexJDXBwvKGs_O3JFjMsvyV9_hm7bnQU0vG_HgPYs5i9VOHRMujq1vFBcm52TFVOBGdWaGfb9RRdLLYvVkJLk0Poh19rsCWb7-Vc3mAaGGpvuk4Wv-PnGGNC-V-FQqIbijHDrn_g`
+		rs256PubKey = "-----BEGIN CERTIFICATE-----\nMIIFiDCCA3ACCQCGV6XsfG/oRTANBgkqhkiG9w0BAQUFADCBhTELMAkGA1UEBhMC\nVVMxEzARBgNVBAgMCkNhbGlmb3JuaWExFTATBgNVBAcMDFJlZHdvb2QgQ2l0eTEO\nMAwGA1UECgwFU3R5cmExDDAKBgNVBAsMA0RldjESMBAGA1UEAwwJbG9jYWxob3N0\nMRgwFgYJKoZIhvcNAQkBFglhc2hAc3R5cmEwHhcNMTgwMzA2MDAxNTU5WhcNMTkw\nMzA2MDAxNTU5WjCBhTELMAkGA1UEBhMCVVMxEzARBgNVBAgMCkNhbGlmb3JuaWEx\nFTATBgNVBAcMDFJlZHdvb2QgQ2l0eTEOMAwGA1UECgwFU3R5cmExDDAKBgNVBAsM\nA0RldjESMBAGA1UEAwwJbG9jYWxob3N0MRgwFgYJKoZIhvcNAQkBFglhc2hAc3R5\ncmEwggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQDucnAwTRA0zqDQ671L\nKWOVwhjhycFyzyhZUd7vhsnslOBiYM6TYIDXhETfAk2RQoRE/9xF16woMD8FOglc\nlSuhi+GNfFRif6LfArm84ZFj1ZS1MX2logikhXhRJQ7AOHe5+ED0re3KH5lWyqfz\nR6bQuPYwTQSBJy6Tq7T9RiOM29yadCX64OaCEbzEFmHtNlbb5px4zCVvgskg/fpV\nGGCMpAYjGDatbxE5eAloVs1EJuI5RSqWr1JRm6EejxM04BFdfGn1HgWrsKXtlvBa\n00/AC0zXL5n6LK7+L3WbRguVTZcE4Yu70gDwhmM+VsKeT9LKClX003BNj0NJDRB9\ndw9MaWxsXDNHNOWEfbnASXeP7ZRv3D81ftij6P8SL14ZnxyrRty8TAN4ij3wd41l\nastRQCtrJFi+HzO606XOp6HDzBoWT0DGl8Sn2hZ6RLPyBnD04vvvcSGeCVjHGOQ8\nc3OTroK58u5MR/q4T00sTkeeVAxuKoEWKsjIBYYrJTe/a2mEq9yiDGbPNYDnWnQZ\njSUZm+Us23Y2sm/agZ5zKXcEuoecGL6sYCixr/xeB9BPxEiTthH+0M8OY99qpIhz\nSmj41wdgQfzZi/6B8pIr77V/KywYKxJEmzw8Uy48aC/rZ8WsT8QdKwclo1aiNJhx\n79OvGbZFoeHD/w7igpx+ttpF/wIDAQABMA0GCSqGSIb3DQEBBQUAA4ICAQC3wWUs\nfXz+aSfFVz+O3mLFkr65NIgazbGAySgMgMNVuadheIkPL4k21atyflfpx4pg9FGv\n40vWCLMajpvynfz4oqah0BACnpqzQ8Dx6HYkmlXK8fLB+WtPrZBeUEsGPKuJYt4M\nd5TeY3VpNgWOPXmnE4lvxHZqh/8OwmOpjBfC9E3e2eqgwiwOkXnMaZEPgKP6JiWk\nEFaQ9jgMQqJZnNcv6NmiqqsZeI0/NNjBpkmEWQl+wLegVusHiQ0FMBMQ0taEo21r\nzUwHoNJR3h3wgGQiKxKOH1FUKHBV7hEqObLraD/hfG5xYucJfvvAAP1iH0ycPs+9\nhSccrn5/HY1c9AZnW8Kh7atp/wFP+sHjtECWK/lUmXfhASS293hprCpJk2n9pkmR\nziXKJhjwkxlC8NcHuiVfaxdfDa4+1Qta2gK7GEypbvLoEmIt/dsYUsxUg84lwJJ9\nnyC/pfZ5a8wFSf186JeVH4kHd3bnkzlQz460HndOMSJ/Xi1wSfuZlOVupFf8TVKl\np4j28MTLH2Wqx50NssKThdaX6hoCiMqreYa+EVaN1f/cIGQxZSCzdzMCKqdB8lKB\n3Eax+5zsIa/UyPwGxZcyXBRHAlz5ZnkjuRxInyiMkBWWz3IZXjTe6Fq8BNd2UWNc\nw35+2nO5n1LKXgR2+nzhZUOk8TPsi9WUywRluQ==\n-----END CERTIFICATE-----"
+	)
+
+	t.Run("decode_verify isolates alg constraint", func(t *testing.T) {
+		t.Parallel()
+		bctx := newCacheCtx(t)
+		unconstrained := ast.ObjectTerm(ast.Item(ast.StringTerm("secret"), ast.StringTerm(hsSecret)))
+		strictHS512 := ast.ObjectTerm(
+			ast.Item(ast.StringTerm("secret"), ast.StringTerm(hsSecret)),
+			ast.Item(ast.StringTerm("alg"), ast.StringTerm("HS512")),
+		)
+		strictHS256 := ast.ObjectTerm(
+			ast.Item(ast.StringTerm("secret"), ast.StringTerm(hsSecret)),
+			ast.Item(ast.StringTerm("alg"), ast.StringTerm("HS256")),
+		)
+
+		if got := evalDecodeVerify(t, bctx, hs256JWT, strictHS512); got {
+			t.Fatal("expected HS512 check on HS256 token to be false")
+		}
+		if got := evalDecodeVerify(t, bctx, hs256JWT, unconstrained); !got {
+			t.Fatal("expected unconstrained check on HS256 token to be true")
+		}
+		if got := evalDecodeVerify(t, bctx, hs256JWT, strictHS512); got {
+			t.Fatal("expected HS512 check to remain false after unconstrained verification populated cache")
+		}
+		if got := evalDecodeVerify(t, bctx, hs256JWT, strictHS256); !got {
+			t.Fatal("expected HS256 check on HS256 token to be true")
+		}
+	})
+
+	t.Run("verify_hs256 then verify_hs512", func(t *testing.T) {
+		t.Parallel()
+		bctx := newCacheCtx(t)
+		ops := []*ast.Term{ast.StringTerm(hs256JWT), ast.StringTerm(hsSecret)}
+		if !evalBool(t, builtinJWTVerifyHS256, bctx, ops) {
+			t.Fatal("expected verify_hs256 to return true")
+		}
+		if evalBool(t, builtinJWTVerifyHS512, bctx, ops) {
+			t.Fatal("expected verify_hs512 to return false for HS256 token")
+		}
+	})
+
+	t.Run("verify_hs512 then verify_hs256", func(t *testing.T) {
+		t.Parallel()
+		bctx := newCacheCtx(t)
+		ops := []*ast.Term{ast.StringTerm(hs256JWT), ast.StringTerm(hsSecret)}
+		if evalBool(t, builtinJWTVerifyHS512, bctx, ops) {
+			t.Fatal("expected verify_hs512 to return false for HS256 token")
+		}
+		if !evalBool(t, builtinJWTVerifyHS256, bctx, ops) {
+			t.Fatal("expected verify_hs256 to return true")
+		}
+	})
+
+	t.Run("verify_rs256 then verify_rs512 and verify_ps256", func(t *testing.T) {
+		t.Parallel()
+		bctx := newCacheCtx(t)
+		ops := []*ast.Term{ast.StringTerm(rs256JWT), ast.StringTerm(rs256PubKey)}
+		if !evalBool(t, builtinJWTVerifyRS256, bctx, ops) {
+			t.Fatal("expected verify_rs256 to return true")
+		}
+		if evalBool(t, builtinJWTVerifyRS512, bctx, ops) {
+			t.Fatal("expected verify_rs512 to return false for RS256 token")
+		}
+		if evalBool(t, builtinJWTVerifyPS256, bctx, ops) {
+			t.Fatal("expected verify_ps256 to return false for RS256 token")
+		}
+	})
+
+	t.Run("verify_rs512 then verify_rs256", func(t *testing.T) {
+		t.Parallel()
+		bctx := newCacheCtx(t)
+		ops := []*ast.Term{ast.StringTerm(rs256JWT), ast.StringTerm(rs256PubKey)}
+		if evalBool(t, builtinJWTVerifyRS512, bctx, ops) {
+			t.Fatal("expected verify_rs512 to return false for RS256 token")
+		}
+		if !evalBool(t, builtinJWTVerifyRS256, bctx, ops) {
+			t.Fatal("expected verify_rs256 to return true")
+		}
+	})
 }

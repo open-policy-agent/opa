@@ -32,9 +32,11 @@ If you have an idea for a new feature, **file an
 issue** to discuss it first. This again allows you to get feedback from
 the maintainer team and the community before you start working on it.
 
-If you'd like to work on an existing issue that's been stale for quite some time,
-it's a good idea to comment on the issue first to check if it's still relevant, and
-if there are additional details that might have emerged since it was last updated.
+You do not need to ask permission to work on an existing issue, and issues are not
+always assigned. Anyone can pick one up. Issues can be incomplete, out of date, or hard
+to fix without expert knowledge. For older or more complex issues, it is best to share
+your plan in a comment first and ask for design help. Sharing what you are working on
+also helps others avoid duplicate work.
 
 If you want to chat to the maintainers before opening an issue or about anything
 else, head over to

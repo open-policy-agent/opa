@@ -44,6 +44,26 @@ type typeChecker struct {
 	withTrees           map[string]*typeTreeNode
 	replacedRules       func() map[*Rule]struct{}
 	replaced            map[*Rule]struct{}
+	funcRules           func(Ref) []*Rule
+	calls               *checkedCalls
+	dedupedRefs         map[*Expr][]Ref
+	// callArgs is set when checking a function body against the argument
+	// types of a call.
+	callArgs bool
+}
+
+// checkedCalls holds the environments that the bodies of functions were checked
+// in, and the results of checking them against the argument types of calls, as
+// many calls pass the same types.
+type checkedCalls struct {
+	envs    map[*Rule]*TypeEnv
+	results map[*Rule][]checkedCall
+}
+
+type checkedCall struct {
+	args    []types.Type
+	errs    Errors
+	applies bool
 }
 
 // newTypeChecker returns a new typeChecker object that has no errors.
@@ -74,7 +94,7 @@ func (tc *typeChecker) newEnv(exist *TypeEnv) *TypeEnv {
 // the compilation that produced them, and the builtins in those closures are
 // already recorded by checkClosures.
 func (tc *typeChecker) copyForEnv() *typeChecker {
-	return tc.copy().WithRequiredCapabilities(nil)
+	return tc.copy().WithRequiredCapabilities(nil).WithDedupedRefs(nil)
 }
 
 func (tc *typeChecker) copy() *typeChecker {
@@ -89,11 +109,20 @@ func (tc *typeChecker) copy() *typeChecker {
 		WithBuiltins(tc.builtins).
 		WithDependentsResolver(tc.dependentsResolver).
 		WithDependenciesResolver(tc.dependencies).
-		WithRequiredCapabilities(tc.required)
+		WithFunctionRules(tc.funcRules).
+		WithRequiredCapabilities(tc.required).
+		WithDedupedRefs(tc.dedupedRefs)
 	// Closures are checked while CheckTypes runs, and need the rule
 	// environments it has recorded.
 	cpy.withTargets = tc.withTargets
+	cpy.calls = tc.calls
+	cpy.callArgs = tc.callArgs
 	return cpy
+}
+
+func (tc *typeChecker) WithDedupedRefs(refs map[*Expr][]Ref) *typeChecker {
+	tc.dedupedRefs = refs
+	return tc
 }
 
 func (tc *typeChecker) WithRequiredCapabilities(c *Capabilities) *typeChecker {
@@ -161,6 +190,14 @@ func (tc *typeChecker) WithDependenciesResolver(f dependenciesResolver) *typeChe
 	return tc
 }
 
+// WithFunctionRules sets the function used to look up the rules defining a
+// function, so that their bodies can be checked against the argument types of
+// calls to it.
+func (tc *typeChecker) WithFunctionRules(f func(Ref) []*Rule) *typeChecker {
+	tc.funcRules = f
+	return tc
+}
+
 func (tc *typeChecker) WithInputType(tpe types.Type) *typeChecker {
 	tc.input = tpe
 	return tc
@@ -206,10 +243,11 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 	var errors []*Error
 
 	env = tc.newEnv(env)
-	vis := newRefChecker(env, tc.varRewriter)
+	vis := newRefChecker(env, tc.varRewriter, tc.dedupedRefs)
 	gv := NewGenericVisitor(vis.Visit)
 
 	var withExprs []*Expr
+	hasDedupedErrs := false
 	for _, bexpr := range body {
 		WalkExprs(bexpr, func(expr *Expr) bool {
 			exprEnv, exprVis, exprGV := env, vis, gv
@@ -219,7 +257,7 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 
 				if withEnv := tc.withEnv(env, expr); withEnv != env {
 					exprEnv = withEnv
-					exprVis = newRefChecker(withEnv, tc.varRewriter)
+					exprVis = newRefChecker(withEnv, tc.varRewriter, tc.dedupedRefs)
 					exprGV = NewGenericVisitor(exprVis.Visit)
 				}
 			}
@@ -227,10 +265,24 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 			closureErrs := tc.checkClosures(exprEnv, expr)
 			errors = append(errors, closureErrs...)
 
+			// In a function body checked against the argument types of a call, a
+			// negated expression is true if what it negates can't succeed, like
+			// not x.field when the argument has no field. Negated calls to
+			// functions are still checked, as one that can't succeed is likely a
+			// mistake.
+			negationHolds := tc.callArgs && expr.IsNegated() && !callsFunction(expr)
+
 			// reset errors from previous iteration
 			exprVis.errs = nil
+			exprVis.dedupedErrs = nil
 			exprGV.Walk(expr)
-			errors = append(errors, exprVis.errs...)
+			if !negationHolds {
+				if len(exprVis.dedupedErrs) > 0 {
+					hasDedupedErrs = true
+					errors = append(errors, exprVis.dedupedErrs...)
+				}
+				errors = append(errors, exprVis.errs...)
+			}
 
 			if err := tc.checkExpr(exprEnv, expr); err != nil {
 				hasClosureErrors := len(closureErrs) > 0
@@ -239,8 +291,12 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 				// this case, if an error occurred in a ref or closure contained in
 				// this expression, and the error is due to a nil type, then it's
 				// likely to be the result of the more specific error.
-				skip := (hasClosureErrors || hasRefErrors) && causedByNilType(err)
+				skip := negationHolds || ((hasClosureErrors || hasRefErrors) && causedByNilType(err))
 				if !skip {
+					errors = append(errors, err)
+				}
+			} else if exprEnv == env {
+				if err := tc.checkCallBodies(env, expr); err != nil {
 					errors = append(errors, err)
 				}
 			}
@@ -249,6 +305,10 @@ func (tc *typeChecker) CheckBody(env *TypeEnv, body Body) (*TypeEnv, Errors) {
 	}
 
 	errors = append(errors, tc.checkWithTargets(env, withExprs)...)
+
+	if hasDedupedErrs && len(errors) > 1 {
+		Errors(errors).Sort()
+	}
 
 	tc.err(errors...)
 	return env, errors
@@ -267,12 +327,17 @@ func (tc *typeChecker) CheckTypes(env *TypeEnv, sorted []util.T, as *AnnotationS
 			deps:     map[string][]*Rule{},
 		}
 	}
+	if tc.funcRules != nil {
+		tc.calls = &checkedCalls{envs: map[*Rule]*TypeEnv{}, results: map[*Rule][]checkedCall{}}
+	}
 	for _, s := range sorted {
 		tc.checkRule(env, as, s.(*Rule))
 	}
 	// The returned env keeps tc to type closures lazily, which needs none of
 	// the recorded environments.
 	tc.withTargets = nil
+	tc.calls = nil
+	tc.dedupedRefs = nil
 	tc.errs.Sort()
 	return env, tc.errs
 }
@@ -351,21 +416,16 @@ func (tc *typeChecker) checkRule(env *TypeEnv, as *AnnotationSet, rule *Rule) {
 			continue
 		}
 
-		prefixRef, t := getPrefix(env, ref)
-		if t == nil || len(prefixRef) == len(ref) {
-			env.tree.Put(ref, refType)
-		} else {
-			newType, err := override(ref[len(prefixRef):], t, refType, rule)
-			if err != nil {
-				tc.err(err)
-				continue
-			}
-			env.tree.Put(prefixRef, newType)
+		if err := putSchemaType(env, ref, refType, rule); err != nil {
+			tc.err(err)
 		}
 	}
 
 	if len(schemaAnnots) > 0 && tc.withTargets != nil {
 		tc.withTargets.envs[rule] = env
+	}
+	if tc.calls != nil && len(rule.Head.Args) > 0 {
+		tc.calls.envs[rule] = env
 	}
 
 	cpy, err := tc.CheckBody(env, rule.Body)
@@ -637,6 +697,274 @@ func (tc *typeChecker) checkExprBuiltin(env *TypeEnv, expr *Expr) *Error {
 	return nil
 }
 
+// checkCallBodies checks the bodies of the function that expr calls against the
+// types of the arguments passed. These can be more precise than the types
+// inferred for the parameters, which only reflect how the bodies use them, e.g.
+// when an argument has a schema type. The definitions of a function are
+// alternatives, so an error is only returned if none of them can succeed. Those
+// that aren't meant to handle the types passed, like one checking is_object(x)
+// when a string is passed, are left out.
+func (tc *typeChecker) checkCallBodies(env *TypeEnv, expr *Expr) *Error {
+	if tc.calls == nil || !expr.IsCall() {
+		return nil
+	}
+
+	name := expr.Operator()
+	if !name.HasPrefix(DefaultRootRef) {
+		return nil
+	}
+
+	ftpe, ok := env.GetByRef(name).(*types.Function)
+	if !ok {
+		return nil
+	}
+
+	params := ftpe.FuncArgs().Args
+	operands := expr.Operands()
+	if len(operands) < len(params) {
+		return nil
+	}
+
+	args := make([]types.Type, len(params))
+	refined := false
+	for i := range params {
+		args[i] = env.GetByValue(operands[i].Value)
+		if args[i] == nil || types.Nil(args[i]) {
+			args[i] = params[i]
+		} else if !refined {
+			refined = types.Compare(args[i], params[i]) != 0 && types.Compare(args[i], types.A) != 0
+		}
+	}
+	if !refined {
+		return nil
+	}
+
+	var errs Errors
+	for _, rule := range tc.funcRules(name) {
+		for r := rule; r != nil; r = r.Else {
+			ruleErrs, applies := tc.checkCallBody(r, args)
+			if !applies {
+				continue
+			}
+			if len(ruleErrs) == 0 {
+				return nil
+			}
+			errs = append(errs, ruleErrs...)
+		}
+	}
+	if len(errs) == 0 {
+		return nil
+	}
+
+	return newCallError(expr.Location, name, errs)
+}
+
+// checkCallBody checks the body of rule, a function definition, with its
+// parameters typed as args, and returns the errors found. It returns false if
+// the definition doesn't apply to args, as its head doesn't match them, or a
+// type check in its body rejects them.
+func (tc *typeChecker) checkCallBody(rule *Rule, args []types.Type) (Errors, bool) {
+	for _, c := range tc.calls.results[rule] {
+		if slices.EqualFunc(c.args, args, func(a, b types.Type) bool { return types.Compare(a, b) == 0 }) {
+			return c.errs, c.applies
+		}
+	}
+
+	env, ok := tc.calls.envs[rule]
+	if !ok {
+		return nil, true
+	}
+	env = env.wrap()
+
+	var errs Errors
+	applies := true
+	for i, arg := range rule.Head.Args {
+		if applies = unify1(env, arg, args[i], false); !applies {
+			break
+		}
+	}
+	if applies {
+		// The builtins called were recorded when the function was first checked.
+		checker := tc.copy().WithRequiredCapabilities(nil)
+		checker.callArgs = true
+		env, errs = checker.CheckBody(env, rule.Body)
+		if applies = !typeGuardFails(env, rule.Body); !applies {
+			errs = nil
+		}
+	}
+
+	tc.calls.results[rule] = append(tc.calls.results[rule], checkedCall{args: args, errs: errs, applies: applies})
+
+	return errs, applies
+}
+
+// callsFunction reports whether expr is a call to a function defined in policy.
+// A call in a not block, as with future.keywords.not, doesn't count, as a field
+// missing from its arguments makes the block true at runtime.
+func callsFunction(expr *Expr) bool {
+	return expr.IsCall() && expr.Operator().HasPrefix(DefaultRootRef)
+}
+
+// typeGuards maps the built-in functions that check the type of a value to the
+// name of that type.
+var typeGuards = map[string]string{
+	IsArray.Name:   "array",
+	IsBoolean.Name: "boolean",
+	IsNull.Name:    "null",
+	IsNumber.Name:  "number",
+	IsObject.Name:  "object",
+	IsSet.Name:     "set",
+	IsString.Name:  "string",
+}
+
+// typeGuardFails reports whether body has a check on the type of a value that
+// the type of the value in env can never pass. Only these checks, and their
+// negations with not, are recognized as top-level expressions of body:
+//
+//   - is_object(x), and the other is_<type> built-in functions
+//   - type_name(x) compared to a string with ==, = or !=, also through
+//     t := type_name(x)
+//   - x != null
+//
+// Checks inside comprehensions or every, made through another function, or
+// written differently, like type_name(x) in {"object", "array"},
+// is_object(x) == true or type_name(x) == t, aren't recognized. Definitions
+// using them are checked against types they aren't meant to handle.
+func typeGuardFails(env *TypeEnv, body Body) bool {
+	// The values that the outputs of type_name calls are the type names of.
+	var typeNames map[Var]*Term
+	typeNameOf := func(t *Term) *Term {
+		if v, ok := t.Value.(Var); ok {
+			return typeNames[v]
+		}
+		return nil
+	}
+
+	for _, expr := range body {
+		if !expr.IsCall() {
+			continue
+		}
+
+		name := expr.Operator().String()
+		operands := expr.Operands()
+
+		if typeName, ok := typeGuards[name]; ok {
+			if len(operands) == 1 && typeCheckFails(env, operands[0], typeName, expr.Negated) {
+				return true
+			}
+			continue
+		}
+
+		if len(operands) != 2 {
+			continue
+		}
+
+		switch name {
+		case TypeNameBuiltin.Name:
+			if v, ok := operands[1].Value.(Var); ok {
+				if typeNames == nil {
+					typeNames = map[Var]*Term{}
+				}
+				typeNames[v] = operands[0]
+			}
+		case Equality.Name, Equal.Name, NotEqual.Name:
+			negated := expr.Negated != (name == NotEqual.Name)
+			// Comparing x to null with == or = types x as null rather than
+			// checking it, so only != is a check.
+			if name == NotEqual.Name {
+				if x := comparedToNull(operands); x != nil {
+					if typeCheckFails(env, x, "null", negated) {
+						return true
+					}
+					continue
+				}
+			}
+
+			x, other := typeNameOf(operands[0]), operands[1]
+			if x == nil {
+				x, other = typeNameOf(operands[1]), operands[0]
+			}
+			if x == nil {
+				continue
+			}
+			switch s := other.Value.(type) {
+			case String:
+				if typeCheckFails(env, x, string(s), negated) {
+					return true
+				}
+			case Var:
+				// t := type_name(x) assigns the output of type_name to t.
+				if name == Equality.Name && !expr.Negated {
+					typeNames[s] = x
+				}
+			}
+		}
+	}
+
+	return false
+}
+
+// comparedToNull returns the operand compared to null, or nil if neither operand
+// is null.
+func comparedToNull(operands []*Term) *Term {
+	if _, ok := operands[1].Value.(Null); ok {
+		return operands[0]
+	}
+	if _, ok := operands[0].Value.(Null); ok {
+		return operands[1]
+	}
+	return nil
+}
+
+// typeCheckFails reports whether the type of x in env is never typeName, or
+// always typeName if negated.
+func typeCheckFails(env *TypeEnv, x *Term, typeName string, negated bool) bool {
+	names := typeNamesOf(env.GetByValue(x.Value))
+	if names == nil {
+		return false
+	}
+	if negated {
+		return !slices.ContainsFunc(names, func(n string) bool { return n != typeName })
+	}
+	return !slices.Contains(names, typeName)
+}
+
+// typeNamesOf returns the names of the types, as returned by type_name, that
+// values of tpe can have, or nil if they can have any type.
+func typeNamesOf(tpe types.Type) []string {
+	switch t := tpe.(type) {
+	case types.Any:
+		var names []string
+		for _, t := range t {
+			n := typeNamesOf(t)
+			if n == nil {
+				return nil
+			}
+			names = append(names, n...)
+		}
+		return names
+	case *types.NamedType:
+		return typeNamesOf(t.Type)
+	case *types.Recursive:
+		return typeNamesOf(t.Unwrap())
+	case types.Null:
+		return []string{"null"}
+	case types.Boolean:
+		return []string{"boolean"}
+	case types.Number:
+		return []string{"number"}
+	case types.String:
+		return []string{"string"}
+	case *types.Array:
+		return []string{"array"}
+	case *types.Object:
+		return []string{"object"}
+	case *types.Set:
+		return []string{"set"}
+	}
+	return nil
+}
+
 func checkExprEq(env *TypeEnv, expr *Expr) *Error {
 	ops := expr.Operands()
 	num := len(ops)
@@ -828,7 +1156,7 @@ func (tc *typeChecker) checkWithTarget(env *TypeEnv, ref Ref, exprs []*Expr) *Er
 // otherwise whether env has a type for ref, for a prefix of it or for something
 // below it.
 func (tc *typeChecker) withTargetDefined(env *TypeEnv, ref Ref) (bool, *Error) {
-	rc := newRefChecker(env, tc.varRewriter)
+	rc := newRefChecker(env, tc.varRewriter, nil)
 	if err := rc.checkRef(env, env.tree, ref, 0); err != nil {
 		return false, err
 	}
@@ -886,6 +1214,18 @@ func (tc *typeChecker) withEnv(env *TypeEnv, expr *Expr) *TypeEnv {
 		}
 
 		if !isFunc {
+			// A number in the target indexes into an array, which the type tree
+			// cannot represent (the number would become an object key). Type the
+			// array being modified as any instead.
+			if i := slices.IndexFunc(target[1:], func(t *Term) bool {
+				_, ok := t.Value.(Number)
+				return ok
+			}); i >= 0 {
+				targets = append(targets, target[:i+1].GroundPrefix())
+				targetTypes = append(targetTypes, types.A)
+				continue
+			}
+
 			// A non-ground target replaces an unknown part of the document, so
 			// nothing more specific than any can be said about its prefix.
 			tpe := types.A
@@ -1198,14 +1538,16 @@ func (tc *typeChecker) err(errors ...*Error) {
 type refChecker struct {
 	env         *TypeEnv
 	errs        Errors
+	dedupedErrs Errors
 	varRewriter varRewriter
+	dedupedRefs map[*Expr][]Ref
 }
 
 func rewriteVarsNop(node Ref) Ref {
 	return node
 }
 
-func newRefChecker(env *TypeEnv, f varRewriter) *refChecker {
+func newRefChecker(env *TypeEnv, f varRewriter, dedupedRefs map[*Expr][]Ref) *refChecker {
 	if f == nil {
 		f = rewriteVarsNop
 	}
@@ -1213,6 +1555,17 @@ func newRefChecker(env *TypeEnv, f varRewriter) *refChecker {
 	return &refChecker{
 		env:         env,
 		varRewriter: f,
+		dedupedRefs: dedupedRefs,
+	}
+}
+
+func (rc *refChecker) checkDedupedRef(ref Ref) {
+	if err := rc.checkApply(rc.env, ref); err != nil {
+		rc.dedupedErrs = append(rc.dedupedErrs, err)
+		return
+	}
+	if err := rc.checkRef(rc.env, rc.env.tree, ref, 0); err != nil {
+		rc.dedupedErrs = append(rc.dedupedErrs, err)
 	}
 }
 
@@ -1221,6 +1574,9 @@ func (rc *refChecker) Visit(x any) bool {
 	case *ArrayComprehension, *ObjectComprehension, *SetComprehension:
 		return true
 	case *Expr:
+		for _, ref := range rc.dedupedRefs[x] {
+			rc.checkDedupedRef(ref)
+		}
 		switch terms := x.Terms.(type) {
 		case []*Term:
 			vis := NewGenericVisitor(rc.Visit)
@@ -1891,6 +2247,38 @@ func newArgError(loc *Location, builtinName Ref, msg string, have []types.Type, 
 	return err
 }
 
+// newCallError returns the error for a call to the function name when none of
+// its definitions can succeed for the types of the arguments passed, with the
+// errors found in them.
+func newCallError(loc *Location, name Ref, errs Errors) *Error {
+	err := NewError(TypeErr, loc, "%v: invalid argument(s)", name)
+	err.Details = &callErrDetail{Errors: errs}
+	return err
+}
+
+type callErrDetail struct {
+	Errors Errors `json:"errors"`
+}
+
+// Lines returns the errors found in the function bodies, indenting their
+// details beneath them.
+func (d *callErrDetail) Lines() []string {
+	var lines []string
+	for _, err := range d.Errors {
+		line := err.Message
+		if prefix := errorPrefix(err.Location); prefix != "" {
+			line = prefix + ": " + line
+		}
+		lines = append(lines, line)
+		if err.Details != nil {
+			for _, l := range err.Details.Lines() {
+				lines = append(lines, "\t"+l)
+			}
+		}
+	}
+	return lines
+}
+
 func getOneOfForNode(node *typeTreeNode) []Value {
 	return util.SortedFunc(node.Children().Keys(), Value.Compare)
 }
@@ -1932,21 +2320,66 @@ func getArgTypes(env *TypeEnv, args []*Term) (pre []types.Type) {
 	return pre
 }
 
-// getPrefix returns the shortest prefix of ref that exists in env
-func getPrefix(env *TypeEnv, ref Ref) (Ref, types.Type) {
-	if len(ref) == 1 {
-		t := env.GetByRef(ref)
-		if t != nil {
-			return ref, t
-		}
+// putSchemaType puts tpe, the type of a schema, at ref in the tree of env, which
+// wraps the environment a rule is checked in. If ref is within the type of a
+// document, that type is overridden at ref.
+//
+// The nodes of the enclosing tree along ref are copied into env's, so that
+// documents next to ref keep their types without them having to be computed:
+// for data, that would be the types of all rules.
+func putSchemaType(env *TypeEnv, ref Ref, tpe types.Type, rule *Rule) *Error {
+	root := env.tree.Child(ref[0].Value)
+	for e := env.next; root == nil && e != nil; e = e.next {
+		root = e.tree.Child(ref[0].Value)
 	}
-	for i := 1; i < len(ref); i++ {
-		t := env.GetByRef(ref[:i])
-		if t != nil {
-			return ref[:i], t
+
+	if root == nil {
+		if len(ref) > 1 && RootDocumentNames.Contains(ref[0]) {
+			// Nothing else is known about the root document.
+			obj, err := getObjectType(ref[1:], tpe, rule, dynamicAnyAny)
+			if err != nil {
+				return err
+			}
+			env.tree.Put(ref[:1], obj)
+			return nil
 		}
+		env.tree.Put(ref, tpe)
+		return nil
 	}
-	return nil, nil
+
+	// As override would, reject keys that cannot be in an object type, like vars.
+	if _, err := getKeys(ref[1:], rule); err != nil {
+		return err
+	}
+
+	parent, node := env.tree, root
+	for i := range ref {
+		switch {
+		case i == len(ref)-1:
+			parent.putChild(&typeTreeNode{key: ref[i].Value, value: tpe})
+			return nil
+		case node == nil:
+			parent.Put(ref[i:], tpe)
+			return nil
+		case node.Leaf():
+			newType, err := override(ref[i+1:], node.Value(), tpe, rule)
+			if err != nil {
+				return err
+			}
+			parent.putChild(&typeTreeNode{key: ref[i].Value, value: newType})
+			return nil
+		}
+
+		cpy := &typeTreeNode{key: node.key}
+		node.Children().Iter(func(_ Value, child *typeTreeNode) bool {
+			cpy.putChild(child)
+			return false
+		})
+		parent.putChild(cpy)
+		parent, node = cpy, node.Child(ref[i+1].Value)
+	}
+
+	return nil
 }
 
 var dynamicAnyAny = types.NewDynamicProperty(types.A, types.A)

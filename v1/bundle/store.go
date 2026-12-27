@@ -555,7 +555,7 @@ func activateBundles(opts *ActivateOpts) error {
 						}
 						dir[p[0]] = value
 
-						err = doDFS(dir, filepath.Dir(strings.Trim(path, "/")), *b.Manifest.Roots)
+						err = doDFS(dir, "", *b.Manifest.Roots)
 						if err != nil {
 							return err
 						}
@@ -778,7 +778,7 @@ func eraseBundles(ctx context.Context, store storage.Store, txn storage.Transact
 
 func eraseData(ctx context.Context, store storage.Store, txn storage.Transaction, roots map[string]struct{}) error {
 	for root := range roots {
-		path, ok := storage.ParsePathEscaped("/" + root)
+		path, ok := storage.ParsePath("/" + root)
 		if !ok {
 			return fmt.Errorf("manifest root path invalid: %v", root)
 		}
@@ -1062,7 +1062,7 @@ func writeDataAndModules(ctx context.Context, store storage.Store, txn storage.T
 
 func writeData(ctx context.Context, store storage.Store, txn storage.Transaction, roots []string, data map[string]any) error {
 	for _, root := range roots {
-		path, ok := storage.ParsePathEscaped("/" + root)
+		path, ok := storage.ParsePath("/" + root)
 		if !ok {
 			return fmt.Errorf("manifest root path invalid: %v", root)
 		}
@@ -1332,13 +1332,18 @@ func applyPatches(ctx context.Context, store storage.Store, txn storage.Transact
 		case "upsert":
 			op = storage.AddOp
 
-			exists, err := storage.Exists(ctx, store, txn, path[:len(path)-1])
-			if err != nil {
-				return err
-			}
-			if !exists {
-				if err := storage.MakeDir(ctx, store, txn, path[:len(path)-1]); err != nil {
+			// A root path ("/", "", "///", or a missing path) has no parent
+			// directory to look up or create; the write replaces the root document.
+			if len(path) > 0 {
+				parent := path[:len(path)-1]
+				exists, err := storage.Exists(ctx, store, txn, parent)
+				if err != nil {
 					return err
+				}
+				if !exists {
+					if err := storage.MakeDir(ctx, store, txn, parent); err != nil {
+						return err
+					}
 				}
 			}
 		case "remove":

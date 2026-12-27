@@ -179,7 +179,7 @@ func TestCompileSolrE2E(t *testing.T) {
 		{name: "gte", policy: `include if input.fruits.price >= 11`, exp: []int{banana, cherry}},
 		{name: "gt, flipped operands", policy: `include if 11 < input.fruits.price`, exp: []int{banana}},
 		{name: "string range", policy: `include if input.fruits.name >= "c"`, exp: []int{cherry, orange}},
-		{name: "missing", policy: `include if not input.fruits.price != null`, exp: []int{orange}},
+		{name: "missing", policy: `include if not input.fruits.price != null`, exp: nil},
 		{name: "not equal null", policy: `include if input.fruits.price != null`, exp: []int{apple, banana, cherry}},
 		{name: "exists", policy: `include if input.fruits.price = _`, exp: []int{apple, banana, cherry}},
 		{name: "in", policy: `include if input.fruits.name in {"apple", "cherry", "pineapple"}`, exp: []int{apple, cherry}},
@@ -199,10 +199,10 @@ func TestCompileSolrE2E(t *testing.T) {
 			exp: []int{apple, banana},
 		},
 		{
-			// Like Rego with the improved `not`: `price` is undefined for orange, so the comparison is, and its negation holds.
-			name:   "not lt, missing field matches",
+			// Like Rego: `price` must be defined, so orange does not match.
+			name:   "not lt, missing field does not match",
 			policy: `include if not input.fruits.price < 12`,
-			exp:    []int{banana, orange},
+			exp:    []int{banana},
 		},
 		{
 			// Like Rego: `price` is undefined for orange, so the comparison is too.

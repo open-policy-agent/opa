@@ -145,7 +145,7 @@ func (o *Options) init() error {
 		o.Store = inmem.New()
 	}
 
-	if err := o.Hooks.Validate(); err != nil {
+	if err := plugins.ValidateHooks(o.Hooks); err != nil {
 		return fmt.Errorf("hooks: %w", err)
 	}
 

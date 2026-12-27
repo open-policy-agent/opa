@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/internal/future"
 	"github.com/open-policy-agent/opa/v1/ast"
@@ -26,9 +27,8 @@ import (
 const defaultLocationFile = "__format_default__"
 
 var (
-	expandedConst     = ast.NewBody(ast.NewExpr(ast.InternedTerm(true)))
-	commentsSlicePool = util.NewSlicePool[*ast.Comment](50)
-	negativeRow       = &ast.Location{Row: -1}
+	expandedConst = ast.NewBody(ast.NewExpr(ast.InternedTerm(true)))
+	negativeRow   = &ast.Location{Row: -1}
 )
 
 // Opts lets you control the code formatting via `AstWithOpts()`.
@@ -995,7 +995,11 @@ func (w *writer) writeHead(head *ast.Head, isDefault bool, isExpandedConst bool,
 
 		w.write(ref[0].String())
 		w.write("[")
-		w.write(ref[1].String())
+		if s, ok := ref[1].Value.(ast.String); ok {
+			w.write(w.formatRegoString(string(s), ref[1].Location))
+		} else {
+			w.write(ref[1].String())
+		}
 		w.write("]")
 	}
 
@@ -1769,18 +1773,6 @@ func (w *writer) writeWith(with *ast.With, comments []*ast.Comment, indented boo
 	return comments, nil
 }
 
-// saveComments saves a copy of the comments slice in a pooled slice to and returns it.
-// This is to avoid having to create a new slice every time we need to save comments.
-// The caller is responsible for putting the slice back in the pool when done.
-func saveComments(comments []*ast.Comment) *[]*ast.Comment {
-	cmlen := len(comments)
-	saved := commentsSlicePool.Get(cmlen)
-
-	copy(*saved, comments)
-
-	return saved
-}
-
 func (w *writer) writeTerm(term *ast.Term, comments []*ast.Comment) ([]*ast.Comment, error) {
 	return w.writeTermWithParens(false, term, comments)
 }
@@ -1829,8 +1821,8 @@ func (w *writer) writeTermWithParens(parens bool, term *ast.Term, comments []*as
 
 	currentLen := w.buf.Len()
 	currentLevel := w.level
-	currentComments := saveComments(comments)
-	defer commentsSlicePool.Put(currentComments)
+	// Comment slices are only resliced, never written to: no copy needed.
+	currentComments := comments
 
 	comments, err := w.writeTermParens(parens, term, comments)
 	if err != nil {
@@ -1847,7 +1839,7 @@ func (w *writer) writeTermWithParens(parens bool, term *ast.Term, comments []*as
 				}
 			}
 
-			comments, uErr := w.writeUnformatted(term.Location, *currentComments)
+			comments, uErr := w.writeUnformatted(term.Location, currentComments)
 			if uErr != nil {
 				return nil, uErr
 			}
@@ -1939,7 +1931,9 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 			return nil, err
 		}
 	case ast.String:
-		if term.Location.Text[0] == '`' {
+		if term.Location == nil || len(term.Location.Text) == 0 || term.Location.File == defaultLocationFile {
+			w.write(w.formatRegoString(string(x), term.Location))
+		} else if term.Location.Text[0] == '`' {
 			// To preserve raw strings, we need to output the original text,
 			w.writeBytes(term.Location.Text)
 		} else {
@@ -1959,7 +1953,7 @@ func (w *writer) writeTermParens(parens bool, term *ast.Term, comments []*ast.Co
 			if !found {
 				// If no quoted string was found, that means it is a key being formatted to a string
 				// e.g. partial_set.y to partial_set["y"]
-				w.write(x.String())
+				w.write(w.formatRegoString(string(x), term.Location))
 			} else {
 				w.writeBytes(quote)
 				w.writeBytes(after)
@@ -2081,6 +2075,7 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 		case *ast.Term:
 			if s, ok := x.Value.(ast.String); ok {
 				if ts.MultiLine {
+					w.checkValidUTF8(s, x.Location)
 					// Adjacent string parts are written as one piece of text, so collect them
 					// and write the text once the next part is not a string.
 					text += string(s)
@@ -2091,8 +2086,10 @@ func (w *writer) writeTemplateString(ts *ast.TemplateString, comments []*ast.Com
 					w.write(multiLineTemplateText(text, beforeExpr))
 					text = ""
 				} else {
-					str := ast.EscapeTemplateStringStringPart(s.String())
-					w.write(str[1 : len(str)-1])
+					if formatted := w.formatRegoString(string(s), x.Location); len(formatted) >= 2 {
+						str := ast.EscapeTemplateStringStringPart(formatted)
+						w.write(str[1 : len(str)-1])
+					}
 				}
 			} else {
 				s := x.String()
@@ -2159,10 +2156,32 @@ func (w *writer) writeBracketed(str string) {
 func (w *writer) writeRefStringPath(s ast.String, l *ast.Location) {
 	str := string(s)
 	if w.shouldBracketRefTerm(str, l) {
-		w.writeBracketed(s.String())
+		w.writeBracketed(w.formatRegoString(str, l))
 	} else {
 		w.write("." + str)
 	}
+}
+
+// formatRegoString returns s as a double-quoted Rego string, as written by
+// ast.String's String method, recording an error if s is not valid UTF-8.
+func (w *writer) formatRegoString(s string, loc *ast.Location) string {
+	if !w.checkValidUTF8(ast.String(s), loc) {
+		return ""
+	}
+	return ast.String(s).String()
+}
+
+// checkValidUTF8 records an error if s is not valid UTF-8. A Rego string can't
+// represent such bytes, and writing them any other way would change the value.
+func (w *writer) checkValidUTF8(s ast.String, loc *ast.Location) bool {
+	if utf8.ValidString(string(s)) {
+		return true
+	}
+	if loc == nil {
+		loc = &ast.Location{}
+	}
+	w.errs = append(w.errs, ast.NewError(ast.FormatErr, loc, "string %v is not valid UTF-8 and cannot be written in Rego", s))
+	return false
 }
 
 func (w *writer) shouldBracketRefTerm(s string, l *ast.Location) bool {
@@ -2528,7 +2547,10 @@ func (w *writer) writeIterable(elements []any, last *ast.Location, close *ast.Lo
 	// Return an error so that writeTerm will write the original formatting
 	if len(lines) == 1 {
 		for _, c := range comments {
-			if c.Location.Row > last.Row && c.Location.Row < close.Row {
+			if c.Location.Row >= close.Row {
+				break
+			}
+			if c.Location.Row > last.Row {
 				return comments, unexpectedCommentError{
 					newComment:    truncatedString(c.String(), 100),
 					newCommentRow: c.Location.Row,
@@ -2875,41 +2897,22 @@ func groupImports(imports []*ast.Import) [][]*ast.Import {
 }
 
 func partitionComments(comments []*ast.Comment, l *ast.Location) ([]*ast.Comment, *ast.Comment, []*ast.Comment) {
-	if len(comments) == 0 {
-		return nil, nil, nil
+	// comments are sorted by location, so those before l are a prefix.
+	i := 0
+	for i < len(comments) && comments[i].Location.Row < l.Row {
+		i++
 	}
-
-	numBefore, numAfter := 0, 0
-	for _, c := range comments {
-		switch cmp := c.Location.Row - l.Row; {
-		case cmp < 0:
-			numBefore++
-		case cmp > 0:
-			numAfter++
-		}
-	}
-
-	if numAfter == len(comments) {
-		return nil, nil, comments
-	}
-
 	var at *ast.Comment
-
-	before := make([]*ast.Comment, 0, numBefore)
-	after := make([]*ast.Comment, 0, numAfter)
-
-	for _, c := range comments {
-		switch cmp := c.Location.Row - l.Row; {
-		case cmp < 0:
-			before = append(before, c)
-		case cmp > 0:
-			after = append(after, c)
-		default:
-			at = c
-		}
+	j := i
+	for j < len(comments) && comments[j].Location.Row == l.Row {
+		at = comments[j]
+		j++
 	}
-
-	return before, at, after
+	var before []*ast.Comment
+	if i > 0 {
+		before = comments[:i:i]
+	}
+	return before, at, comments[j:]
 }
 
 func gatherImports(others []any) (imports []*ast.Import, rest []any) {

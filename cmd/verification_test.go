@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"os"
 	"path"
 	"path/filepath"
@@ -177,5 +178,177 @@ func TestInitRuntimeVerifiesBundleSignature(t *testing.T) {
 				t.Fatalf("Expected error to contain %q but got %v", tc.expErr, err)
 			}
 		})
+	}
+}
+
+// TestEvalVerifiesBundleSignature covers `opa eval -b --verification-key`.
+func TestEvalVerifiesBundleSignature(t *testing.T) {
+	tests := []struct {
+		note     string
+		signed   bool
+		tampered bool
+		pubKey   string
+		optimize int
+		expErr   string
+	}{
+		{
+			note:   "no key accepts unsigned bundle, as before",
+			pubKey: "",
+		},
+		{
+			note:   "no key accepts signed bundle without verifying it, as before",
+			signed: true,
+			pubKey: "",
+		},
+		{
+			note:   "key rejects unsigned bundle",
+			pubKey: "secret",
+			expErr: "bundle missing .signatures.json file",
+		},
+		{
+			note:   "key accepts signed bundle",
+			signed: true,
+			pubKey: "secret",
+		},
+		{
+			note:   "wrong key rejects signed bundle",
+			signed: true,
+			pubKey: "not-the-secret",
+			expErr: "failed to verify JWT signature",
+		},
+		{
+			note:     "no key accepts signed bundle changed after signing, as before",
+			signed:   true,
+			tampered: true,
+			pubKey:   "",
+		},
+		{
+			note:     "key rejects signed bundle changed after signing",
+			signed:   true,
+			tampered: true,
+			pubKey:   "secret",
+			expErr:   "digest mismatch",
+		},
+		{
+			note:     "optimized: no key rejects signed bundle, as before",
+			signed:   true,
+			pubKey:   "",
+			optimize: 1,
+			expErr:   "verification key not provided",
+		},
+		{
+			note:     "optimized: key accepts signed bundle",
+			signed:   true,
+			pubKey:   "secret",
+			optimize: 1,
+		},
+		{
+			note:     "optimized: key rejects unsigned bundle",
+			pubKey:   "secret",
+			optimize: 1,
+			expErr:   "bundle missing .signatures.json file",
+		},
+		{
+			note:     "optimized: wrong key rejects signed bundle",
+			signed:   true,
+			pubKey:   "not-the-secret",
+			optimize: 1,
+			expErr:   "failed to verify JWT signature",
+		},
+		{
+			note:     "optimized: key rejects signed bundle changed after signing",
+			signed:   true,
+			tampered: true,
+			pubKey:   "secret",
+			optimize: 1,
+			expErr:   "digest mismatch",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.note, func(t *testing.T) {
+			bundleFile := writeSignatureTestBundle(t, t.TempDir(), tc.signed, defaultPublicKeyID)
+			if tc.tampered {
+				changeSignedTestBundle(t, bundleFile)
+			}
+
+			params := newEvalCommandParams()
+			if err := params.bundlePaths.Set(bundleFile); err != nil {
+				t.Fatal(err)
+			}
+			params.pubKey = tc.pubKey
+			params.pubKeyID = defaultPublicKeyID
+			params.algorithm = "HS256"
+			if tc.optimize > 0 {
+				params.optimizationLevel = tc.optimize
+				params.entrypoints = newrepeatedStringFlag([]string{"test/p"})
+			}
+			if err := validateEvalParams(&params, []string{"data.test.p"}); err != nil {
+				t.Fatalf("Unexpected validation error: %v", err)
+			}
+
+			var buf bytes.Buffer
+			defined, err := eval([]string{"data.test.p"}, params, &buf, nil)
+
+			if tc.expErr == "" {
+				if err != nil || !defined {
+					t.Fatalf("Expected a defined result, got defined=%v, err=%v, output: %s", defined, err, buf.String())
+				}
+				return
+			}
+
+			if err == nil {
+				t.Fatalf("Expected error but got nil, output: %s", buf.String())
+			}
+			if msg := err.Error() + buf.String(); !strings.Contains(msg, tc.expErr) {
+				t.Fatalf("Expected error to contain %q but got %v, output: %s", tc.expErr, err, buf.String())
+			}
+		})
+	}
+}
+
+// changeSignedTestBundle rewrites the policy in the bundle at bundleFile, keeping
+// its signature, so that the policy no longer matches the digest that was signed.
+func changeSignedTestBundle(t *testing.T, bundleFile string) {
+	t.Helper()
+
+	f, err := os.Open(bundleFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bvc, err := buildVerificationConfig("secret", defaultPublicKeyID, "HS256", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := bundle.NewReader(f).WithBundleVerificationConfig(bvc).Read()
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mod := "package test\n\np := 8"
+	b.Modules[0].Raw = []byte(mod)
+	b.Modules[0].Parsed = ast.MustParseModule(mod)
+
+	var buf bytes.Buffer
+	if err := bundle.Write(&buf, b); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundleFile, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestEvalVerificationKeyRequiresBundle(t *testing.T) {
+	params := newEvalCommandParams()
+	params.dataPaths = newrepeatedStringFlag([]string{"x.rego"})
+	params.pubKey = "secret"
+
+	err := validateEvalParams(&params, []string{"data"})
+	if err == nil {
+		t.Fatal("Expected error but got nil")
+	}
+	if exp := "enable bundle mode (ie. --bundle) to verify bundle files or directories"; err.Error() != exp {
+		t.Fatalf("Expected error %q but got %q", exp, err.Error())
 	}
 }

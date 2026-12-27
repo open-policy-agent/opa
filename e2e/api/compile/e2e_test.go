@@ -406,7 +406,7 @@ func TestCompileHappyPathE2E(t *testing.T) {
 			name:    "not+internal.member_2",
 			policy:  `include if not input.fruits.name in {"apple", "cherry", "pineapple", "orange"}`,
 			expRows: []fruitRow{banana},
-			prisma:  true,
+			prisma:  false, // Prisma rejects `{name: {not: null}}` on the required column
 		},
 		{
 			name:    "not+lt",

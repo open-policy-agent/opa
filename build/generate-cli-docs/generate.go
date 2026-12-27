@@ -27,8 +27,10 @@ func main() {
 		cmdData = append(cmdData, cmdToData(c))
 	}
 
-	err := json.NewEncoder(os.Stdout).Encode(cmdData)
-	if err != nil {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+
+	if err := enc.Encode(cmdData); err != nil {
 		log.Fatal(err)
 	}
 }

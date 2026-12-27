@@ -2741,3 +2741,37 @@ func newOauth2AzureKVClient(t *testing.T, ts *testServer, ots *oauth2TestServer,
 	client.config.Credentials.OAuth2.AzureSigningPlugin = azureSign
 	return &client
 }
+
+// The JWT bearer grant signs with jwx, which has no ML-DSA support. The client
+// reads its signing key on the first request, as it does for every other key,
+// and that request must fail and name the algorithm.
+func TestOauth2JwtBearerRejectsMLDSASigningKey(t *testing.T) {
+	for _, alg := range []string{"ML-DSA-44", "ML-DSA-65", "ML-DSA-87"} {
+		config := fmt.Sprintf(`{
+			"name": "foo",
+			"url": "http://localhost",
+			"credentials": {
+				"oauth2": {
+					"grant_type": %q,
+					"signing_key": "pq",
+					"token_url": "https://localhost",
+					"scopes": ["profile", "opa"],
+					"additional_claims": {"aud": "test-audience", "iss": "test-issuer"}
+				}
+			}
+		}`, grantTypeJwtBearer)
+		ks := map[string]*keys.Config{"pq": {PrivateKey: "-----BEGIN PRIVATE KEY-----", Algorithm: alg}}
+
+		client, err := New([]byte(config), ks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = client.Do(t.Context(), "GET", "test")
+		if err == nil {
+			t.Fatalf("expected a request with a %s signing key to fail", alg)
+		}
+		if !strings.Contains(err.Error(), "unknown signature algorithm: "+alg) {
+			t.Fatalf("expected an unknown signature algorithm error, got: %v", err)
+		}
+	}
+}

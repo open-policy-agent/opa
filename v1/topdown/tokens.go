@@ -125,7 +125,7 @@ func builtinJWTDecode(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Ter
 
 // Implements RS256 JWT signature verification
 func builtinJWTVerifyRS256(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, sha256.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
+	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, "RS256", sha256.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
 		return rsa.VerifyPKCS1v15(
 			publicKey,
 			crypto.SHA256,
@@ -140,7 +140,7 @@ func builtinJWTVerifyRS256(bctx BuiltinContext, operands []*ast.Term, iter func(
 
 // Implements RS384 JWT signature verification
 func builtinJWTVerifyRS384(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, sha512.New384, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
+	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, "RS384", sha512.New384, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
 		return rsa.VerifyPKCS1v15(
 			publicKey,
 			crypto.SHA384,
@@ -155,7 +155,7 @@ func builtinJWTVerifyRS384(bctx BuiltinContext, operands []*ast.Term, iter func(
 
 // Implements RS512 JWT signature verification
 func builtinJWTVerifyRS512(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, sha512.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
+	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, "RS512", sha512.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
 		return rsa.VerifyPKCS1v15(
 			publicKey,
 			crypto.SHA512,
@@ -170,7 +170,7 @@ func builtinJWTVerifyRS512(bctx BuiltinContext, operands []*ast.Term, iter func(
 
 // Implements PS256 JWT signature verification
 func builtinJWTVerifyPS256(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, sha256.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
+	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, "PS256", sha256.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
 		return rsa.VerifyPSS(
 			publicKey,
 			crypto.SHA256,
@@ -186,7 +186,7 @@ func builtinJWTVerifyPS256(bctx BuiltinContext, operands []*ast.Term, iter func(
 
 // Implements PS384 JWT signature verification
 func builtinJWTVerifyPS384(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, sha512.New384, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
+	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, "PS384", sha512.New384, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
 		return rsa.VerifyPSS(
 			publicKey,
 			crypto.SHA384,
@@ -202,7 +202,7 @@ func builtinJWTVerifyPS384(bctx BuiltinContext, operands []*ast.Term, iter func(
 
 // Implements PS512 JWT signature verification
 func builtinJWTVerifyPS512(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, sha512.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
+	result, err := builtinJWTVerifyRSA(bctx, operands[0].Value, operands[1].Value, "PS512", sha512.New, func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error {
 		return rsa.VerifyPSS(
 			publicKey,
 			crypto.SHA512,
@@ -217,8 +217,8 @@ func builtinJWTVerifyPS512(bctx BuiltinContext, operands []*ast.Term, iter func(
 }
 
 // Implements RSA JWT signature verification.
-func builtinJWTVerifyRSA(bctx BuiltinContext, jwt ast.Value, keyStr ast.Value, hasher func() hash.Hash, verify func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error) (bool, error) {
-	return builtinJWTVerify(bctx, jwt, keyStr, hasher, func(publicKey any, digest []byte, signature []byte) error {
+func builtinJWTVerifyRSA(bctx BuiltinContext, jwt ast.Value, keyStr ast.Value, alg string, hasher func() hash.Hash, verify func(publicKey *rsa.PublicKey, digest []byte, signature []byte) error) (bool, error) {
+	return builtinJWTVerify(bctx, jwt, keyStr, alg, hasher, func(publicKey any, digest []byte, signature []byte) error {
 		publicKeyRsa, ok := publicKey.(*rsa.PublicKey)
 		if !ok {
 			return errors.New("incorrect public key type")
@@ -229,7 +229,7 @@ func builtinJWTVerifyRSA(bctx BuiltinContext, jwt ast.Value, keyStr ast.Value, h
 
 // Implements ES256 JWT signature verification.
 func builtinJWTVerifyES256(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, sha256.New, verifyES)
+	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, "ES256", sha256.New, verifyES)
 	if err == nil {
 		return iter(ast.InternedTerm(result))
 	}
@@ -238,7 +238,7 @@ func builtinJWTVerifyES256(bctx BuiltinContext, operands []*ast.Term, iter func(
 
 // Implements ES384 JWT signature verification
 func builtinJWTVerifyES384(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, sha512.New384, verifyES)
+	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, "ES384", sha512.New384, verifyES)
 	if err == nil {
 		return iter(ast.InternedTerm(result))
 	}
@@ -247,7 +247,7 @@ func builtinJWTVerifyES384(bctx BuiltinContext, operands []*ast.Term, iter func(
 
 // Implements ES512 JWT signature verification
 func builtinJWTVerifyES512(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, sha512.New, verifyES)
+	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, "ES512", sha512.New, verifyES)
 	if err == nil {
 		return iter(ast.InternedTerm(result))
 	}
@@ -276,7 +276,7 @@ func verifyES(publicKey any, digest []byte, signature []byte) (err error) {
 
 // Implements EdDSA JWT signature verification
 func builtinJWTVerifyEdDSA(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, nil, verifyEd25519)
+	result, err := builtinJWTVerify(bctx, operands[0].Value, operands[1].Value, "EdDSA", nil, verifyEd25519)
 	if err == nil {
 		return iter(ast.InternedTerm(result))
 	}
@@ -423,8 +423,8 @@ func getKeyByKid(kid string, keys []verificationKey) *verificationKey {
 }
 
 // Implements JWT signature verification.
-func builtinJWTVerify(bctx BuiltinContext, jwt ast.Value, keyStr ast.Value, hasher func() hash.Hash, verify func(publicKey any, digest []byte, signature []byte) error) (bool, error) {
-	if found, _, _, valid := getTokenFromCache(bctx, jwt, keyStr); found {
+func builtinJWTVerify(bctx BuiltinContext, jwt ast.Value, keyStr ast.Value, alg string, hasher func() hash.Hash, verify func(publicKey any, digest []byte, signature []byte) error) (bool, error) {
+	if found, _, _, valid := getTokenFromCache(bctx, jwt, keyStr, alg); found {
 		return valid, nil
 	}
 
@@ -458,7 +458,7 @@ func builtinJWTVerify(bctx BuiltinContext, jwt ast.Value, keyStr ast.Value, hash
 	}
 
 	done := func(valid bool) (bool, error) {
-		putTokenInCache(bctx, jwt, keyStr, nil, nil, valid)
+		putTokenInCache(bctx, jwt, keyStr, alg, nil, nil, valid)
 		return valid, nil
 	}
 
@@ -501,20 +501,20 @@ func builtinJWTVerify(bctx BuiltinContext, jwt ast.Value, keyStr ast.Value, hash
 
 // Implements HS256 (secret) JWT signature verification
 func builtinJWTVerifyHS256(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	return builtinJWTVerifyHS(bctx, operands, sha256.New, iter)
+	return builtinJWTVerifyHS(bctx, operands, "HS256", sha256.New, iter)
 }
 
 // Implements HS384 JWT signature verification
 func builtinJWTVerifyHS384(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	return builtinJWTVerifyHS(bctx, operands, sha512.New384, iter)
+	return builtinJWTVerifyHS(bctx, operands, "HS384", sha512.New384, iter)
 }
 
 // Implements HS512 JWT signature verification
 func builtinJWTVerifyHS512(bctx BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	return builtinJWTVerifyHS(bctx, operands, sha512.New, iter)
+	return builtinJWTVerifyHS(bctx, operands, "HS512", sha512.New, iter)
 }
 
-func builtinJWTVerifyHS(bctx BuiltinContext, operands []*ast.Term, hashF func() hash.Hash, iter func(*ast.Term) error) error {
+func builtinJWTVerifyHS(bctx BuiltinContext, operands []*ast.Term, alg string, hashF func() hash.Hash, iter func(*ast.Term) error) error {
 	jwt, err := builtins.StringOperand(operands[0].Value, 1)
 	if err != nil {
 		return err
@@ -526,7 +526,7 @@ func builtinJWTVerifyHS(bctx BuiltinContext, operands []*ast.Term, hashF func() 
 		return err
 	}
 
-	if found, _, _, valid := getTokenFromCache(bctx, jwt, astSecret); found {
+	if found, _, _, valid := getTokenFromCache(bctx, jwt, astSecret, alg); found {
 		return iter(ast.InternedTerm(valid))
 	}
 
@@ -551,7 +551,7 @@ func builtinJWTVerifyHS(bctx BuiltinContext, operands []*ast.Term, hashF func() 
 
 	valid := hmac.Equal(signature, mac.Sum(nil))
 
-	putTokenInCache(bctx, jwt, astSecret, nil, nil, valid)
+	putTokenInCache(bctx, jwt, astSecret, alg, nil, nil, valid)
 
 	return iter(ast.InternedTerm(valid))
 }
@@ -1028,7 +1028,7 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 		ast.Item(ast.InternedTerm("cert"), ast.InternedEmptyObject),
 	))
 
-	if found, th, tp, validSignature := getTokenFromCache(bctx, a, k); found {
+	if found, th, tp, validSignature := getTokenFromCache(bctx, a, k, constraints.alg); found {
 		if !validSignature {
 			// For the given token and key(s), the signature is invalid
 			return iter(unverified)
@@ -1056,7 +1056,7 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 				return err
 			}
 
-			putTokenInCache(bctx, a, k, header, payload, true)
+			putTokenInCache(bctx, a, k, constraints.alg, header, payload, true)
 		}
 	} else {
 		var p *ast.Term
@@ -1095,7 +1095,7 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 
 			if err := constraints.verify(header.kid, header.alg, token.header, token.payload, signature); err != nil {
 				if err == errSignatureNotVerified {
-					putTokenInCache(bctx, a, k, nil, nil, false)
+					putTokenInCache(bctx, a, k, constraints.alg, nil, nil, false)
 					return iter(unverified)
 				}
 				return err
@@ -1125,7 +1125,7 @@ func builtinJWTDecodeVerify(bctx BuiltinContext, operands []*ast.Term, iter func
 
 		header = token.decodedHeader
 
-		putTokenInCache(bctx, a, k, header, payload, true)
+		putTokenInCache(bctx, a, k, constraints.alg, header, payload, true)
 	}
 
 	// Check registered claim names against constraints or environment
@@ -1281,7 +1281,7 @@ type jwtCacheEntry struct {
 
 const tokenCacheName = "io_jwt"
 
-func getTokenFromCache(bctx BuiltinContext, serializedJwt ast.Value, publicKey ast.Value) (bool, ast.Object, ast.Object, bool) {
+func getTokenFromCache(bctx BuiltinContext, serializedJwt ast.Value, publicKey ast.Value, alg string) (bool, ast.Object, ast.Object, bool) {
 	if bctx.InterQueryBuiltinValueCache == nil {
 		return false, nil, nil, false
 	}
@@ -1291,7 +1291,7 @@ func getTokenFromCache(bctx BuiltinContext, serializedJwt ast.Value, publicKey a
 		return false, nil, nil, false
 	}
 
-	key := createTokenCacheKey(serializedJwt, publicKey)
+	key := createTokenCacheKey(serializedJwt, publicKey, alg)
 
 	entry, ok := c.Get(key)
 	if !ok {
@@ -1305,7 +1305,7 @@ func getTokenFromCache(bctx BuiltinContext, serializedJwt ast.Value, publicKey a
 	return false, nil, nil, false
 }
 
-func putTokenInCache(bctx BuiltinContext, serializedJwt ast.Value, publicKey ast.Value, header ast.Object, payload ast.Object, validSignature bool) {
+func putTokenInCache(bctx BuiltinContext, serializedJwt ast.Value, publicKey ast.Value, alg string, header ast.Object, payload ast.Object, validSignature bool) {
 	if bctx.InterQueryBuiltinValueCache == nil {
 		return
 	}
@@ -1315,15 +1315,15 @@ func putTokenInCache(bctx BuiltinContext, serializedJwt ast.Value, publicKey ast
 		return
 	}
 
-	key := createTokenCacheKey(serializedJwt, publicKey)
+	key := createTokenCacheKey(serializedJwt, publicKey, alg)
 
 	c.Insert(key, jwtCacheEntry{header: header, payload: payload, validSignature: validSignature})
 }
 
-func createTokenCacheKey(serializedJwt ast.Value, publicKey ast.Value) ast.Value {
-	// We need to create a key that is unique to the serialized JWT (for lookup) and the public key used to verify it,
-	// so that we don't get a misleading cached validation result for a different, invalid key.
-	return ast.NewArray(ast.NewTerm(serializedJwt), ast.NewTerm(publicKey))
+func createTokenCacheKey(serializedJwt ast.Value, publicKey ast.Value, alg string) ast.Value {
+	// Include the serialized JWT, verification key, and algorithm constraint so
+	// cached results are not reused across different algorithms.
+	return ast.NewArray(ast.NewTerm(serializedJwt), ast.NewTerm(publicKey), ast.StringTerm(alg))
 }
 
 func init() {

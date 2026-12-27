@@ -6,11 +6,16 @@
 package bundle
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 
 	"github.com/lestrrat-go/jwx/v3/jwa"
 	"github.com/lestrrat-go/jwx/v3/jwk"
 	"github.com/lestrrat-go/jwx/v3/jwt"
+
+	"github.com/open-policy-agent/opa/internal/mldsasig"
+	"github.com/open-policy-agent/opa/v1/util"
 )
 
 const defaultSignerID = "_default"
@@ -59,6 +64,11 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 		return "", err
 	}
 
+	// jwx v3 has no ML-DSA support, so OPA signs these tokens itself.
+	if mldsasig.IsAlgorithm(sc.Algorithm) {
+		return signMLDSA(token, sc.Algorithm, privateKey, keyID)
+	}
+
 	// Parse the algorithm string to jwa.SignatureAlgorithm
 	alg, ok := jwa.LookupSignatureAlgorithm(sc.Algorithm)
 	if !ok {
@@ -83,6 +93,31 @@ func (*DefaultSigner) GenerateSignedToken(files []FileInfo, sc *SigningConfig, k
 		return "", err
 	}
 	return string(signed), nil
+}
+
+// signMLDSA returns token as a compact JWS signed with ML-DSA.
+func signMLDSA(token jwt.Token, alg string, privateKey any, keyID string) (string, error) {
+	header, err := json.Marshal(struct {
+		Algorithm string `json:"alg"`
+		KeyID     string `json:"kid,omitempty"`
+		Type      string `json:"typ"`
+	}{Algorithm: alg, KeyID: keyID, Type: "JWT"})
+	if err != nil {
+		return "", err
+	}
+	payload, err := json.Marshal(token)
+	if err != nil {
+		return "", err
+	}
+
+	encoding := base64.RawURLEncoding
+	signingInput := encoding.EncodeToString(header) + "." + encoding.EncodeToString(payload)
+
+	signature, err := mldsasig.Sign(alg, privateKey, util.StringToByteSlice(signingInput))
+	if err != nil {
+		return "", err
+	}
+	return signingInput + "." + encoding.EncodeToString(signature), nil
 }
 
 func generateToken(files []FileInfo, sc *SigningConfig, keyID string) (jwt.Token, error) {

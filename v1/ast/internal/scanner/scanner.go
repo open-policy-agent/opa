@@ -10,17 +10,19 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/open-policy-agent/opa/v1/ast/internal/keyword"
 	"github.com/open-policy-agent/opa/v1/ast/internal/tokens"
 	"github.com/open-policy-agent/opa/v1/util"
 )
 
-const bom = 0xFEFF
-const nbsp = 0xA0
+const (
+	bom  = 0xFEFF
+	nbsp = 0xA0
+)
 
 // Scanner is used to tokenize an input stream of
 // Rego source code.
 type Scanner struct {
-	keywords map[string]tokens.Token
 	bs       []byte
 	errors   []Error
 	tabs     []int
@@ -29,6 +31,7 @@ type Scanner struct {
 	col      int
 	width    int
 	curr     rune
+	keywords keyword.Bits
 }
 
 // Error represents a scanner error.
@@ -49,7 +52,6 @@ type Position struct {
 // New returns an initialized scanner that will scan
 // through the source code provided by the io.Reader.
 func New(r io.Reader) (*Scanner, error) {
-
 	bs, err := io.ReadAll(r)
 	if err != nil {
 		return nil, err
@@ -62,7 +64,7 @@ func New(r io.Reader) (*Scanner, error) {
 		bs:       bs,
 		curr:     -1,
 		width:    0,
-		keywords: tokens.Keywords(),
+		keywords: keyword.RegoBits,
 		tabs:     []int{},
 	}
 
@@ -91,63 +93,42 @@ func (s *Scanner) String() string {
 // then the appropriate token is returned. Everything
 // else is an Ident.
 func (s *Scanner) Keyword(lit string) tokens.Token {
-	if tok, ok := s.keywords[lit]; ok {
-		return tok
+	if kw := keyword.Named(lit); kw != 0 && s.HasKeyword(kw) {
+		return tokens.FromKeyword(kw)
 	}
+
 	return tokens.Ident
 }
 
-// AddKeyword adds a string -> token mapping to this Scanner instance.
-func (s *Scanner) AddKeyword(kw string, tok tokens.Token) {
-	s.keywords[kw] = tok
-
-	if tok == tokens.Every {
-		// importing 'every' means also importing 'in'
-		s.keywords["in"] = tokens.In
+// AddKeywords adds the provided keywords to this Scanner instance.
+func (s *Scanner) AddKeywords(kws keyword.Bits) {
+	if kws.Has(keyword.Every) {
+		kws |= keyword.In // 'in' is implied for 'every'
 	}
+
+	s.keywords |= kws
 }
 
-func (s *Scanner) HasKeyword(keywords map[string]tokens.Token) bool {
-	for kw := range s.keywords {
-		if _, ok := keywords[kw]; ok {
-			return true
-		}
-	}
-	return false
-}
-
-func (s *Scanner) IsKeyword(str string) bool {
-	_, ok := s.keywords[str]
-	return ok
+func (s *Scanner) HasKeyword(kw keyword.Bits) bool {
+	return s.keywords.Has(kw)
 }
 
 // WithKeywords returns a new copy of the Scanner struct `s`, with the set
 // of known keywords being that of `s` with `kws` added.
-func (s *Scanner) WithKeywords(kws map[string]tokens.Token) *Scanner {
-	cpy := *s
-	cpy.keywords = make(map[string]tokens.Token, len(s.keywords)+len(kws))
-	for kw, tok := range s.keywords {
-		cpy.AddKeyword(kw, tok)
-	}
-	for k, t := range kws {
-		cpy.AddKeyword(k, t)
-	}
-	return &cpy
+func (s *Scanner) WithKeywords(kws keyword.Bits) *Scanner {
+	drf := *s
+	cpy := &drf
+	cpy.AddKeywords(kws)
+	return cpy
 }
 
-// WithoutKeywords returns a new copy of the Scanner struct `s`, with the
-// set of known keywords being that of `s` with `kws` removed.
-// The previously known keywords are returned for a convenient reset.
-func (s *Scanner) WithoutKeywords(kws map[string]tokens.Token) (*Scanner, map[string]tokens.Token) {
-	cpy := *s
-	kw := s.keywords
-	cpy.keywords = make(map[string]tokens.Token, len(s.keywords)-len(kws))
-	for kw, tok := range s.keywords {
-		if _, ok := kws[kw]; !ok {
-			cpy.AddKeyword(kw, tok)
-		}
-	}
-	return &cpy, kw
+// DropKeywords drops the provided keywords from this Scanner instance and
+// returns the keywords the scanner had before they were dropped.
+func (s *Scanner) DropKeywords(kws keyword.Bits) keyword.Bits {
+	ori := s.keywords
+	s.keywords &^= kws
+
+	return ori
 }
 
 type ScanOptions struct {
