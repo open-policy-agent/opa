@@ -2336,6 +2336,133 @@ func TestBundleLazyModeLifecycleRawInvalidData(t *testing.T) {
 	}
 }
 
+func TestBundleLazyModeActivateInvalidDataKeepsStore(t *testing.T) {
+	stores := map[string]func(*testing.T) storage.Store{
+		"inmem": func(*testing.T) storage.Store { return inmem.New() },
+		"disk": func(t *testing.T) storage.Store {
+			return must(disk.New(t.Context(), logging.NewNoOpLogger(), nil, disk.Options{Dir: t.TempDir()}))(t)
+		},
+	}
+	files := map[string][2]string{
+		"truncated json":         {"/a/data.json", `{"foo":`},
+		"trailing content":       {"/a/data.json", `{"foo": 2} x{`},
+		"invalid yaml":           {"/a/data.yaml", `"foo`},
+		"truncated json, nested": {"/a/b/data.json", `{"foo":`},
+	}
+
+	for storeName, newStore := range stores {
+		for name, file := range files {
+			t.Run(storeName+"/"+name, func(t *testing.T) {
+				store := newStore(t)
+				activate := func(file [2]string) error {
+					bundle := must(NewCustomReader(NewTarballLoaderWithBaseURL(archive.MustWriteTarGz([][2]string{
+						{"/.manifest", `{"roots": ["a"]}`},
+						file,
+					}), "")).WithLazyLoadingMode(true).Read())(t)
+
+					return storage.Txn(t.Context(), store, storage.WriteParams, func(txn storage.Transaction) error {
+						return Activate(&ActivateOpts{
+							Ctx:      t.Context(),
+							Store:    store,
+							Txn:      txn,
+							TxnCtx:   storage.NewContext(),
+							Compiler: ast.NewCompiler(),
+							Metrics:  metrics.NoOp(),
+							Bundles:  map[string]*Bundle{"bundle1": &bundle},
+						})
+					})
+				}
+
+				if err := activate([2]string{"/a/data.json", `{"foo": 1}`}); err != nil {
+					t.Fatal(err)
+				}
+				if err := activate(file); err == nil {
+					t.Fatal("expected error but got none")
+				}
+
+				got, err := storage.ReadOne(t.Context(), store, storage.MustParsePath("/a/foo"))
+				if err != nil {
+					t.Fatalf("data of the previous bundle is gone: %v", err)
+				}
+				if fmt.Sprint(got) != "1" {
+					t.Fatalf("expected data of the previous bundle but got %v", got)
+				}
+			})
+		}
+	}
+}
+
+func TestBundleActivateKeysThatLookLikePathsStayUnderRoot(t *testing.T) {
+	stores := map[string]func(*testing.T) storage.Store{
+		"inmem": func(*testing.T) storage.Store { return inmem.New() },
+		"inmem ast": func(*testing.T) storage.Store {
+			return inmem.NewWithOpts(inmem.OptReturnASTValuesOnRead(true))
+		},
+		"disk": func(t *testing.T) storage.Store {
+			return must(disk.New(t.Context(), logging.NewNoOpLogger(), nil, disk.Options{Dir: t.TempDir()}))(t)
+		},
+		"disk partitioned": func(t *testing.T) storage.Store {
+			return must(disk.New(t.Context(), logging.NewNoOpLogger(), nil, disk.Options{
+				Dir:        t.TempDir(),
+				Partitions: []storage.Path{storage.MustParsePath("/a")},
+			}))(t)
+		},
+	}
+
+	for storeName, newStore := range stores {
+		for _, lazy := range []bool{true, false} {
+			for _, key := range []string{"../b", "..", "/b", "x/../../b", "%2e%2e/b"} {
+				t.Run(fmt.Sprintf("%s/lazy=%v/%s", storeName, lazy, key), func(t *testing.T) {
+					ctx := t.Context()
+					store := newStore(t)
+					if err := storage.WriteOne(ctx, store, storage.AddOp, storage.Path{"b"}, "other"); err != nil {
+						t.Fatal(err)
+					}
+
+					bundle := must(NewCustomReader(NewTarballLoaderWithBaseURL(archive.MustWriteTarGz([][2]string{
+						{"/.manifest", `{"roots": ["a"]}`},
+						{"/a/data.json", fmt.Sprintf(`{%q: "new"}`, key)},
+					}), "")).WithLazyLoadingMode(lazy).Read())(t)
+
+					err := storage.Txn(ctx, store, storage.WriteParams, func(txn storage.Transaction) error {
+						return Activate(&ActivateOpts{
+							Ctx:      ctx,
+							Store:    store,
+							Txn:      txn,
+							TxnCtx:   storage.NewContext(),
+							Compiler: ast.NewCompiler(),
+							Metrics:  metrics.NoOp(),
+							Bundles:  map[string]*Bundle{"bundle1": &bundle},
+						})
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+
+					for _, tc := range []struct {
+						path storage.Path
+						want string
+					}{
+						{storage.Path{"a", key}, "new"},
+						{storage.Path{"b"}, "other"},
+					} {
+						got, err := storage.ReadOne(ctx, store, tc.path)
+						if err != nil {
+							t.Fatalf("%q: %v", tc.path, err)
+						}
+						if v, ok := got.(ast.String); ok {
+							got = string(v)
+						}
+						if got != tc.want {
+							t.Errorf("%q: expected %q but got %v", tc.path, tc.want, got)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 // TestBundleLazyModeActivateValidatesYAMLDataRoots ensures data.yml files are
 // subject to the same manifest-root boundary validation as data.yaml during
 // lazy-mode activation. data.yml was previously skipped, so data outside the
