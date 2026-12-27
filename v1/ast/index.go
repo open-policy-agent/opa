@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/open-policy-agent/opa/v1/util"
 )
@@ -1511,11 +1512,13 @@ func splitString(s string, delim string) []string {
 	var last, curr int
 	var result []string
 
-	for ; curr < len(s); curr++ {
-		if strings.ContainsRune(delim, rune(s[curr])) {
+	for curr < len(s) {
+		r, size := utf8.DecodeRuneInString(s[curr:])
+		if strings.ContainsRune(delim, r) {
 			result = append(result, s[last:curr])
-			last = curr + 1
+			last = curr + size
 		}
+		curr += size
 	}
 
 	return append(result, s[last:])

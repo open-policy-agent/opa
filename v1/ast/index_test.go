@@ -2427,6 +2427,29 @@ func TestSplitString(t *testing.T) {
 			delims: ":.",
 			exp:    []string{"foo", "bar", "baz"},
 		},
+
+		{
+			// U+00B7 MIDDLE DOT is the delimiter. The last byte of U+00F7
+			// DIVISION SIGN is 0xB7, which is not itself that delimiter.
+			input:  "user\u00b7\u00f7x",
+			delims: "\u00b7",
+			exp:    []string{"user", "\u00f7x"},
+		},
+		{
+			input:  "user\u00b7a\u00b7b",
+			delims: "\u00b7",
+			exp:    []string{"user", "a", "b"},
+		},
+		{
+			input:  "a\u00f7b",
+			delims: "\u00b7",
+			exp:    []string{"a\u00f7b"},
+		},
+		{
+			input:  "foo\u00b7bar.baz",
+			delims: "\u00b7.",
+			exp:    []string{"foo", "bar", "baz"},
+		},
 	}
 
 	for _, tc := range tests {
