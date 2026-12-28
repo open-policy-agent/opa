@@ -2542,3 +2542,52 @@ func TestFormatComprehensionTermWithInfixCall(t *testing.T) {
 		})
 	}
 }
+
+func TestFormatChainedRuleObjectHeadWithBodyComment(t *testing.T) {
+	src := `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+} {
+	# second case
+	input.b[msg]
+}
+`
+	want := `package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	input.b[msg]
+}
+`
+
+	opts := Opts{RegoVersion: ast.RegoV1}
+	formatted, err := SourceWithOpts("policy.rego", []byte(src), opts)
+	if err != nil {
+		t.Fatalf("format failed: %v", err)
+	}
+	if string(formatted) != want {
+		t.Fatalf("unexpected formatted output:\nwant:\n%s\ngot:\n%s", want, formatted)
+	}
+
+	original := ast.MustParseModuleWithOpts(src, ast.ParserOptions{RegoVersion: ast.RegoV1})
+	reparsed, err := ast.ParseModuleWithOpts("formatted.rego", string(formatted), ast.ParserOptions{RegoVersion: ast.RegoV1})
+	if err != nil {
+		t.Fatalf("formatted policy does not parse: %v\n%s", err, formatted)
+	}
+	if !original.Equal(reparsed) {
+		t.Fatalf("formatting changed the AST:\noriginal:\n%v\nreparsed:\n%v", original, reparsed)
+	}
+
+	again, err := SourceWithOpts("policy.rego", formatted, opts)
+	if err != nil {
+		t.Fatalf("re-format failed: %v", err)
+	}
+	if !bytes.Equal(formatted, again) {
+		t.Fatalf("formatting is not idempotent:\nfirst:\n%s\nsecond:\n%s", formatted, again)
+	}
+}

@@ -1,0 +1,28 @@
+package example
+
+violation contains {"msg": msg} if {
+	input.a[msg]
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	input.b[msg]
+}
+
+p := {"msg": msg} if {
+	input.a[msg]
+}
+
+p := {"msg": msg} if {
+	# second case
+	input.b[msg]
+}
+
+violation_set contains {msg} if {
+	input.a[msg]
+}
+
+violation_set contains {msg} if {
+	# second case
+	input.b[msg]
+}

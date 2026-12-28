@@ -1,0 +1,12 @@
+package example
+
+import rego.v1
+
+violation contains {"msg": msg} if {
+	msg := input.a
+}
+
+violation contains {"msg": msg} if {
+	# second case
+	msg := input.b
+}
