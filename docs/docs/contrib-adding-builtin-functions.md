@@ -148,7 +148,7 @@ and running the `eval` command. E.g.: `$./opa_<OS>_<ARCH> eval 'repeat("Foo", 3)
 
 ### Document
 
-All built-in functions will automatically be documented in `docs/content/policy-reference.md` under an appropriate subsection.
+All built-in functions will automatically be documented in the [Policy Reference](./policy-reference/builtins) under an appropriate subsection.
 
 For this example, the new function appears as an entry under the `Strings` section.
 
