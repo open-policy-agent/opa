@@ -765,6 +765,19 @@ func (w *writer) groupableOneLiner(rule *ast.Rule) bool {
 	return (w.fmtOpts.regoV1 || w.fmtOpts.ifs) && partialSetException
 }
 
+// isChainedRule reports whether rule is a chained body (`} { ... }`).
+// The parser copies the preceding rule's head and assigns the body location
+// to every node in that copy, so the head has no source text of its own.
+func isChainedRule(rule *ast.Rule) bool {
+	if rule == nil || rule.Head == nil || rule.Location == nil || rule.Head.Location == nil {
+		return false
+	}
+	if len(rule.Location.Text) == 0 || rule.Location.Text[0] != '{' {
+		return false
+	}
+	return rule.Head.Location.Compare(rule.Location) == 0
+}
+
 func (w *writer) writeRule(rule *ast.Rule, isElse bool, comments []*ast.Comment) ([]*ast.Comment, error) {
 	if rule == nil {
 		return comments, nil
@@ -789,9 +802,23 @@ func (w *writer) writeRule(rule *ast.Rule, isElse bool, comments []*ast.Comment)
 		!(rule.Head.Key != nil && rule.Head.Value != nil && rule.Head.Location == rule.Head.Value.Location)
 	w.writeCommentOnFinalLine = isExpandedConst
 
+	chained := isChainedRule(rule)
+
 	var err error
 	var unexpectedComment bool
-	comments, err = w.writeHead(rule.Head, rule.Default, isExpandedConst, comments)
+	if chained {
+		// Body comments and source text sit at the copied head's location.
+		// Passing them to writeHead would treat those comments as belonging
+		// to the head and, for object or set heads, rewrite the head as the
+		// body's original text. Format the copied head from the AST alone
+		// and leave comments for the body.
+		beforeEnd := w.beforeEnd
+		w.beforeEnd = nil
+		_, err = w.writeHead(rule.Head, rule.Default, isExpandedConst, nil)
+		w.beforeEnd = beforeEnd
+	} else {
+		comments, err = w.writeHead(rule.Head, rule.Default, isExpandedConst, comments)
+	}
 	if err != nil {
 		if unexpectedComment = isUnexpectedCommentError(err); !unexpectedComment {
 			return nil, err
@@ -821,7 +848,14 @@ func (w *writer) writeRule(rule *ast.Rule, isElse bool, comments []*ast.Comment)
 			// Additionally, a single set term must not be stripped of the outer body
 			// braces, as that would semantically change the inner set to a body:
 			// `p if { { x } }` -> p if { x }
-			headEndRow, _ := location.EndOf(rule.Head.Location.Row, rule.Head.Location.Col, rule.Head.Location.Text)
+			var headEndRow int
+			if chained {
+				// The copied head's location is the chained body, so EndOf
+				// would return the body's closing brace rather than the head.
+				headEndRow = rule.Head.Location.Row
+			} else {
+				headEndRow, _ = location.EndOf(rule.Head.Location.Row, rule.Head.Location.Col, rule.Head.Location.Text)
+			}
 			if rule.Body[0].Location.Row == headEndRow && !isSetTerm(rule.Body[0]) {
 				w.write(" ")
 				var err error
