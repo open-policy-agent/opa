@@ -518,6 +518,10 @@ func activateBundles(opts *ActivateOpts) error {
 				path := filepath.ToSlash(item.Path)
 
 				if filepath.Base(path) == dataFile || IsYAMLDataFile(path) {
+					if canSkipRootsCheck(path, item.Value, *b.Manifest.Roots) {
+						continue
+					}
+
 					var val map[string]json.RawMessage
 					err = util.Unmarshal(item.Value, &val)
 					if err == nil {
@@ -620,6 +624,19 @@ func activateBundles(opts *ActivateOpts) error {
 	}
 
 	return nil
+}
+
+// canSkipRootsCheck returns true if path is under one of the roots and value is valid JSON.
+// The disk store doesn't validate raw values on write, so it has to be done here.
+func canSkipRootsCheck(path string, value []byte, roots []string) bool {
+	dir := getNormalizedPath(path)
+	if !rootPathsContainSegments(roots, dir) {
+		return false
+	}
+	if len(dir) == 0 && !bytes.HasPrefix(bytes.TrimLeft(value, " \t\r\n"), []byte("{")) {
+		return false
+	}
+	return json.Valid(value)
 }
 
 func doDFS(obj map[string]json.RawMessage, path string, roots []string) error {

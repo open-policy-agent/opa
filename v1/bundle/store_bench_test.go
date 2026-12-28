@@ -246,6 +246,58 @@ func BenchmarkActivateReplacing(b *testing.B) {
 	}
 }
 
+// BenchmarkActivateLazySnapshot replaces the data of an active bundle.
+func BenchmarkActivateLazySnapshot(b *testing.B) {
+	var sb strings.Builder
+	sb.WriteByte('{')
+	for i := range 20000 {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, `"user%d":{"roles":["role%d","role%d"]}`, i, i%100, i%7)
+	}
+	sb.WriteByte('}')
+
+	for name, tc := range map[string]struct{ root, path, data string }{
+		"file under root": {"users", "/users/data.json", sb.String()},
+		"file above root": {"users", "/data.json", `{"users":` + sb.String() + `}`},
+		"empty root":      {"", "/data.json", `{"users":` + sb.String() + `}`},
+	} {
+		b.Run(name, func(b *testing.B) {
+			ctx := b.Context()
+			store := inmem.New()
+			activate := func() {
+				bundle := Bundle{
+					Manifest:        Manifest{Roots: &[]string{tc.root}},
+					Raw:             []Raw{{Path: tc.path, Value: []byte(tc.data)}},
+					lazyLoadingMode: true,
+				}
+				txn := storage.NewTransactionOrDie(ctx, store, storage.WriteParams)
+				if err := Activate(&ActivateOpts{
+					Ctx:      ctx,
+					Store:    store,
+					Txn:      txn,
+					TxnCtx:   storage.NewContext(),
+					Compiler: ast.NewCompiler(),
+					Metrics:  metrics.NoOp(),
+					Bundles:  map[string]*Bundle{"bundle1": &bundle},
+				}); err != nil {
+					b.Fatal(err)
+				}
+				if err := store.Commit(ctx, txn); err != nil {
+					b.Fatal(err)
+				}
+			}
+			activate()
+
+			b.ReportAllocs()
+			for b.Loop() {
+				activate()
+			}
+		})
+	}
+}
+
 func BenchmarkActivateDeltaUpserts(b *testing.B) {
 	// A delta bundle of 20 upserts that each add a member to one large object
 	// in the snapshot. Each iteration aborts, so the snapshot keeps its size.
