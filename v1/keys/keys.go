@@ -2,6 +2,7 @@ package keys
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -66,7 +67,7 @@ func (k *Config) validateAndInjectDefaults(id string) error {
 // when configured, or returning Key otherwise.
 func (k *Config) VerificationKey() (string, error) {
 	if k.Key != "" && k.KeyFile != "" {
-		return "", fmt.Errorf("invalid keys configuration: both key and key_file provided")
+		return "", errors.New("invalid keys configuration: both key and key_file provided")
 	}
 
 	if k.KeyFile != "" {
