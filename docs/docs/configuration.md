@@ -902,8 +902,8 @@ Keys is a dictionary mapping the key name to the actual key and optionally the a
 | `keys[_].key`         | `string` | Yes (unless `key_file` or `private_key` provided) | PEM encoded public key or secret to use for signature verification.            |
 | `keys[_].key_file`    | `string` | Yes (unless `key` or `private_key` provided)      | Path to a file containing the public key or secret for signature verification. |
 | `keys[_].private_key` | `string` | Yes (unless `key` or `key_file` provided)         | PEM encoded private key to use for signing.                                    |
-| `keys[_].algorithm`   | `string` | No (default: `RS256`)               | Name of the signing algorithm.                            |
-| `keys[_].scope`       | `string` | No                                  | Scope to use for bundle signature verification.           |
+| `keys[_].algorithm`   | `string` | No (default: `RS256`)                             | Name of the signing algorithm.                                                 |
+| `keys[_].scope`       | `string` | No                                                | Scope to use for bundle signature verification.                                |
 
 > Note: If the `scope` is provided in a bundle's `signing` configuration (i.e. `bundles[_].signing.scope`),
 > it takes precedence over `keys[_].scope`.
