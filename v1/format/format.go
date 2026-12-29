@@ -334,6 +334,10 @@ func AstWithOpts(x any, opts Opts) ([]byte, error) {
 			if headLen == 2 && n.Head.Key != nil && n.Head.Value == nil { // p.q contains "x"
 				o.refHeads = true
 			}
+			// ast.GenericVisitor.walkElse skips Else.Head, so fill its location here.
+			if n.Else != nil && (opts.IgnoreLocations || n.Else.Head.Loc() == nil) {
+				n.Else.Head.SetLoc(defaultLocation(n.Else.Head))
+			}
 		}
 
 		// Comments without a location have no place to be written at, see writeModule.
