@@ -160,7 +160,7 @@ _core_specs := [
 		"name", "url", "headers", "allow_insecure_tls",
 		"response_header_timeout_seconds", "tls", "credentials", "type",
 	}},
-	{"pattern": ["keys", "*"], "keys": {"key", "private_key", "algorithm", "scope"}},
+	{"pattern": ["keys", "*"], "keys": {"key", "key_file", "private_key", "algorithm", "scope"}},
 ]
 
 _polling_keys := {
