@@ -8,7 +8,11 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"maps"
@@ -4788,5 +4792,103 @@ func TestStrippedDiscoveryBundleConfigDowngrade(t *testing.T) {
 				t.Fatal("expected the decision log plugin not to be configured by the rejected discovery bundle")
 			}
 		})
+	}
+}
+
+func TestDiscoveryKeyFileRotation(t *testing.T) {
+	genPair := func() (string, string) {
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal(err)
+		}
+		privPEM := pem.EncodeToMemory(&pem.Block{
+			Type:  "RSA PRIVATE KEY",
+			Bytes: x509.MarshalPKCS1PrivateKey(priv),
+		})
+		pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pubPEM := pem.EncodeToMemory(&pem.Block{
+			Type:  "PUBLIC KEY",
+			Bytes: pubDER,
+		})
+		return string(privPEM), string(pubPEM)
+	}
+
+	priv1, pub1 := genPair()
+	priv2, pub2 := genPair()
+
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "discovery_signing_key.pem")
+	if err := os.WriteFile(keyPath, []byte(pub1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	conf := fmt.Sprintf(`{
+		"labels": {"rev": "init"},
+		"services": {"localhost": {"url": "http://localhost:9999"}},
+		"discovery": {"name": "config", "signing": {"keyid": "discovery_key"}},
+		"keys": {"discovery_key": {"algorithm": "RS256", "key_file": %q}}
+	}`, keyPath)
+
+	manager, err := plugins.New([]byte(conf), "test-id", inmem.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	disco, err := New(manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	makeSignedDiscoveryBundle := func(privPEM, rev string) []byte {
+		b := makeDataBundle(1, fmt.Sprintf(`{
+			"config": {
+				"labels": {"rev": %q},
+				"services": {"localhost": {"url": "http://localhost:9999"}},
+				"discovery": {"name": "config", "signing": {"keyid": "discovery_key"}},
+				"keys": {"discovery_key": {"algorithm": "RS256", "key_file": %q}}
+			}
+		}`, rev, keyPath))
+		b.Manifest.Init()
+		b.Manifest.Revision = rev
+		if err := b.GenerateSignature(bundleApi.NewSigningConfig(privPEM, "RS256", ""), "discovery_key", false); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := bundleApi.NewWriter(&buf).Write(*b); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	bundle1 := makeSignedDiscoveryBundle(priv1, "v1")
+	bundle2 := makeSignedDiscoveryBundle(priv2, "v2")
+
+	// Read & process bundle1 using initial key_file.
+	read1, err := bundleApi.NewReader(bytes.NewReader(bundle1)).WithBundleVerificationConfig(disco.config.Signing).Read()
+	if err != nil {
+		t.Fatalf("expected bundle1 to verify with initial key_file: %v", err)
+	}
+	if _, err := disco.processBundle(t.Context(), &read1); err != nil {
+		t.Fatalf("expected processBundle to accept matching key_file config: %v", err)
+	}
+
+	// Rotate the verification key file on disk without recreating manager or discovery plugin.
+	if err := os.WriteFile(keyPath, []byte(pub2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := bundleApi.NewReader(bytes.NewReader(bundle1)).WithBundleVerificationConfig(disco.config.Signing).Read(); err == nil {
+		t.Fatal("expected bundle1 verification to fail after key_file rotation")
+	}
+
+	read2, err := bundleApi.NewReader(bytes.NewReader(bundle2)).WithBundleVerificationConfig(disco.config.Signing).Read()
+	if err != nil {
+		t.Fatalf("expected bundle2 to verify with rotated key_file: %v", err)
+	}
+	if _, err := disco.processBundle(t.Context(), &read2); err != nil {
+		t.Fatalf("expected processBundle to accept bundle2 after key_file rotation: %v", err)
 	}
 }
