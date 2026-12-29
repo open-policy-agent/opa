@@ -1635,6 +1635,26 @@ p if {
 			}).Complement(),
 			expected: `not (input.a or input.b)`,
 		},
+		{
+			note: "else rule, no locations",
+			toFmt: &ast.Rule{
+				Head: ast.NewHead("p", nil, ast.IntNumberTerm(1)),
+				Body: ast.NewBody(ast.MustParseExpr("input.a")),
+				Else: &ast.Rule{
+					Head: ast.NewHead("p", nil, ast.IntNumberTerm(2)),
+					Body: ast.NewBody(ast.MustParseExpr("input.b")),
+					Else: &ast.Rule{
+						Head: ast.NewHead("p", nil, ast.IntNumberTerm(3)),
+						Body: ast.NewBody(ast.MustParseExpr("true")),
+					},
+				},
+			},
+			expected: `p := 1 if input.a
+
+else := 2 if input.b
+
+else := 3`,
+		},
 	}
 
 	for _, tc := range cases {
