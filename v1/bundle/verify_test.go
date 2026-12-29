@@ -6,7 +6,13 @@ package bundle
 
 import (
 	"bytes"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -345,5 +351,100 @@ func TestCustomVerifier(t *testing.T) {
 	}
 	if _, err = GetVerifier("_unregistered"); err == nil {
 		t.Fatal("Expected error when no Verifier exists at provided key")
+	}
+}
+
+func generateTestRSAKeyPairPEM(t *testing.T) (privPEM, pubPEM string) {
+	t.Helper()
+
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	privBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "RSA PRIVATE KEY",
+		Bytes: x509.MarshalPKCS1PrivateKey(priv),
+	})
+
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pubBytes := pem.EncodeToMemory(&pem.Block{
+		Type:  "PUBLIC KEY",
+		Bytes: pubDER,
+	})
+
+	return string(privBytes), string(pubBytes)
+}
+
+func TestVerifyBundleSignatureKeyFileRotation(t *testing.T) {
+	privPEM1, pubPEM1 := generateTestRSAKeyPairPEM(t)
+	privPEM2, pubPEM2 := generateTestRSAKeyPairPEM(t)
+
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "discovery_signing_key.pem")
+	if err := os.WriteFile(keyPath, []byte(pubPEM1), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	vc := NewVerificationConfig(
+		map[string]*KeyConfig{
+			"discovery_key": {
+				KeyFile:   keyPath,
+				Algorithm: "RS256",
+			},
+		},
+		"discovery_key",
+		"",
+		nil,
+	)
+
+	makeSignedBundle := func(privPEM string, rev string) []byte {
+		b := Bundle{
+			Data: map[string]any{"rev": rev},
+		}
+		b.Manifest.Init()
+		b.Manifest.Revision = rev
+		if err := b.GenerateSignature(NewSigningConfig(privPEM, "RS256", ""), "discovery_key", false); err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		if err := NewWriter(&buf).Write(b); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+
+	bundle1 := makeSignedBundle(privPEM1, "v1")
+	bundle2 := makeSignedBundle(privPEM2, "v2")
+
+	// Initial key verifies bundle1.
+	if _, err := NewReader(bytes.NewReader(bundle1)).WithBundleVerificationConfig(vc).Read(); err != nil {
+		t.Fatalf("Expected bundle1 to verify with initial key_file: %v", err)
+	}
+
+	// Rotate the key file on disk without recreating VerificationConfig.
+	if err := os.WriteFile(keyPath, []byte(pubPEM2), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Old bundle fails against rotated key_file.
+	if _, err := NewReader(bytes.NewReader(bundle1)).WithBundleVerificationConfig(vc).Read(); err == nil {
+		t.Fatal("Expected bundle1 to fail verification after key_file rotation")
+	}
+
+	// New bundle verifies against rotated key_file without restarting/reconfiguring.
+	if _, err := NewReader(bytes.NewReader(bundle2)).WithBundleVerificationConfig(vc).Read(); err != nil {
+		t.Fatalf("Expected bundle2 to verify with rotated key_file: %v", err)
+	}
+
+	// Removing key_file produces a read error.
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewReader(bytes.NewReader(bundle2)).WithBundleVerificationConfig(vc).Read(); err == nil {
+		t.Fatal("Expected verification error when key_file is removed")
 	}
 }

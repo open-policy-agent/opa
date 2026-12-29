@@ -203,6 +203,19 @@ func TestKeyConfigEqual(t *testing.T) {
 			},
 			false,
 		},
+		"not_equal_key_file": {
+			&Config{
+				KeyFile:   "/etc/opa/keys/a.pem",
+				Algorithm: "RS256",
+				Scope:     "read",
+			},
+			&Config{
+				KeyFile:   "/etc/opa/keys/b.pem",
+				Algorithm: "RS256",
+				Scope:     "read",
+			},
+			false,
+		},
 	}
 
 	for name, tc := range tests {
@@ -214,4 +227,106 @@ func TestKeyConfigEqual(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseKeysConfigKeyFile(t *testing.T) {
+	t.Run("valid_key_file", func(t *testing.T) {
+		raw := []byte(`{"discovery_key": {"key_file": "/etc/opa/keys/discovery_signing_key.pem", "algorithm": "RS256"}}`)
+		parsed, err := ParseKeysConfig(raw)
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		got := parsed["discovery_key"]
+		exp := &Config{
+			KeyFile:   "/etc/opa/keys/discovery_signing_key.pem",
+			Algorithm: "RS256",
+		}
+		if !got.Equal(exp) {
+			t.Fatalf("Expected %+v, got %+v", exp, got)
+		}
+	})
+
+	t.Run("valid_key_file_default_algorithm", func(t *testing.T) {
+		raw := []byte(`{"discovery_key": {"key_file": "/etc/opa/keys/discovery_signing_key.pem"}}`)
+		parsed, err := ParseKeysConfig(raw)
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		got := parsed["discovery_key"]
+		exp := &Config{
+			KeyFile:   "/etc/opa/keys/discovery_signing_key.pem",
+			Algorithm: defaultSigningAlgorithm,
+		}
+		if !got.Equal(exp) {
+			t.Fatalf("Expected %+v, got %+v", exp, got)
+		}
+	})
+
+	t.Run("both_key_and_key_file", func(t *testing.T) {
+		raw := []byte(`{"foo": {"key": "secret", "key_file": "/etc/opa/keys/discovery_signing_key.pem", "algorithm": "HS256"}}`)
+		_, err := ParseKeysConfig(raw)
+		if err == nil {
+			t.Fatal("Expected error but got nil")
+		}
+		exp := "invalid keys configuration: both key and key_file provided for key ID foo"
+		if err.Error() != exp {
+			t.Fatalf("Expected error %q, got %q", exp, err.Error())
+		}
+	})
+}
+
+func TestConfigVerificationKey(t *testing.T) {
+	t.Run("inline_key", func(t *testing.T) {
+		cfg := &Config{Key: "inline-secret", Algorithm: "HS256"}
+		got, err := cfg.VerificationKey()
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		if got != "inline-secret" {
+			t.Fatalf("Expected inline-secret, got %q", got)
+		}
+	})
+
+	t.Run("key_file_reread_on_rotation", func(t *testing.T) {
+		dir := t.TempDir()
+		keyPath := filepath.Join(dir, "public.pem")
+		if err := os.WriteFile(keyPath, []byte("key-v1"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		cfg := &Config{KeyFile: keyPath, Algorithm: "RS256"}
+		got, err := cfg.VerificationKey()
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		if got != "key-v1" {
+			t.Fatalf("Expected key-v1, got %q", got)
+		}
+
+		if err := os.WriteFile(keyPath, []byte("key-v2"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err = cfg.VerificationKey()
+		if err != nil {
+			t.Fatalf("Unexpected error: %v", err)
+		}
+		if got != "key-v2" {
+			t.Fatalf("Expected key-v2 after rotation, got %q", got)
+		}
+	})
+
+	t.Run("missing_key_file", func(t *testing.T) {
+		cfg := &Config{KeyFile: filepath.Join(t.TempDir(), "missing.pem"), Algorithm: "RS256"}
+		_, err := cfg.VerificationKey()
+		if !os.IsNotExist(err) {
+			t.Fatalf("Expected not-exist error, got %v", err)
+		}
+	})
+
+	t.Run("both_key_and_key_file", func(t *testing.T) {
+		cfg := &Config{Key: "secret", KeyFile: "/tmp/key.pem", Algorithm: "HS256"}
+		if _, err := cfg.VerificationKey(); err == nil {
+			t.Fatal("Expected error when both key and key_file are set")
+		}
+	})
 }

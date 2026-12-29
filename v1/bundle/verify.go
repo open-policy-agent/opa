@@ -179,8 +179,13 @@ func verifyJWTSignature(token string, bvc *VerificationConfig) (*DecodedSignatur
 		return nil, fmt.Errorf("unknown signature algorithm: %s", keyConfig.Algorithm)
 	}
 
+	keyData, err := keyConfig.VerificationKey()
+	if err != nil {
+		return nil, err
+	}
+
 	// Parse the key into the appropriate type
-	parsedKey, err := parseVerificationKey(keyConfig.Key, alg)
+	parsedKey, err := parseVerificationKey(keyData, alg)
 	if err != nil {
 		return nil, err
 	}

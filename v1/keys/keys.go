@@ -2,6 +2,7 @@ package keys
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -28,6 +29,7 @@ func IsSupportedAlgorithm(alg string) bool {
 // Config holds the keys used to sign or verify bundles and tokens
 type Config struct {
 	Key        string `json:"key"`
+	KeyFile    string `json:"key_file"`
 	PrivateKey string `json:"private_key"`
 	Algorithm  string `json:"algorithm"`
 	Scope      string `json:"scope"`
@@ -42,8 +44,12 @@ func (k *Config) Equal(other *Config) bool {
 }
 
 func (k *Config) validateAndInjectDefaults(id string) error {
-	if k.Key == "" && k.PrivateKey == "" {
+	if k.Key == "" && k.KeyFile == "" && k.PrivateKey == "" {
 		return fmt.Errorf("invalid keys configuration: no keys provided for key ID %v", id)
+	}
+
+	if k.Key != "" && k.KeyFile != "" {
+		return fmt.Errorf("invalid keys configuration: both key and key_file provided for key ID %v", id)
 	}
 
 	if k.Algorithm == "" {
@@ -55,6 +61,24 @@ func (k *Config) validateAndInjectDefaults(id string) error {
 	}
 
 	return nil
+}
+
+// VerificationKey returns the verification key material, reading from KeyFile
+// when configured, or returning Key otherwise.
+func (k *Config) VerificationKey() (string, error) {
+	if k.Key != "" && k.KeyFile != "" {
+		return "", errors.New("invalid keys configuration: both key and key_file provided")
+	}
+
+	if k.KeyFile != "" {
+		bs, err := os.ReadFile(k.KeyFile)
+		if err != nil {
+			return "", err
+		}
+		return util.ByteSliceToString(bs), nil
+	}
+
+	return k.Key, nil
 }
 
 // NewKeyConfig return a new Config
