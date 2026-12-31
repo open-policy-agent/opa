@@ -622,6 +622,66 @@ p contains x if {
 	}
 }
 
+func TestGetNormalizedPath(t *testing.T) {
+	tests := []struct {
+		path string
+		want []string
+	}{
+		// OPA-written bundle paths carry a leading slash.
+		{"/data.json", nil},
+		{"/data/sub/data.json", []string{"data", "sub"}},
+		{"/.hidden/data.json", []string{".hidden"}},
+		{"/data/.hidden/data.json", []string{"data", ".hidden"}},
+		// Paths without a leading slash, where filepath.Dir returns "." at
+		// the root.
+		{"data.json", nil},
+		{"data/sub/data.json", []string{"data", "sub"}},
+		{".hidden/data.json", []string{".hidden"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.path, func(t *testing.T) {
+			if got := getNormalizedPath(tc.path); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("getNormalizedPath(%q) = %v, want %v", tc.path, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadHiddenDirData(t *testing.T) {
+	// A data file in a hidden directory keeps the leading dot in its data
+	// path: .hidden/data.json belongs to data[".hidden"], not data["hidden"],
+	// and must not merge into a sibling hidden/ directory's data.
+	files := [][2]string{
+		{"/data.json", `{"root": true}`},
+		{"/.hidden/data.json", `{"x": 1}`},
+		{"/hidden/data.json", `{"y": 2}`},
+		{"/data/sub/data.json", `{"deep": 3}`},
+	}
+
+	buf := archive.MustWriteTarGz(files)
+	loader := NewTarballLoaderWithBaseURL(buf, "")
+	br := NewCustomReader(loader)
+
+	bundle, err := br.Read()
+	if err != nil {
+		t.Fatalf("Unexpected error: %s", err)
+	}
+
+	want := map[string]any{
+		"root":    true,
+		".hidden": map[string]any{"x": json.Number("1")},
+		"hidden":  map[string]any{"y": json.Number("2")},
+		"data": map[string]any{
+			"sub": map[string]any{"deep": json.Number("3")},
+		},
+	}
+
+	if !reflect.DeepEqual(bundle.Data, want) {
+		t.Errorf("unexpected bundle data:\n got: %v\nwant: %v", bundle.Data, want)
+	}
+}
+
 func TestRead_LogicalKeywords(t *testing.T) {
 	v1Module := `package example
 		import future.keywords.and

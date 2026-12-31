@@ -1938,17 +1938,18 @@ func insertValue(b *Bundle, path string, value any) error {
 }
 
 func getNormalizedPath(path string) []string {
-	// Remove leading / and . characters from the directory path. If the bundle
-	// was written with OPA then the paths will contain a leading slash. On the
+	// Remove the leading slash from the directory path. If the bundle was
+	// written with OPA then the paths will contain a leading slash. On the
 	// other hand, if the path is empty, filepath.Dir will return '.'.
 	// Note: filepath.Dir can return paths with '\' separators, always use
-	// filepath.ToSlash to keep them normalized.
-	dirpath := strings.TrimLeft(filepath.ToSlash(filepath.Dir(path)), "/.")
-	var key []string
-	if dirpath != "" {
-		key = strings.Split(dirpath, "/")
+	// filepath.ToSlash to keep them normalized. Only strip the leading slash
+	// (and the relative root '.'): hidden directories start with '.' and must
+	// keep their dot in the data path.
+	dirpath := strings.TrimPrefix(filepath.ToSlash(filepath.Dir(path)), "/")
+	if dirpath == "" || dirpath == "." {
+		return nil
 	}
-	return key
+	return strings.Split(dirpath, "/")
 }
 
 func dfs(value any, path string, fn func(string, any) (bool, error)) error {
