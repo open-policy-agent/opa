@@ -3652,6 +3652,55 @@ func TestMerge(t *testing.T) {
 			},
 		},
 		{
+			note: "merge default roots",
+			bundles: []*Bundle{
+				{
+					Manifest: Manifest{
+						Roots: &[]string{""},
+					},
+					Data: map[string]any{
+						"foo": "val1",
+					},
+				},
+				{
+					Manifest: Manifest{
+						Roots: &[]string{""},
+					},
+					Data: map[string]any{
+						"bar": "val2",
+					},
+				},
+			},
+			wantBundle: &Bundle{
+				Manifest: Manifest{
+					Roots:       &[]string{""},
+					RegoVersion: &expRegoVersion,
+				},
+				Data: map[string]any{
+					"foo": "val1",
+					"bar": "val2",
+				},
+			},
+		},
+		{
+			note: "default root overlaps explicit root",
+			bundles: []*Bundle{
+				{
+					Manifest: Manifest{
+						Roots: &[]string{""},
+					},
+				},
+				{
+					Manifest: Manifest{
+						Roots: &[]string{
+							"foo",
+						},
+					},
+				},
+			},
+			wantErr: errors.New("manifest has overlapped roots: '' and 'foo'"),
+		},
+		{
 			note: "conflicting roots",
 			bundles: []*Bundle{
 				{

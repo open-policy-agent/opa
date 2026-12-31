@@ -1767,6 +1767,11 @@ func MergeWithRegoVersion(bundles []*Bundle, regoVersion ast.RegoVersion, usePat
 
 		for _, root := range *b.Manifest.Roots {
 			key := strings.Split(root, "/")
+			// The empty root covers the whole data tree and must not be
+			// looked up as a literal top-level key.
+			if root == "" {
+				key = nil
+			}
 			if val := b.readData(key); val != nil {
 				if err := result.insertData(key, *val); err != nil {
 					return nil, err
@@ -1799,6 +1804,22 @@ func MergeWithRegoVersion(bundles []*Bundle, regoVersion ast.RegoVersion, usePat
 	if result.Data == nil {
 		result.Data = map[string]any{}
 	}
+
+	// The empty root denotes the whole data tree and is the default for
+	// bundles without an explicit manifest, so it must not be reported as
+	// an overlap when several such bundles are merged.
+	dedupedRoots := make([]string, 0, len(roots))
+	seenDefaultRoot := false
+	for _, root := range roots {
+		if root == "" {
+			if seenDefaultRoot {
+				continue
+			}
+			seenDefaultRoot = true
+		}
+		dedupedRoots = append(dedupedRoots, root)
+	}
+	roots = dedupedRoots
 
 	result.Manifest.Roots = &roots
 
