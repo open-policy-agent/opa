@@ -20,7 +20,7 @@
     "@iconify/react": "^6.0.4",
     "@mermaid-js/layout-elk": "^0.1.9",
     "eslint": "^10.15.0",
-    "glob": "^14.0.6",
+    "glob": "^15.0.14",
     "js-yaml": "^5.5.0",
     "markdownlint-cli2": "^0.24.2",
     "md-front-matter": "^1.0.4",
