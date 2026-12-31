@@ -2214,6 +2214,26 @@ func (s *Server) v1DataDelete(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// newPolicyCompiler returns a compiler with the settings that the plugin manager
+// uses when it loads a compiler from the store. The policy handlers pass their
+// compiler to the commit trigger, which installs it. Without that, the trigger
+// compiles all policies again while the store blocks every reader.
+func (s *Server) newPolicyCompiler() *ast.Compiler {
+	c := ast.NewCompiler().
+		SetErrorLimit(s.errLimit).
+		WithEnablePrintStatements(s.manager.EnablePrintStatements())
+	if v := s.manager.ParserOptions().RegoVersion; v != ast.RegoUndefined {
+		c = c.WithDefaultRegoVersion(v)
+	}
+	if sources := s.manager.GetExternalSources(); sources != nil {
+		sources.Iter(func(ref ast.Ref, source ast.ExternalRuleSource) bool {
+			c = c.WithExternalSource(ref, source)
+			return false
+		})
+	}
+	return c
+}
+
 func (s *Server) v1PoliciesDelete(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("path")
 
@@ -2239,7 +2259,7 @@ func (s *Server) v1PoliciesDelete(w http.ResponseWriter, r *http.Request) {
 
 	delete(modules, id)
 
-	c := ast.NewCompiler().SetErrorLimit(s.errLimit)
+	c := s.newPolicyCompiler()
 	for _, set := range lazy {
 		c = c.WithLazyRuleSet(set)
 	}
@@ -2254,6 +2274,8 @@ func (s *Server) v1PoliciesDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.Timer(metrics.RegoModuleCompile).Stop()
+
+	plugins.SetCompilerOnContext(params.Context, c)
 
 	if err := s.store.DeletePolicy(r.Context(), txn, id); err != nil {
 		s.abortAuto(r.Context(), txn, w, err)
@@ -2445,10 +2467,7 @@ func (s *Server) v1PoliciesPut(w http.ResponseWriter, r *http.Request) {
 
 	modules[id] = parsedMod
 
-	c := ast.NewCompiler().
-		SetErrorLimit(s.errLimit).
-		WithPathConflictsCheck(storage.NonEmpty(ctx, s.store, txn)).
-		WithEnablePrintStatements(s.manager.EnablePrintStatements())
+	c := s.newPolicyCompiler().WithPathConflictsCheck(storage.NonEmpty(ctx, s.store, txn))
 	for _, set := range lazy {
 		c = c.WithLazyRuleSet(set)
 	}
@@ -2463,6 +2482,8 @@ func (s *Server) v1PoliciesPut(w http.ResponseWriter, r *http.Request) {
 	}
 
 	m.Timer(metrics.RegoModuleCompile).Stop()
+
+	plugins.SetCompilerOnContext(params.Context, c)
 
 	if err := s.store.UpsertPolicy(ctx, txn, id, buf); err != nil {
 		s.abortAuto(ctx, txn, w, err)

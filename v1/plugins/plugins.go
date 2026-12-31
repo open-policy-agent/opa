@@ -1192,9 +1192,9 @@ func (m *Manager) onCommit(ctx context.Context, txn storage.Transaction, event s
 	compiler := GetCompilerOnContext(event.Context)
 
 	// If the context does not contain the compiler fallback to loading the
-	// compiler from the store. Currently the bundle plugin sets the
-	// compiler on the context but the server does not (nor would users
-	// implementing their own policy loading.)
+	// compiler from the store. The bundle plugin and the server set the
+	// compiler on the context, but users implementing their own policy
+	// loading may not.
 	if compiler == nil && event.PolicyChanged() {
 		compiler, _ = loadCompilerFromStore(ctx, m.Store, txn, m.enablePrintStatements, m.ParserOptions(), m.GetExternalSources())
 	}
