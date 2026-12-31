@@ -3013,6 +3013,14 @@ func TestCompilerCheckRuleConflictsDotsInRuleHeads(t *testing.T) {
 			err: "rego_type_error: package pkg.p.q.r conflicts with rule p.q.r defined at mod0.rego:2",
 		},
 		{
+			note: "no conflict: number in rule ref, package with same prefix",
+			modules: modules(
+				`package pkg
+				p[0] := "x"`,
+				`package pkg.p
+				q := "y"`),
+		},
+		{
 			note: "single-value with other rule overlap",
 			modules: modules(
 				`package pkg

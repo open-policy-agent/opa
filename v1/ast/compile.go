@@ -5012,8 +5012,10 @@ func (n *ModuleTreeNode) find(ref Ref) (*ModuleTreeNode, Ref) {
 		next := node.child(r.Value)
 		if next == nil {
 			tail := make(Ref, len(ref)-i)
-			tail[0] = VarTerm(string(ref[i].Value.(String)))
-			copy(tail[1:], ref[i+1:])
+			copy(tail, ref[i:])
+			if s, ok := tail[0].Value.(String); ok { // may also be a number or boolean, e.g. p[0]
+				tail[0] = VarTerm(string(s))
+			}
 			return node, tail
 		}
 		node = next
