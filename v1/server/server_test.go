@@ -4311,6 +4311,57 @@ func TestPoliciesDeleteV1(t *testing.T) {
 	}
 }
 
+func TestPoliciesWriteInstallsHandlerCompiler(t *testing.T) {
+	t.Parallel()
+
+	f := newFixture(t, plugins.EnablePrintStatements(true))
+	ctx := t.Context()
+
+	var committed *ast.Compiler
+	if err := storage.Txn(ctx, f.server.store, storage.WriteParams, func(txn storage.Transaction) error {
+		_, err := f.server.store.Register(ctx, txn, storage.TriggerConfig{
+			OnCommit: func(_ context.Context, _ storage.Transaction, event storage.TriggerEvent) {
+				committed = plugins.GetCompilerOnContext(event.Context)
+			},
+		})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	steps := []struct {
+		method, body, exp string
+	}{
+		{http.MethodPut, "package test\n\np := 1", `{"result": 1}`},
+		{http.MethodPut, "package test\n\np := 2", `{"result": 2}`},
+		{http.MethodDelete, "", `{}`},
+	}
+	for _, step := range steps {
+		committed = nil
+		if err := f.v1(step.method, "/policies/test", step.body, 200, `{}`); err != nil {
+			t.Fatal(err)
+		}
+		if committed == nil {
+			t.Fatalf("%s: no compiler on the commit context, so the commit compiles again", step.method)
+		}
+		if f.server.manager.GetCompiler() != committed {
+			t.Fatalf("%s: the manager does not use the compiler of the handler", step.method)
+		}
+		if err := f.v1(http.MethodGet, "/data/test/p", "", 200, step.exp); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A rejected policy leaves the installed compiler in place.
+	before := f.server.manager.GetCompiler()
+	if err := f.v1(http.MethodPut, "/policies/test", "package test\n\np := nope(1)", 400, ""); err != nil {
+		t.Fatal(err)
+	}
+	if f.server.manager.GetCompiler() != before {
+		t.Fatal("a rejected policy changed the compiler")
+	}
+}
+
 func TestPoliciesPathSlashes(t *testing.T) {
 	t.Parallel()
 
