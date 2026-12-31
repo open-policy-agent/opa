@@ -1,6 +1,7 @@
 package compile_test
 
 import (
+	"encoding/json"
 	"errors"
 	"strconv"
 	"strings"
@@ -628,6 +629,54 @@ func TestCompileFiltersLuceneOneDocument(t *testing.T) {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
+}
+
+// Nested field references (input.resource.folder.status) are supported by
+// the ucast+all target, rendering the field as a dot-joined path, like the
+// Lucene target does. The other UCAST variants keep rejecting them.
+func TestCompileFiltersUCASTNestedFields(t *testing.T) {
+	run := func(t *testing.T, dialect string) (*compile.Filters, error) {
+		prep, err := compile.New(
+			compile.Target("ucast", dialect),
+			compile.ParsedUnknowns(ast.MustParseTerm("input.resource")),
+			compile.ParsedQuery(ast.MustParseBody("data.filters.include")),
+			compile.Rego(rego.Module("filters.rego", `package filters
+include if {
+	input.resource.status == "live"
+	input.resource.folder.status == "live"
+}
+`)),
+		).Prepare(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return prep.Compile(t.Context())
+	}
+
+	t.Run("all", func(t *testing.T) {
+		filters, err := run(t, "all")
+		if err != nil {
+			t.Fatal(err)
+		}
+		bs, err := json.Marshal(filters.One().Query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exp := `{"operator":"and","type":"compound","value":[` +
+			`{"field":"resource.status","operator":"eq","type":"field","value":"live"},` +
+			`{"field":"resource.folder.status","operator":"eq","type":"field","value":"live"}]}`
+		if act := string(bs); act != exp {
+			t.Errorf("expected %s, got %s", exp, act)
+		}
+	})
+
+	for _, dialect := range []string{"minimal", "prisma", "linq"} {
+		t.Run(dialect, func(t *testing.T) {
+			if _, err := run(t, dialect); err == nil || !strings.Contains(err.Error(), "invalid ref operand") {
+				t.Fatalf("expected the ucast+%s target to reject a nested reference, got %v", dialect, err)
+			}
+		})
+	}
 }
 
 func TestCompileFiltersNestedRefOtherTargets(t *testing.T) {

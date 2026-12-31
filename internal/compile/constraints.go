@@ -86,7 +86,7 @@ func NewConstraints(typ, variant string) (*Constraint, error) {
 		switch v := strings.ToLower(variant); v {
 		case "all":
 			c.Variant = v
-			c.Features.Add("not", "field-ref")
+			c.Features.Add("not", "field-ref", "nested-fields")
 			c.Builtins = allBuiltins
 		case "prisma":
 			c.Variant = v
