@@ -416,3 +416,44 @@ func TestBearerTokenHeaderAttachement(t *testing.T) {
 		t.Fatal("log debug output should show that the authorization header is attached")
 	}
 }
+
+func TestOAuth2TokenURLSchemeCaseInsensitive(t *testing.T) {
+	cases := []struct {
+		desc     string
+		tokenURL string
+		wantErr  bool
+	}{
+		{desc: "lowercase https", tokenURL: "https://localhost", wantErr: false},
+		{desc: "uppercase HTTPS", tokenURL: "HTTPS://localhost", wantErr: false},
+		{desc: "mixed case Https", tokenURL: "Https://localhost", wantErr: false},
+		{desc: "http rejected", tokenURL: "http://localhost", wantErr: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.desc, func(t *testing.T) {
+			cfg := `{
+				"name": "foo",
+				"url": "https://localhost",
+				"credentials": {
+					"oauth2": {
+						"grant_type": "client_credentials",
+						"client_id": "id",
+						"client_secret": "secret",
+						"token_url": "` + tc.tokenURL + `"
+					}
+				}
+			}`
+			client, err := New([]byte(cfg), map[string]*keys.Config{})
+			if err != nil {
+				t.Fatalf("New() = %v", err)
+			}
+			_, err = client.config.Credentials.OAuth2.NewClient(client.config)
+			if tc.wantErr && err == nil {
+				t.Fatalf("expected error for token_url %q, got nil", tc.tokenURL)
+			}
+			if !tc.wantErr && err != nil {
+				t.Fatalf("unexpected error for token_url %q: %v", tc.tokenURL, err)
+			}
+		})
+	}
+}

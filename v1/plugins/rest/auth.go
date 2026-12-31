@@ -504,7 +504,7 @@ func (ap *oauth2ClientCredentialsAuthPlugin) NewClient(c Config) (*http.Client, 
 
 	ap.logger = c.logger
 
-	if !strings.HasPrefix(ap.TokenURL, "https://") {
+	if len(ap.TokenURL) < len("https://") || !strings.EqualFold(ap.TokenURL[:len("https://")], "https://") {
 		return nil, errors.New("token_url required to use https scheme")
 	}
 	if ap.GrantType == grantTypeClientCredentials {
