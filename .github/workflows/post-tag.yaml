@@ -183,7 +183,7 @@ jobs:
         run: make release-integrate VERSION="${TAG_NAME#v}"
 
       - name: Create Pull Request
-        uses: peter-evans/create-pull-request@v8.1.3
+        uses: peter-evans/create-pull-request@v8.1.5
         with:
           token: ${{ secrets.GH_PUSH_TOKEN }} # zizmor: ignore[secrets-outside-env] a PAT is required for the PR to trigger CI
           base: main
