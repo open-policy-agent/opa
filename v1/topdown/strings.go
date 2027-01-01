@@ -531,6 +531,10 @@ func builtinSubstring(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Ter
 		return errors.New("negative offset")
 	}
 
+	if startIndex == 0 && length < 0 {
+		return iter(operands[0])
+	}
+
 	sbase := string(base)
 	if sbase == "" {
 		return iter(ast.InternedEmptyString)

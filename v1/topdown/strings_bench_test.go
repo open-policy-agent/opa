@@ -138,6 +138,27 @@ func BenchmarkSubstring(b *testing.B) {
 	}
 }
 
+// BenchmarkSubstringNoChange/length_6-16         98954520        12.06 ns/op       0 B/op       0 allocs/op
+// BenchmarkSubstringNoChange/length_10-16        92523877        12.93 ns/op       0 B/op       0 allocs/op
+// BenchmarkSubstringNoChange/length_-1-16        100000000       10.27 ns/op       0 B/op       0 allocs/op
+func BenchmarkSubstringNoChange(b *testing.B) {
+	base := ast.InternedTerm("foobar")
+	iter := eqIter(base)
+
+	operands := []*ast.Term{base, ast.InternedTerm(0), ast.NullTerm()}
+
+	for _, length := range []int{6, 10, -1} {
+		b.Run(fmt.Sprintf("length %d", length), func(b *testing.B) {
+			operands[2] = ast.InternedTerm(length)
+			for b.Loop() {
+				if err := builtinSubstring(BuiltinContext{}, operands, iter); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 // Unicode
 // BenchmarkIndexOf-10    	10498884	       114.0 ns/op	     176 B/op	       1 allocs/op
 //
