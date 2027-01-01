@@ -210,7 +210,7 @@ jobs:
 
     - name: Install Node
       # docs/.nvmrc is the source of truth for the Node version across the repo.
-      uses: actions/setup-node@v7.1.0
+      uses: actions/setup-node@v7.2.0
       with:
         node-version-file: docs/.nvmrc
 
@@ -591,7 +591,7 @@ jobs:
         persist-credentials: false
 
     - name: Install Node
-      uses: actions/setup-node@v7.1.0
+      uses: actions/setup-node@v7.2.0
       with:
         node-version-file: docs/.nvmrc
         cache: npm
@@ -612,7 +612,7 @@ jobs:
         persist-credentials: false
 
     - name: Install Node
-      uses: actions/setup-node@v7.1.0
+      uses: actions/setup-node@v7.2.0
       with:
         node-version-file: docs/.nvmrc
         cache: npm
@@ -633,7 +633,7 @@ jobs:
         persist-credentials: false
 
     - name: Install Node
-      uses: actions/setup-node@v7.1.0
+      uses: actions/setup-node@v7.2.0
       with:
         node-version-file: docs/.nvmrc
         cache: npm
@@ -654,7 +654,7 @@ jobs:
         persist-credentials: false
 
     - name: Install Node
-      uses: actions/setup-node@v7.1.0
+      uses: actions/setup-node@v7.2.0
       with:
         node-version-file: docs/.nvmrc
         cache: npm

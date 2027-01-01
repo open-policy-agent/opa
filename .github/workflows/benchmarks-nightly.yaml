@@ -236,7 +236,7 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
       - name: Setup Clojure
-        uses: jdx/mise-action@v5.3.0
+        uses: jdx/mise-action@v5.7.0
         with:
           install: true
           cache: true
