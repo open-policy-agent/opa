@@ -16,7 +16,7 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
-    "prisma": "^7.10.1"
+    "prisma": "^8.0.1"
   },
   "overrides": {
     "hono": "^4.11.4"
