@@ -52,7 +52,7 @@ var (
 const maxExponentDigits = 6
 
 func builtinNumBytes(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term) error) error {
-	var m big.Float
+	var m big.Rat
 
 	raw, err := builtins.StringOperand(operands[0].Value, 1)
 	if err != nil {
@@ -104,14 +104,17 @@ func builtinNumBytes(_ BuiltinContext, operands []*ast.Term, iter func(*ast.Term
 		return errBytesUnitNotRecognized(unit)
 	}
 
-	numFloat, ok := new(big.Float).SetString(num)
+	// Like units.parse, use a big.Rat. A big.Float cannot represent quantities
+	// such as 0.13 exactly, so their products could end up just below the right
+	// integer and lose a byte when truncated.
+	numRat, ok := new(big.Rat).SetString(num)
 	if !ok {
 		return errBytesValueNumConv
 	}
 
-	var total big.Int
-	numFloat.Mul(numFloat, &m).Int(&total)
-	return iter(ast.NewTerm(builtins.IntToNumber(&total)))
+	numRat.Mul(numRat, &m)
+	total := new(big.Int).Quo(numRat.Num(), numRat.Denom())
+	return iter(ast.NewTerm(builtins.IntToNumber(total)))
 }
 
 // Makes the string lower case and removes quotation marks

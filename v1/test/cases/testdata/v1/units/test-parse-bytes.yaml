@@ -572,3 +572,47 @@ cases:
         }
     want_result:
       - x: true
+  - note: units_parse_bytes/fraction of a kilobyte is exact
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	units.parse_bytes("0.001KB") == 1
+        }
+    want_result:
+      - x: true
+  - note: units_parse_bytes/fraction of a gigabyte is exact
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	units.parse_bytes("0.13GB") == 130000000
+        }
+    want_result:
+      - x: true
+  - note: units_parse_bytes/fraction of a byte is dropped
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	units.parse_bytes("1.9999KB") == 1999
+        }
+    want_result:
+      - x: true
+  - note: units_parse_bytes/integer above 64 bits is exact
+    query: data.test.p = x
+    modules:
+      - |
+        package test
+
+        p if {
+        	units.parse_bytes("18446744073709551617") == 18446744073709551617
+        }
+    want_result:
+      - x: true
